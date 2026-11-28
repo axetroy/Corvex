@@ -82,6 +82,61 @@ a:hover {
   padding: 8px 0;
 }
 
+/* 用户常用入口：设置与计划任务直接展示，避免全部藏在账号下拉里。 */
+.sidebar-quick-nav {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.sidebar-quick-link {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+}
+
+.sidebar-quick-link:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.sidebar-quick-link.is-active {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.sidebar-quick-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.sidebar-collapsed .sidebar-quick-nav {
+  padding: 8px 0;
+}
+
+.sidebar-collapsed .sidebar-quick-link {
+  justify-content: center;
+  padding: 7px 0;
+}
+
+.sidebar-collapsed .sidebar-quick-link span {
+  display: none;
+}
+
 .setup-page {
   max-width: 640px;
   margin: 0 auto;

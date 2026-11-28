@@ -1,0 +1,17 @@
+/* 用户设置页只定义分区容器的视觉；表格与表单样式由各组件自身提供。 */
+.user-settings-page {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.user-settings-page .settings-tabs {
+  margin-top: 0;
+}
+
+.user-settings-page .skill-manager {
+  padding: 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-panel);
+}

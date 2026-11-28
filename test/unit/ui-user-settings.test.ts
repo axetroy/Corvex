@@ -1,0 +1,38 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+function source(path: string): string {
+  return readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+}
+
+describe("user-facing settings entry points", () => {
+  it("shows settings and scheduled tasks directly in the sidebar", () => {
+    const app = source("src/app/ui/App.tsx");
+    expect(app).toContain('className="sidebar-quick-nav"');
+    expect(app).toContain('navigate("/settings")');
+    expect(app).toContain('navigate("/scheduled-tasks")');
+    // 常用入口不再藏在账号 More 下拉里。
+    expect(app).not.toContain('{ key: "settings", icon: <SettingsIcon />');
+    expect(app).not.toContain('{ key: "scheduled", icon: <ScheduleIcon />');
+    expect(app).toContain("{ key: \"logout\", icon: <LogoutIcon />");
+  });
+
+  it("splits personal settings into model and skill tabs", () => {
+    const page = source("src/app/ui/pages/UserSettingsPage.tsx");
+    expect(page).toContain('import { Tabs } from "antd";');
+    expect(page).toContain('key: "model"');
+    expect(page).toContain('key: "skills"');
+    expect(page).toContain('<ModelManager copy={copy} scope="user"');
+    expect(page).toContain('<SkillManager copy={copy} scope="personal" />');
+  });
+
+  it("uses only theme variables in the new styles", () => {
+    const css = readFileSync(new URL("../../src/app/ui/styles.css", import.meta.url), "utf8");
+    const block = css.slice(css.indexOf(".sidebar-quick-nav"), css.indexOf(".setup-page"));
+    expect(block).toContain("var(--text-secondary)");
+    expect(block).toContain("var(--bg-hover)");
+    expect(block).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    const pageCss = source("src/app/ui/pages/UserSettingsPage.css");
+    expect(pageCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+});

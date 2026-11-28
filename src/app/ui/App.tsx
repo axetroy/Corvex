@@ -371,6 +371,27 @@ export function App() {
               {navigationCollapsed ? <SidebarExpandIcon /> : <SidebarCollapseIcon />}
             </button>
           </div>
+          {/* 常用入口直接露出，不再藏在账号下拉里；收起侧栏时只留图标。 */}
+          <nav className="sidebar-quick-nav" aria-label={copy.userQuickNavLabel}>
+            <button
+              type="button"
+              className={`sidebar-quick-link${route === "settings" ? " is-active" : ""}`}
+              title={copy.navSettings}
+              onClick={() => navigate("/settings")}
+            >
+              <SettingsIcon aria-hidden="true" />
+              <span>{copy.navSettings}</span>
+            </button>
+            <button
+              type="button"
+              className={`sidebar-quick-link${route === "scheduled-tasks" ? " is-active" : ""}`}
+              title={copy.scheduledTaskTitle}
+              onClick={() => navigate("/scheduled-tasks")}
+            >
+              <ScheduleIcon aria-hidden="true" />
+              <span>{copy.scheduledTaskTitle}</span>
+            </button>
+          </nav>
           {/* 会话列表就是主导航；收起侧栏时完全隐藏，避免挤成一条。 */}
           <div className={`sidebar-conversation-nav${navigationCollapsed ? " is-hidden" : ""}`}>
             <ConversationNavList
@@ -399,8 +420,6 @@ export function App() {
                 placement="topRight"
                 menu={{
                   items: [
-                    { key: "settings", icon: <SettingsIcon />, label: copy.navSettings },
-                    { key: "scheduled", icon: <ScheduleIcon />, label: copy.scheduledTaskTitle },
                     ...(account.isAdmin
                       ? [{ key: "admin", icon: <AdminIcon />, label: copy.adminEntry }]
                       : []),
@@ -408,9 +427,7 @@ export function App() {
                     { key: "logout", icon: <LogoutIcon />, label: copy.logout, danger: true },
                   ],
                   onClick: ({ key }) => {
-                    if (key === "settings") navigate("/settings");
-                    else if (key === "scheduled") navigate("/scheduled-tasks");
-                    else if (key === "admin") window.open("/ops#/admin/dashboard", "_blank", "noopener");
+                    if (key === "admin") window.open("/ops#/admin/dashboard", "_blank", "noopener");
                     else if (key === "logout") void logout();
                   },
                 }}
