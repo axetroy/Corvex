@@ -4,6 +4,7 @@ import "./SkillImportDialog.css";
 import { sendBinary, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
+import "./SkillImportDialog.css";
 
 type Channel = "upload" | "url" | "github" | "gitlab";
 
@@ -145,16 +146,43 @@ export function SkillImportDialog({ open, copy, onClose, onImported, basePath = 
             style={{ display: "none" }}
             onChange={(event) => { setFile(event.target.files?.[0]); reset(); }}
           />
-          <Button onClick={() => fileInput.current?.click()}>{file?.name ?? copy.skillImportUpload}</Button>
+          <div className="skill-import-field">
+            <span className="skill-import-field-label">{copy.skillImportFileLabel}</span>
+            <Button onClick={() => fileInput.current?.click()}>{file?.name ?? copy.skillImportUpload}</Button>
+          </div>
         </>
       ) : (
         <>
-          <Input value={value} onChange={(event) => { setValue(event.target.value); reset(); }} placeholder={channel === "github" ? "owner/repo" : copy.skillImportUrlHint} />
+          <div className="skill-import-field">
+            <label className="skill-import-field-label" htmlFor="skill-import-source">{copy.skillImportSourceLabel}</label>
+            <Input
+              id="skill-import-source"
+              value={value}
+              onChange={(event) => { setValue(event.target.value); reset(); }}
+              placeholder={channel === "github" ? "owner/repo" : copy.skillImportUrlHint}
+            />
+          </div>
           {channel !== "url" ? (
-            <Input style={{ marginTop: 8 }} value={ref} onChange={(event) => { setRef(event.target.value); reset(); }} placeholder={copy.skillImportRef} />
+            <div className="skill-import-field">
+              <label className="skill-import-field-label" htmlFor="skill-import-ref">{copy.skillImportRefLabel}</label>
+              <Input
+                id="skill-import-ref"
+                value={ref}
+                onChange={(event) => { setRef(event.target.value); reset(); }}
+                placeholder={copy.skillImportRef}
+              />
+            </div>
           ) : null}
           {channel !== "gitlab" ? (
-            <Input style={{ marginTop: 8 }} value={path} onChange={(event) => { setPath(event.target.value); reset(); }} placeholder={copy.skillImportPath} />
+            <div className="skill-import-field">
+              <label className="skill-import-field-label" htmlFor="skill-import-path">{copy.skillImportPathLabel}</label>
+              <Input
+                id="skill-import-path"
+                value={path}
+                onChange={(event) => { setPath(event.target.value); reset(); }}
+                placeholder={copy.skillImportPath}
+              />
+            </div>
           ) : null}
         </>
       )}

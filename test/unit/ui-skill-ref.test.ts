@@ -9,5 +9,9 @@ describe("skill import ref field", () => {
     const dialog = readFileSync("src/app/ui/components/SkillImportDialog.tsx", "utf8");
     expect(dialog).toContain("value={ref}");
     expect(dialog).not.toContain("required");
+    expect(dialog).toContain('className="skill-import-field"');
+    expect(dialog).toContain("copy.skillImportSourceLabel");
+    expect(dialog).toContain("copy.skillImportRefLabel");
+    expect(dialog).toContain("copy.skillImportPathLabel");
   });
 });
