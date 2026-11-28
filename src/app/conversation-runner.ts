@@ -24,6 +24,7 @@ import { buildUploadContext } from "./upload.js";
 import { isContinuationRequest } from "./conversation-continuation.js";
 import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
 import { installSkillFromSource } from "../agent/skill-install.js";
+import { fallbackTurnCheckpoint } from "./conversation-checkpoint.js";
 import { toSkillInstallRequest } from "../agent/skill-install-tool.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims } from "../agent/claim-verification.js";
@@ -551,12 +552,14 @@ export class ConversationRunner {
     await this.repo.discardConversationFile(workspace, id, path, signal);
   }
 
-  /** 读取某一轮结束时的检查点；没有保存过改动时返回 undefined。 */
+  /** 读取某一轮结束时的检查点；旧会话没有 ref 时用该轮 pin 的分支快照兜底。 */
   async getTurnCheckpoint(conversation: Conversation, turnId: string, signal?: AbortSignal) {
     const checkpoint = await this.repo.getConversationTurnCheckpoint(conversation.projectId, conversation.id, turnId, signal);
     // 旧数据里无改动轮次的 ref 可能直接指向基线提交，这类检查点没有未发布改动。
     if (checkpoint && checkpoint.sha === conversation.baseSha) return { ...checkpoint, paths: [] };
-    return checkpoint;
+    if (checkpoint) return checkpoint;
+    const turn = this.store.getConversationTurn(conversation.id, turnId);
+    return turn ? fallbackTurnCheckpoint(conversation, turn) : undefined;
   }
 
   private assertNoActiveTurn(conversationId: string): void {
@@ -572,9 +575,7 @@ export class ConversationRunner {
    */
   async restoreCheckpoint(conversation: Conversation, turnId: string, signal?: AbortSignal) {
     this.assertNoActiveTurn(conversation.id);
-    const checkpoint = await this.repo.getConversationTurnCheckpoint(
-      conversation.projectId, conversation.id, turnId, signal,
-    );
+    const checkpoint = await this.getTurnCheckpoint(conversation, turnId, signal);
     if (!checkpoint) throw new Error("this turn has no saved checkpoint");
     const workspace = this.workspaces.get(conversation.id)?.workspace;
     await this.repo.restoreConversationCheckpoint(
