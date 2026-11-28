@@ -1413,8 +1413,26 @@ export class GitManager {
     const mirror = join(this.mirrorRoot, `${projectId}.git`);
     if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
     await this.verifyCheckpointCommit(mirror, sha, signal);
+    // 无改动的轮次不能把 ref 直接指向基线提交：那样 diff 会算出基线提交本身的文件改动。
+    // 这里造一个 tree 相同、父节点为基线的空提交，保证该轮检查点的 diff 为空。
+    const treeResult = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "rev-parse", `${sha}^{tree}`],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+    );
+    const tree = treeResult.stdout.toString().trim();
+    if (!shaPattern.test(tree)) throw new Error("cannot resolve checkpoint tree");
+    const created = await this.run(
+      mirror,
+      commitTreeArgs(this.commitAuthor(conversationId), [
+        tree, "-p", sha,
+        "-m", withCommitTrailer(`Corvex checkpoint ${conversationId} ${turnId}`, this.policy().trailer),
+      ]),
+      undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
+    );
+    const checkpointSha = created.stdout.toString().trim();
+    if (!shaPattern.test(checkpointSha)) throw new Error("git commit-tree returned an invalid object id");
     await this.run(
-      this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), sha],
+      this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), checkpointSha],
       undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
     );
   }

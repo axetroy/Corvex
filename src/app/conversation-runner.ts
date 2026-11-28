@@ -553,7 +553,10 @@ export class ConversationRunner {
 
   /** 读取某一轮结束时的检查点；没有保存过改动时返回 undefined。 */
   async getTurnCheckpoint(conversation: Conversation, turnId: string, signal?: AbortSignal) {
-    return this.repo.getConversationTurnCheckpoint(conversation.projectId, conversation.id, turnId, signal);
+    const checkpoint = await this.repo.getConversationTurnCheckpoint(conversation.projectId, conversation.id, turnId, signal);
+    // 旧数据里无改动轮次的 ref 可能直接指向基线提交，这类检查点没有未发布改动。
+    if (checkpoint && checkpoint.sha === conversation.baseSha) return { ...checkpoint, paths: [] };
+    return checkpoint;
   }
 
   private assertNoActiveTurn(conversationId: string): void {
