@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Alert, Button, Form, Input, Modal, Popconfirm, Popover, Tag, Typography } from "antd";
+import { Alert, Button, Form, Input, Modal, Popconfirm, Popover, Select, Tag, Typography } from "antd";
 import { fetchJson, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy, Locale } from "../lib/i18n.js";
 import { formatDate } from "../lib/format.js";
 import { Loading, PageHeading, Panel } from "../components/common.js";
-import type { ScheduledTaskRun, ScheduledTaskView } from "../lib/types.js";
+import type { ScheduledTaskRun, ScheduledTaskStatus, ScheduledTaskView } from "../lib/types.js";
 import { conversationsPath } from "../lib/routing.js";
 import "./ScheduledTasksPage.css";
 
@@ -39,6 +39,8 @@ function ExamplePrompts({ copy }: { copy: Copy }) {
 /** 计划任务管理页：卡片式布局，查看任务、下次运行、最近记录，并可暂停或删除。新建主要通过在对话里用自然语言创建。 */
 export function ScheduledTasksPage({ copy, locale, onNavigateToConversations }: Props) {
   const [tasks, setTasks] = useState<ScheduledTaskView[]>();
+  type StatusFilter = ScheduledTaskStatus | "all";
+  const [status, setStatus] = useState<StatusFilter>("active");
   const [runs, setRuns] = useState<Record<string, ScheduledTaskRun[]>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -119,6 +121,8 @@ export function ScheduledTasksPage({ copy, locale, onNavigateToConversations }: 
     }
   };
 
+  const filteredTasks = (tasks ?? []).filter((task) => status === "all" || task.status === status);
+
   if (!tasks) return <Loading>{copy.loading}</Loading>;
 
   return (
@@ -138,16 +142,31 @@ export function ScheduledTasksPage({ copy, locale, onNavigateToConversations }: 
         </div>
       </Panel>
       <Panel title={copy.scheduledTaskListTitle}>
-        {tasks.length === 0 ? (
+        <div className="scheduled-task-filter">
+          <Select<StatusFilter>
+            value={status}
+            onChange={setStatus}
+            aria-label={copy.scheduledTaskFilterLabel}
+            options={[
+              { value: "active", label: copy.scheduledTaskActive },
+              { value: "paused", label: copy.scheduledTaskPaused },
+              { value: "done", label: copy.scheduledTaskDone },
+              { value: "all", label: copy.scheduledTaskFilterAll },
+            ]}
+          />
+        </div>
+        {filteredTasks.length === 0 ? (
           <div className="scheduled-task-empty">
-            <Typography.Title level={5} className="scheduled-task-empty-title">{copy.scheduledTaskEmpty}</Typography.Title>
+            <Typography.Title level={5} className="scheduled-task-empty-title">
+              {tasks.length === 0 ? copy.scheduledTaskEmpty : copy.scheduledTaskFilterEmpty}
+            </Typography.Title>
             <p className="scheduled-task-empty-hint">{copy.scheduledTaskGuideStep1}</p>
             <ExamplePrompts copy={copy} />
             <Button type="primary" onClick={onNavigateToConversations}>{copy.scheduledTaskGoToConversations}</Button>
           </div>
         ) : (
           <div className="scheduled-task-grid">
-            {tasks.map((task) => {
+            {filteredTasks.map((task) => {
               const history = runs[task.id] ?? [];
               const latest = history[0];
               const lastRun = latest ? (

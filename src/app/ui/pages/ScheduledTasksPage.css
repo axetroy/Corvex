@@ -5,6 +5,17 @@
   gap: 16px;
 }
 
+/* 任务列表状态筛选：默认只看生效中的任务。 */
+.scheduled-task-filter {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.scheduled-task-filter .ant-select {
+  min-width: 140px;
+}
+
 /* 引导区：用序号步骤和示例语句告诉用户「在对话里创建」，而不是在这里新建。 */
 .scheduled-task-guide-steps {
   display: flex;

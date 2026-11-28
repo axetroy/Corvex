@@ -32,6 +32,7 @@ import type {
   ScheduledTaskCard,
   ScheduledTaskView,
   ScheduledTaskRun,
+  ScheduledTaskStatus,
   StorageCleanupRecord,
   UserPreferences,
 } from "../../../model.js";
@@ -73,6 +74,7 @@ export type {
   ScheduledTaskCard,
   ScheduledTaskView,
   ScheduledTaskRun,
+  ScheduledTaskStatus,
   StorageCleanupRecord,
   UserPreferences,
 };
