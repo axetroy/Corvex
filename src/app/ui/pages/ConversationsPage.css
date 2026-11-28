@@ -645,7 +645,6 @@
 
 .conversation-transcript .ant-bubble-content {
   line-height: 1.6;
-  background: var(--ant-color-icon-hover);
 }
 
 /* 参照 OpenCode 的时间线：过程行用轻量排版和左侧细轴，而不是整块卡片。 */
