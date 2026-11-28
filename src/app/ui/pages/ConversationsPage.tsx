@@ -1079,6 +1079,19 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
         return false;
       }
     }
+    // 自定义底栏移除了 Sender 内置 SendButton，SDK 的 submitDisabled 不会更新；
+    // 普通 Enter 在这里直接提交，返回 false 阻止内部重复触发。
+    if (
+      event.key === "Enter" && !event.shiftKey && !event.altKey &&
+      !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing
+    ) {
+      const message = draftMessage.trim();
+      if (message && !busy) {
+        event.preventDefault();
+        void submitMessage(message);
+        return false;
+      }
+    }
     // Cmd/Ctrl + Enter 直接加入队列；返回 false 阻止 Sender 内部按 Enter 发送。
     if (
       event.key === "Enter" && (event.metaKey || event.ctrlKey) &&

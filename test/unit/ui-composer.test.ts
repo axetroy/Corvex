@@ -14,6 +14,12 @@ describe("chat composer footer", () => {
     expect(page).toContain("⌘/Ctrl ↵");
   });
 
+  it("submits on plain Enter now that the built-in send button is gone", () => {
+    const page = source("src/app/ui/pages/ConversationsPage.tsx");
+    expect(page).toContain('event.key === "Enter" && !event.shiftKey && !event.altKey');
+    expect(page).toContain('void submitMessage(message);');
+  });
+
   it("maps Cmd/Ctrl+Enter to queue and blocks the default send", () => {
     const page = source("src/app/ui/pages/ConversationsPage.tsx");
     expect(page).toContain('event.key === "Enter" && (event.metaKey || event.ctrlKey)');
