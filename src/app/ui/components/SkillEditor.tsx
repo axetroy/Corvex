@@ -56,8 +56,16 @@ export function SkillEditor({ value, onChange }: Props) {
       editorRef.current = null;
       modelRef.current = null;
     };
-    // 编辑器只挂载一次；value 的后续变化由内部 model 持有。
+    // 编辑器只挂载一次；外部 value 变化（切换编辑的技能）由下面的 effect 同步。
   }, []);
+
+  // Modal 复用时切换技能会改变 value；必须写回 model，否则继续显示上一次的内容。
+  useEffect(() => {
+    const model = modelRef.current;
+    if (!model || model.getValue() === value) return;
+    model.setValue(value);
+    editorRef.current?.setPosition({ lineNumber: 1, column: 1 });
+  }, [value]);
 
   return <div ref={containerRef} className="skill-manager-editor" />;
 }
