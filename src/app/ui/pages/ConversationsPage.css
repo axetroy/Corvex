@@ -299,9 +299,11 @@
   position: sticky;
   top: 8px;
   z-index: 2;
-  border-radius: 10px;
-  background: var(--bg-panel);
-  box-shadow: 0 4px 16px var(--border-soft);
+}
+
+/* 只给气泡内容本身铺不透明底色，避免下方回答从半透明气泡里透出来；不扩大到整个根节点。 */
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble.conversation-sticky-user-bubble .ant-bubble-content {
+  background: var(--bg-subtle);
 }
 
 .conversation-turn-nav {

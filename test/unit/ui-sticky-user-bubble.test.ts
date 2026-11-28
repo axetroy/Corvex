@@ -4,10 +4,13 @@ import { describe, expect, it } from "vitest";
 describe("sticky user bubble", () => {
   it("sticks the user bubble instead of rendering a separate pinned bar", () => {
     const css = readFileSync("src/app/ui/pages/ConversationsPage.css", "utf8");
-    const block = css.slice(css.indexOf(".conversation-transcript .ant-bubble.conversation-sticky-user-bubble"), css.indexOf(".conversation-turn-nav {"));
+    const start = css.indexOf(".conversation-transcript .ant-bubble.conversation-sticky-user-bubble");
+    const block = css.slice(start, css.indexOf("/* 只给气泡内容本身", start));
     expect(block).toContain("position: sticky");
     expect(block).toContain("top: 8px");
-    expect(block).toContain("background: var(--bg-panel)");
+    expect(block).not.toContain("background:");
+    expect(css).toContain("conversation-sticky-user-bubble .ant-bubble-content {");
+    expect(css).toContain("background: var(--bg-subtle)");
     expect(css).not.toContain("conversation-pinned-question");
     const page = readFileSync("src/app/ui/pages/ConversationsPage.tsx", "utf8");
     expect(page).not.toContain("conversation-pinned-question");
