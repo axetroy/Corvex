@@ -68,4 +68,21 @@ describe("operations UI locale", () => {
     expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort());
     expect(Object.keys(zhCN.statuses).sort()).toEqual(Object.keys(en.statuses).sort());
   });
+
+  it("composer placeholders advertise the agent's current capabilities", () => {
+    expect(en.initialMessagePlaceholder).toContain("fix code");
+    expect(en.initialMessagePlaceholder).toContain("issues/MRs");
+    expect(en.initialMessagePlaceholder).toContain("run tests");
+    expect(en.initialMessagePlaceholder).toContain("Attach files/images");
+    expect(en.initialMessagePlaceholder).toContain("Type / for skills");
+    expect(zhCN.initialMessagePlaceholder).toContain("理解或修改代码");
+    expect(zhCN.initialMessagePlaceholder).toContain("Issue/MR");
+    expect(zhCN.initialMessagePlaceholder).toContain("跑测试");
+    expect(zhCN.initialMessagePlaceholder).toContain("附文件/图片");
+    expect(zhCN.initialMessagePlaceholder).toContain("输入 / 调用技能");
+    expect(en.replyPlaceholder).toContain("steer a running turn");
+    expect(en.replyPlaceholder).toContain("queue the next step");
+    expect(zhCN.replyPlaceholder).toContain("插话");
+    expect(zhCN.replyPlaceholder).toContain("排队下一步");
+  });
 });
