@@ -2272,15 +2272,18 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
 
 .conversation-attach-button {
   display: inline-flex;
+  width: 28px;
+  height: 28px;
   align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
+  justify-content: center;
+  padding: 0;
   border: 1px solid var(--border-soft);
   border-radius: 6px;
   background: var(--bg-subtle);
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 17px;
+  line-height: 1;
 }
 
 .conversation-attach-button:hover:not(:disabled) {
@@ -2296,6 +2299,42 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
 .conversation-attach-button svg {
   width: 14px;
   height: 14px;
+}
+
+/* 加入队列：与「+」同一行的可见入口，快捷键提示放在右侧。 */
+.conversation-queue-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 4px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.conversation-queue-button:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.conversation-queue-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.conversation-queue-shortcut {
+  padding: 1px 4px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 10px;
 }
 
 /* 输入框下方的上下文简讯：一条紧凑的可点击状态栏，点击后打开完整上下文标签。 */

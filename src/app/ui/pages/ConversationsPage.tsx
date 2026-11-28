@@ -34,7 +34,7 @@ import { BranchPicker } from "../components/BranchPicker.js";
 import { displayModelName } from "../lib/modelLabel.js";
 import { ProjectPicker } from "../components/ProjectPicker.js";
 import { RepositoryInfoPopover } from "../components/RepositoryInfoPopover.js";
-import { AttachIcon, BookIcon, FileIcon, FilesIcon, InterjectIcon, MoreIcon, RocketIcon, ScrollBottomIcon, SearchIcon, StopIcon, WrenchIcon } from "../components/icons.js";
+import { BookIcon, FileIcon, FilesIcon, InterjectIcon, MoreIcon, RocketIcon, ScrollBottomIcon, SearchIcon, StopIcon, WrenchIcon } from "../components/icons.js";
 import { ConversationFilePanel } from "../components/ConversationFilePanel.js";
 import { ExecutionHistoryTab } from "../components/ExecutionHistoryTab.js";
 import { applyExecDelta, createExecDisplay, replayExecsFromProcess, commandFromToolInput, type ExecDisplay } from "../components/execDisplay.js";
@@ -1079,6 +1079,16 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
         return false;
       }
     }
+    // Cmd/Ctrl + Enter 直接加入队列；返回 false 阻止 Sender 内部按 Enter 发送。
+    if (
+      event.key === "Enter" && (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      const queued = draftMessage.trim();
+      if (queued) void submitMessage(queued, "queue");
+      return false;
+    }
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
     const target = event.target as HTMLTextAreaElement | HTMLInputElement;
@@ -1752,14 +1762,27 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
                             type="button"
                             className="conversation-attach-button"
                             aria-label={copy.attachFile}
-                            title={copy.attachFileHint}
+                            title={uploadingAttachment ? copy.uploadingAttachment : copy.attachFileHint}
                             disabled={busy || uploadingAttachment || attachments.length >= uploadLimits.maxPerMessage}
                             onClick={() => attachmentInputRef.current?.click()}
                           >
-                            <AttachIcon />
-                            <span>{uploadingAttachment ? copy.uploadingAttachment : copy.attachFile}</span>
+                            <span aria-hidden="true">+</span>
                           </button>
                           <ComposerModelPicker copy={copy} disabled={busy} />
+                          <button
+                            type="button"
+                            className="conversation-queue-button"
+                            aria-label={copy.queue}
+                            title={copy.queueShortcutHint}
+                            disabled={busy || !draftMessage.trim() || attachments.length > 0}
+                            onClick={() => {
+                              const queued = draftMessage.trim();
+                              if (queued) void submitMessage(queued, "queue");
+                            }}
+                          >
+                            <span>{copy.queue}</span>
+                            <kbd className="conversation-queue-shortcut">⌘/Ctrl ↵</kbd>
+                          </button>
                         </div>
                       )}
                       suffix={(_node, { components: { SendButton } }) => (isTurnActive ? (
