@@ -1135,6 +1135,30 @@ export class AppStore {
    * 读取单轮对话的完整记录：轮次状态、生命周期、轨迹与执行步骤。
    * 校验轮次确实属于该对话，避免跨对话读取轨迹。
    */
+  /**
+   * 找当前轮之前最近一轮未完成（失败/取消/过期）的任务，供「继续」指令明确指向。
+   * 只取有界字段，不把整段轨迹带进提示词。
+   */
+  previousIncompleteTurn(
+    conversationId: string,
+    beforeTurnId: string,
+  ): { turnId: string; request: string; status: string; error: string; createdAt: string } | undefined {
+    const row = this.db.prepare(
+      `SELECT id,request,status,last_error,created_at FROM conversation_turns
+       WHERE conversation_id=? AND id<>? AND role='assistant' AND status IN ('failed','cancelled','stale')
+       ORDER BY created_at DESC,rowid DESC LIMIT 1`,
+    ).get(conversationId, beforeTurnId) as
+      | { id: string; request: string; status: string; last_error: string; created_at: string }
+      | undefined;
+    return row ? {
+      turnId: String(row.id),
+      request: String(row.request),
+      status: String(row.status),
+      error: String(row.last_error ?? ""),
+      createdAt: String(row.created_at),
+    } : undefined;
+  }
+
   getConversationTurn(conversationId: string, turnId: string): ConversationTurn | undefined {
     const row = this.db.prepare(
       `SELECT * FROM conversation_turns WHERE id=? AND conversation_id=? AND role='assistant'`,

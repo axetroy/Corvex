@@ -418,6 +418,30 @@ describe("AppStore", () => {
     expect(store.branchActivity(99).size).toBe(0);
   });
 
+  it("finds only the most recent incomplete turn for a continue instruction", async () => {
+    store = await AppStore.open(":memory:");
+    const created = store.createConversation({
+      projectId: 1, projectName: "g/p", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "x", ownerUserId: "u1",
+    });
+    const first = store.claimConversationTurn(created.turnId);
+    if (!first) throw new Error("expected turn to be claimed");
+    store.failConversationTurn(first.turnId, "failed", "older task failed");
+    const second = store.addConversationMessage(created.conversationId, {
+      ownerUserId: "u1", projectId: 1, targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "latest task",
+    });
+    const claimedSecond = store.claimConversationTurn(second.turnId);
+    if (!claimedSecond) throw new Error("expected second turn to be claimed");
+    store.failConversationTurn(second.turnId, "failed", "latest task failed");
+    const current = store.addConversationMessage(created.conversationId, {
+      ownerUserId: "u1", projectId: 1, targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "继续",
+    });
+    const previous = store.previousIncompleteTurn(created.conversationId, current.turnId);
+    expect(previous).toMatchObject({ turnId: second.turnId, request: "latest task", status: "failed", error: "latest task failed" });
+  });
+
   it("keeps an attachment snapshot on the user message after the upload is deleted", async () => {
     store = await AppStore.open(":memory:");
     const created = store.createConversation({

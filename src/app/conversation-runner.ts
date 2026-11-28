@@ -1312,6 +1312,26 @@ export class ConversationRunner {
           images.push({ data: bytes.toString("base64"), mimeType: item.mime, filename: item.filename });
         }
       }
+      // 「继续」是很强的歧义指令：历史里可能有多条相似任务。显式指向最近一轮未完成的消息。
+      let continueNote = "";
+      if (/^(继续|接着|继续吧|继续上次|继续任务|continue|go on|please continue)[。！!?.,\s]*$/i.test(turn.request.trim())) {
+        const zh = this.config.agent.responseLanguage === "zh-CN";
+        const previous = this.store.previousIncompleteTurn(turn.conversationId, turn.turnId);
+        if (previous) {
+          const status = previous.status === "cancelled" ? (zh ? "已取消" : "cancelled")
+            : previous.status === "stale" ? (zh ? "已过期" : "stale")
+              : (zh ? "失败" : "failed");
+          const preview = previous.request.replace(/\s+/g, " ").slice(0, 240);
+          const error = previous.error.replace(/\s+/g, " ").slice(0, 240);
+          continueNote = zh
+            ? `\n\n[用户说「继续」是指上一条未完成的消息：${preview}。该轮状态：${status}${error ? `，错误：${error}` : ""}。请接着这条任务做，不要回到更早的话题。]`
+            : `\n\n[When the user says "continue", they mean the most recent unfinished turn: ${preview}. Status: ${status}${error ? `, error: ${error}` : ""}. Continue that task; do not switch to an older one.]`;
+        } else {
+          continueNote = zh
+            ? "\n\n[用户说「继续」，但没有找到最近未完成的轮次；请依据最近一条用户消息判断，不要回到很早以前的任务。]"
+            : "\n\n[The user said \"continue\" but no recent unfinished turn was found; infer from the most recent user message and do not jump back to a much older task.]";
+        }
+      }
       const userPrompt = buildConversationPrompt({
         repository: {
           project: turn.projectName,
@@ -1321,7 +1341,7 @@ export class ConversationRunner {
         summary: turn.summary,
         currentRequest: effectiveRequest,
         toolEvidence,
-      }) + (uploadContext.manifest ? `\n\n${uploadContext.manifest}` : "") + imageNotice;
+      }) + (uploadContext.manifest ? `\n\n${uploadContext.manifest}` : "") + imageNotice + continueNote;
       // 出站前按 token 预算裁剪历史：注入多少由预算决定，而不是由条数决定，
       // 否则 30 条 × 20K 字符的历史足以撑爆任何窗口。预算同时受
       // `agent.max_input_tokens` 约束，使这个配置真正限制单次请求的输入。
