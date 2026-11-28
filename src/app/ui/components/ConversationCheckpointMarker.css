@@ -5,17 +5,34 @@
   min-height: 32px;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   margin: 0;
+}
+
+/* 悬停才出现横向分隔线，左右两段延伸到容器边缘。 */
+.conversation-checkpoint-marker::before,
+.conversation-checkpoint-marker::after {
+  height: 1px;
+  flex: 1 1 auto;
+  background: var(--border-strong);
+  opacity: 0;
+  transition: opacity 140ms ease;
+  content: "";
+}
+
+.conversation-checkpoint-marker:hover::before,
+.conversation-checkpoint-marker:hover::after,
+.conversation-checkpoint-marker:focus-within::before,
+.conversation-checkpoint-marker:focus-within::after {
+  opacity: 1;
 }
 
 .conversation-checkpoint-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-soft);
-  border-radius: 999px;
-  background: var(--bg-panel);
+  padding: 2px;
+  background: transparent;
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;
