@@ -401,7 +401,6 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
   }, [detailTab]);
   /** 离开底部一段距离后显示「滚动到底部」，避免刚打开对话就弹出按钮。 */
   const [showScrollBottom, setShowScrollBottom] = useState(false);
-  const [pinnedQuestionVisible, setPinnedQuestionVisible] = useState(false);
   const [activeTurnNavId, setActiveTurnNavId] = useState("");
   const { request: requestNotifications, notify: notifyTurn } = useTurnNotifications();
   // 确认弹窗必须挂在 ConfigProvider 内，否则拿不到主题与 CSP nonce，样式会被浏览器拦掉。
@@ -1258,9 +1257,6 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
       : message,
   );
   // 只有最后一条消息（最新一轮）的建议才有效；用户继续提问后旧建议隐藏。
-  const lastUserQuestion = [...transcriptMessages]
-    .reverse()
-    .find((message) => message.role === "user" && message.kind === "message")?.content.trim() ?? "";
   const lastMessageId = transcriptMessages.at(-1)?.id;
   const bubbleItems: BubbleItemType[] = transcriptMessages.map((message) => {
     const streaming = message.role === "assistant" && message.status === "running" &&
@@ -1374,7 +1370,6 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
     const distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
     pinnedToBottom.current = distance < 72;
     setShowScrollBottom(distance > 160);
-    setPinnedQuestionVisible(pane.scrollTop > 120);
     const paneTop = pane.getBoundingClientRect().top;
     let active = turnNavItems[0]?.id ?? "";
     for (const item of turnNavItems) {
@@ -1593,22 +1588,14 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
                           />
                         </div>
                       ) : currentConversation && bubbleItems.length ? (
-                        <>
-                          {pinnedQuestionVisible && lastUserQuestion ? (
-                            <div className="conversation-pinned-question" title={lastUserQuestion}>
-                              <span className="conversation-pinned-question-label">{copy.conversationPinnedQuestion}</span>
-                              <span className="conversation-pinned-question-text">{lastUserQuestion}</span>
-                            </div>
-                          ) : null}
-                          <Bubble.List
+                        <Bubble.List
                           className="conversation-transcript"
                           items={bubbleItems}
                           role={{
                             user: { placement: "end", variant: "filled" },
                             ai: { placement: "start", variant: "outlined" },
                           }}
-                          />
-                        </>
+                        />
                       ) : <Welcome className="conversation-welcome conversation-welcome-empty" variant="borderless" title={copy.conversationPlaceholder} />}
                     </div>
                     {!showCreate ? (
