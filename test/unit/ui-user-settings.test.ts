@@ -19,6 +19,14 @@ describe("user-facing settings entry points", () => {
     expect(app).toContain("onThemeChange={changeTheme}");
   });
 
+  it("syncs language and theme with the server after login", () => {
+    const app = source("src/app/ui/App.tsx");
+    expect(app).toContain('fetch("/api/ops/me/preferences", { cache: "no-store" })');
+    expect(app).toContain('method: "PUT"');
+    expect(app).toContain("preferencesTouchedRef.current");
+    expect(app).toContain("preferencesRef.current");
+  });
+
   it("splits personal settings into preferences, model and skill tabs", () => {
     const page = source("src/app/ui/pages/UserSettingsPage.tsx");
     expect(page).toContain('import { Segmented, Tabs } from "antd";');

@@ -25,6 +25,7 @@ import {
   type ConversationFeedback,
   type ConversationFeedbackFilter,
   type ConversationFeedbackStatus,
+  type UserPreferences,
   type ConversationFollowUp,
   type ConversationMessage,
   type ConversationMessageAttachment,
@@ -2167,6 +2168,25 @@ export class AppStore {
   }
 
   /** 按 ID 取用户公开身份；用于提交署名，不触碰令牌。 */
+  /** 读取用户偏好；数据库中意外出现非法值时回退到跟随系统。 */
+  getUserPreferences(userId: string): UserPreferences {
+    const row = this.db.prepare("SELECT locale_mode,theme_mode FROM users WHERE id=?").get(userId) as
+      | { locale_mode: string; theme_mode: string }
+      | undefined;
+    const localeMode = row?.locale_mode;
+    const themeMode = row?.theme_mode;
+    return {
+      localeMode: localeMode === "en" || localeMode === "zh-CN" ? localeMode : "system",
+      themeMode: themeMode === "light" || themeMode === "dark" ? themeMode : "system",
+    };
+  }
+
+  /** 保存用户偏好；未知用户返回 false。 */
+  setUserPreferences(userId: string, preferences: UserPreferences): boolean {
+    return this.db.prepare("UPDATE users SET locale_mode=?,theme_mode=? WHERE id=?")
+      .run(preferences.localeMode, preferences.themeMode, userId).changes === 1;
+  }
+
   getManagedUser(userId: string): ManagedUser | undefined {
     const row = this.db.prepare("SELECT * FROM users WHERE id=?").get(userId) as Record<string, unknown> | undefined;
     if (!row) return undefined;
@@ -3543,6 +3563,9 @@ export class AppStore {
     if (!userColumns.has("disabled")) this.db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0");
     // 最近一次成功登录时间；旧库留空，界面显示“未登录过”。
     if (!userColumns.has("last_login_at")) this.db.exec("ALTER TABLE users ADD COLUMN last_login_at TEXT NOT NULL DEFAULT ''");
+    // 用户偏好存服务端：换设备或换浏览器登录后仍沿用同样的语言与主题。
+    if (!userColumns.has("locale_mode")) this.db.exec("ALTER TABLE users ADD COLUMN locale_mode TEXT NOT NULL DEFAULT 'system'");
+    if (!userColumns.has("theme_mode")) this.db.exec("ALTER TABLE users ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'");
     // 供应商可属于某个用户；空 owner 表示系统级，迁移时把已有供应商都归为系统级。
     const providerColumns = new Set(
       (this.db.prepare("PRAGMA table_info(model_providers)").all() as { name: string }[]).map((column) => column.name),

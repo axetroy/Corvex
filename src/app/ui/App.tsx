@@ -28,8 +28,9 @@ import { fetchJson } from "./lib/api.js";
 import { formatDate } from "./lib/format.js";
 import { en, resolveLocale, resolveLocaleMode, zhCN } from "./lib/i18n.js";
 import type { LocaleMode } from "./lib/i18n.js";
+import type { UserPreferences } from "./lib/types.js";
 import { conversationsPath, pageKindOf } from "./lib/routing.js";
-import { prefersDark, readThemeMode, resolveTheme, saveThemeMode, type ThemeMode } from "./lib/theme.js";
+import { prefersDark, readThemeMode, resolveTheme, resolveThemeMode, saveThemeMode, type ThemeMode } from "./lib/theme.js";
 
 // 各路由页面按需加载，让首屏只包含外壳，其余页面在导航时再取用。
 const ConversationsPage = lazy(() => import("./pages/ConversationsPage.js").then((module) => ({ default: module.ConversationsPage })));
@@ -116,6 +117,9 @@ export function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(readThemeMode);
   const [systemDark, setSystemDark] = useState<boolean>(prefersDark);
   const resolvedTheme = resolveTheme(themeMode, systemDark);
+  // 偏好以服务端为准；本地 localStorage 仅作为未登录时的缓存与快速首屏。
+  const preferencesRef = useRef({ localeMode, themeMode });
+  const preferencesTouchedRef = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
   const route = location.pathname.replace(/^\/+/, "");
@@ -138,6 +142,26 @@ export function App() {
       window.location.assign("/auth/gitlab");
     }
   }, [authStatus]);
+
+  // 登录后以服务端偏好覆盖本地缓存：换设备/换浏览器也使用同一份语言与主题设置。
+  useEffect(() => {
+    if (!authStatus?.authenticated) return;
+    let active = true;
+    fetch("/api/ops/me/preferences", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() as Promise<UserPreferences> : undefined)
+      .then((preferences) => {
+        if (!active || !preferences || preferencesTouchedRef.current) return;
+        const nextLocale = resolveLocaleMode(preferences.localeMode, "");
+        const nextTheme = resolveThemeMode(preferences.themeMode);
+        preferencesRef.current = { localeMode: nextLocale, themeMode: nextTheme };
+        saveLocaleMode(nextLocale);
+        saveThemeMode(nextTheme);
+        setLocaleMode(nextLocale);
+        setThemeMode(nextTheme);
+      })
+      .catch((error: unknown) => window.console.warn("load user preferences failed", error));
+    return () => { active = false; };
+  }, [authStatus?.authenticated]);
 
   // 页面与筛选条件都来自地址栏，刷新或分享链接后视图保持不变。
   // 首次安装时把控制台重定向到 /setup；服务端只让 API 返回 setupRequired。
@@ -233,16 +257,31 @@ export function App() {
     });
   }, []);
 
-  const changeLocale = useCallback((value: string) => {
-    const next = resolveLocaleMode(value, "");
-    saveLocaleMode(next);
-    setLocaleMode(next);
+  const persistServerPreferences = useCallback((patch: { localeMode?: LocaleMode; themeMode?: ThemeMode }) => {
+    const merged = { ...preferencesRef.current, ...patch };
+    preferencesRef.current = merged;
+    saveLocaleMode(merged.localeMode);
+    saveThemeMode(merged.themeMode);
+    void fetch("/api/ops/me/preferences", {
+      method: "PUT",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify(merged),
+      cache: "no-store",
+    }).catch((error: unknown) => window.console.warn("save user preferences failed", error));
   }, []);
 
+  const changeLocale = useCallback((value: string) => {
+    const next = resolveLocaleMode(value, "");
+    preferencesTouchedRef.current = true;
+    setLocaleMode(next);
+    persistServerPreferences({ localeMode: next });
+  }, [persistServerPreferences]);
+
   const changeTheme = useCallback((value: ThemeMode) => {
-    saveThemeMode(value);
+    preferencesTouchedRef.current = true;
     setThemeMode(value);
-  }, []);
+    persistServerPreferences({ themeMode: value });
+  }, [persistServerPreferences]);
 
   const languageOptions = [
     { value: "system", label: copy.languageSystem },

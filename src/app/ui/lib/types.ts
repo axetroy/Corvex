@@ -33,6 +33,7 @@ import type {
   ScheduledTaskView,
   ScheduledTaskRun,
   StorageCleanupRecord,
+  UserPreferences,
 } from "../../../model.js";
 
 /**
@@ -73,6 +74,7 @@ export type {
   ScheduledTaskView,
   ScheduledTaskRun,
   StorageCleanupRecord,
+  UserPreferences,
 };
 
 /** `GET /api/ops/overview` 的响应体。 */

@@ -224,6 +224,15 @@ export interface Conversation extends ConversationSummary {
   messages: ConversationMessage[];
 }
 
+/** 用户偏好：按用户保存在服务端，换设备登录后仍然生效。 */
+export type UserLocaleMode = "system" | "en" | "zh-CN";
+export type UserThemeMode = "system" | "light" | "dark";
+
+export interface UserPreferences {
+  localeMode: UserLocaleMode;
+  themeMode: UserThemeMode;
+}
+
 /** 会话反馈的处理状态：待处理 → 处理中 → 已解决。 */
 export type ConversationFeedbackStatus = "pending" | "in_progress" | "resolved";
 
