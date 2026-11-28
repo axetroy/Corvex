@@ -2152,7 +2152,7 @@ export class AppStore {
       if (!conversation) throw new Error(`conversation "${turn.conversation_id}" not found`);
       const history = this.db.prepare(
         `SELECT id, role, content, turn_id FROM conversation_messages
-         WHERE conversation_id=? AND status='completed' AND id <> ? AND id <> ?
+         WHERE conversation_id=? AND status IN ('completed','failed') AND id <> ? AND id <> ?
          ORDER BY created_at,rowid`,
       ).all(turn.conversation_id, turn.message_id ?? "", turn.user_message_id ?? "") as { id: string; role: string; content: string; turn_id: string | null }[];
       const summaryMessageId = stringColumn(conversation, "summary_message_id");

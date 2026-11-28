@@ -67,6 +67,24 @@ describe("AppStore", () => {
     expect(claimed?.history.some((message) => message.content.includes("Clean answer"))).toBe(true);
   });
 
+  it("下一轮历史包含失败轮次的进度摘要，无需输入继续关键词", async () => {
+    store = await AppStore.open(":memory:");
+    const first = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    store.claimConversationTurn(first.turnId);
+    store.failConversationTurn(
+      first.turnId, "failed", "connection error", "done 42 tool calls, stopped at run_command",
+    );
+    const second = store.addConversationMessage(first.conversationId, {
+      projectId: 7, targetBranch: "main", headSha: "b".repeat(40), actorId: 0, request: "another question",
+    });
+    const claimed = store.claimConversationTurn(second.turnId);
+    expect(claimed?.history.some((message) => message.content.includes("done 42 tool calls"))).toBe(true);
+    expect(claimed?.history.some((message) => message.turnId === first.turnId)).toBe(true);
+  });
+
   it("持久化并清理会话的完整 Pi 会话条目", async () => {
     store = await AppStore.open(":memory:");
     const created = store.createConversation({

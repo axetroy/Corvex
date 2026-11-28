@@ -857,7 +857,10 @@ export interface ConversationTurnContext {
   actorId: number;
   request: string;
   attempt: number;
-  /** 该轮之前已完成的历史消息，按时间升序；带消息 ID 以便推进摘要边界。 */
+  /**
+   * 该轮之前的历史消息，按时间升序；带消息 ID 以便推进摘要边界。
+   * 包含失败/取消轮次的助手消息（其内容是进度摘要），使后续追问无需命中「继续」关键词也能接上。
+   */
   history: { id: string; role: "user" | "assistant"; content: string; turnId?: string }[];
   /** 该对话已生成的滚动摘要；覆盖 `summary_message_id` 之前的历史。 */
   summary: string | null;
