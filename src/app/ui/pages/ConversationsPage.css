@@ -294,19 +294,15 @@
   padding-bottom: 210px;
 }
 
-/* 父层设为 contents，让内容区的包含块变成整个聊天列表，sticky 才能一路吸顶。 */
-.conversation-transcript .ant-bubble.conversation-sticky-user-bubble,
-.conversation-transcript .conversation-sticky-user-bubble .ant-bubble-body {
-  display: contents;
-}
-
-/* 只让当前轮次用户气泡的内容块吸顶，保留气泡原本宽度与右侧对齐。 */
-.conversation-transcript .conversation-sticky-user-bubble .ant-bubble-content {
+/* 只让当前轮次的用户气泡整体吸顶：保留原有结构、对齐与宽度，位置样式不变。 */
+.conversation-transcript .ant-bubble.conversation-sticky-user-bubble {
   position: sticky;
   top: 0;
-  width: fit-content;
-  max-width: 100%;
-  margin-left: auto;
+  z-index: 2;
+}
+
+/* 只给内容区铺不透明底色，避免下方回答从半透明气泡里透出来。 */
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble.conversation-sticky-user-bubble .ant-bubble-content {
   background: var(--bg-subtle);
 }
 
