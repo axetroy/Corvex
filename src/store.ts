@@ -23,6 +23,7 @@ import {
   normalizeConversationTitle,
   type Conversation,
   type ConversationFeedback,
+  type ConversationFeedbackFilter,
   type ConversationFeedbackStatus,
   type ConversationFollowUp,
   type ConversationMessage,
@@ -1166,10 +1167,12 @@ export class AppStore {
   listConversationFeedback(
     limit: number,
     offset: number,
-    status?: ConversationFeedbackStatus,
+    status?: ConversationFeedbackFilter,
   ): { items: ConversationFeedback[]; total: number } {
-    const where = status ? " WHERE status=?" : "";
-    const args = status ? [status] : [];
+    const where = status === "unresolved"
+      ? " WHERE status IN ('pending','in_progress')"
+      : status ? " WHERE status=?" : "";
+    const args = status && status !== "unresolved" ? [status] : [];
     const total = numberColumn(
       this.db.prepare(`SELECT COUNT(*) AS count FROM conversation_feedback${where}`).get(...args) as Record<string, unknown>,
       "count",

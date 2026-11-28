@@ -227,6 +227,9 @@ export interface Conversation extends ConversationSummary {
 /** 会话反馈的处理状态：待处理 → 处理中 → 已解决。 */
 export type ConversationFeedbackStatus = "pending" | "in_progress" | "resolved";
 
+/** 反馈列表筛选项；unresolved 表示尚未解决（待处理 + 处理中）。 */
+export type ConversationFeedbackFilter = ConversationFeedbackStatus | "unresolved";
+
 /** 用户从会话列表提交的 BUG 反馈，固定记录提交时的会话与轮次。 */
 export interface ConversationFeedback {
   id: string;

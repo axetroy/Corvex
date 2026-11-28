@@ -78,7 +78,10 @@ describe("feedback UI", () => {
     expect(page).toContain("admin-feedback-toolbar");
     expect(page).toContain("formatRelativeTime(");
     expect(page).toContain("FiFileText");
+    expect(page).toContain("aria-label={copy.adminFeedbackIssue}");
     expect(page).toContain("adminFeedbackTotalTemplate");
+    expect(page).toContain('defaultFilter: FeedbackFilter = "unresolved"');
+    expect(page).toContain("adminFeedbackStatusUnresolved");
   });
 
   it("downloads JSON through a temporary anchor and releases the object URL", () => {

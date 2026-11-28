@@ -118,9 +118,16 @@ describe("feedback HTTP routes", () => {
     const feedback = store.createConversationFeedback({
       conversationId, turnId, userId: "user-1", username: "alice", content: "bug",
     });
-    const listed = await app.inject({ method: "GET", url: "/api/ops/admin/feedback" });
+    const listed = await app.inject({ method: "GET", url: "/api/ops/admin/feedback?status=unresolved" });
     expect(listed.statusCode).toBe(200);
     expect(listed.json().total).toBe(1);
+    const resolved = await app.inject({
+      method: "PATCH", url: `/api/ops/admin/feedback/${feedback.id}`,
+      headers: { "content-type": "application/json" }, payload: JSON.stringify({ status: "resolved" }),
+    });
+    expect(resolved.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/ops/admin/feedback?status=unresolved" })).json().total).toBe(0);
+    expect((await app.inject({ method: "GET", url: "/api/ops/admin/feedback?status=resolved" })).json().total).toBe(1);
 
     const invalid = await app.inject({
       method: "PATCH", url: `/api/ops/admin/feedback/${feedback.id}`,

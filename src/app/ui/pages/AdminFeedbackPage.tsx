@@ -7,7 +7,7 @@ import { downloadFile } from "../lib/download.js";
 import { errorMessage } from "../../../errors.js";
 import { formatDate, formatRelativeTime } from "../lib/format.js";
 import type { Copy, Locale } from "../lib/i18n.js";
-import type { ConversationFeedback, ConversationFeedbackStatus } from "../lib/types.js";
+import type { ConversationFeedback, ConversationFeedbackFilter, ConversationFeedbackStatus } from "../lib/types.js";
 import { AdminPage } from "../components/AdminPage.js";
 import { ErrorBanner, Panel } from "../components/common.js";
 import "./AdminFeedbackPage.css";
@@ -24,13 +24,16 @@ interface FeedbackPage {
 
 const pageSize = 10;
 const statuses: readonly ConversationFeedbackStatus[] = ["pending", "in_progress", "resolved"];
+/** 默认只看未解决（待处理 + 处理中），已解决的反馈切到筛选项再看。 */
+type FeedbackFilter = ConversationFeedbackFilter | "all";
+const defaultFilter: FeedbackFilter = "unresolved";
 
 /** 管理中心「反馈」页：查看用户提交的 BUG、记录处理状态并导出对应会话。 */
 export function AdminFeedbackPage({ copy, locale }: Props) {
   const [items, setItems] = useState<ConversationFeedback[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState<ConversationFeedbackStatus | "">("");
+  const [status, setStatus] = useState<FeedbackFilter>(defaultFilter);
   const [token, setToken] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -42,7 +45,7 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     let active = true;
     setLoading(true);
     const query = new URLSearchParams({ limit: String(pageSize), offset: String((page - 1) * pageSize) });
-    if (status) query.set("status", status);
+    if (status !== "all") query.set("status", status);
     fetchJson<FeedbackPage>(`/api/ops/admin/feedback?${query.toString()}`, copy)
       .then((result) => {
         if (!active) return;
@@ -167,10 +170,9 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
               type="link"
               icon={<FiFileText />}
               title={copy.adminFeedbackIssue}
+              aria-label={copy.adminFeedbackIssue}
               onClick={() => void downloadIssue(item)}
-            >
-              {copy.adminFeedbackIssue}
-            </Button>
+            />
           ) : null}
         </div>
       ),
@@ -193,13 +195,16 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
           <Typography.Text type="secondary">
             {copy.adminFeedbackTotalTemplate.replace("{total}", String(total))}
           </Typography.Text>
-          <Select<ConversationFeedbackStatus | "">
+          <Select<FeedbackFilter>
             className="admin-feedback-filter"
             value={status}
             onChange={(value) => { setStatus(value); setPage(1); }}
             options={[
-              { value: "", label: copy.adminFeedbackStatusFilterAll },
-              ...statuses.map((value) => ({ value, label: statusLabel(value) })),
+              { value: "unresolved", label: copy.adminFeedbackStatusUnresolved },
+              { value: "pending", label: copy.adminFeedbackStatusPending },
+              { value: "in_progress", label: copy.adminFeedbackStatusInProgress },
+              { value: "resolved", label: copy.adminFeedbackStatusResolved },
+              { value: "all", label: copy.adminFeedbackStatusFilterAll },
             ]}
             aria-label={copy.adminFeedbackColumnStatus}
           />

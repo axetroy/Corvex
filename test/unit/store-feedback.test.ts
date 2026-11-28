@@ -43,6 +43,19 @@ describe("conversation feedback store", () => {
     expect(store!.updateConversationFeedback("missing", { status: "resolved" })).toBeUndefined();
   });
 
+  it("filters unresolved feedback by default semantics", async () => {
+    const { conversationId } = await seeded();
+    for (const [content, status] of [["a", "pending"], ["b", "in_progress"], ["c", "resolved"]] as const) {
+      const item = store!.createConversationFeedback({
+        conversationId, turnId: "turn-1", userId: "user-1", username: "alice", content,
+      });
+      store!.updateConversationFeedback(item.id, { status });
+    }
+    expect(store!.listConversationFeedback(10, 0, "unresolved").items.map((item) => item.content).sort())
+      .toEqual(["a", "b"]);
+    expect(store!.listConversationFeedback(10, 0, "resolved").total).toBe(1);
+  });
+
   it("migrates a legacy feedback table so unbound reports can be stored", async () => {
     const directory = await mkdtemp(join(tmpdir(), "corvex-feedback-migration-"));
     const path = join(directory, "state.db");

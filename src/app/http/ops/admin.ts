@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { currentUser, requireAdmin } from "../../auth/context.js";
-import type { ConversationFeedbackStatus } from "../../../model.js";
+import type { ConversationFeedbackFilter, ConversationFeedbackStatus } from "../../../model.js";
 import { buildFeedbackExport } from "../../feedback-export.js";
 import type { OpsContext } from "../context.js";
 import { idParam, optionalInteger, queryParam, readJsonObject, sendBinary, sendJson } from "../respond.js";
 import { registerSkillManagementRoutes } from "./skill-management.js";
 
+const feedbackFilters: readonly ConversationFeedbackFilter[] = ["unresolved", "pending", "in_progress", "resolved"];
 const feedbackStatuses: readonly ConversationFeedbackStatus[] = ["pending", "in_progress", "resolved"];
 
 
@@ -104,7 +105,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: OpsContext): void
       admin.get("/feedback", async (request, reply) => {
         const query = request.query as Record<string, unknown>;
         const rawStatus = queryParam(query, "status") ?? "";
-        const status = feedbackStatuses.find((item) => item === rawStatus);
+        const status = feedbackFilters.find((item) => item === rawStatus);
         if (rawStatus && !status) {
           sendJson(reply, 400, { error: "invalid status" });
           return;
