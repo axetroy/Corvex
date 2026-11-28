@@ -1772,7 +1772,7 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
                           <button
                             type="button"
                             className="conversation-queue-button"
-                            aria-label={copy.queue}
+                            aria-label={copy.queueAction}
                             title={copy.queueShortcutHint}
                             disabled={busy || !draftMessage.trim() || attachments.length > 0}
                             onClick={() => {
@@ -1780,7 +1780,7 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
                               if (queued) void submitMessage(queued, "queue");
                             }}
                           >
-                            <span>{copy.queue}</span>
+                            <span>{copy.queueAction}</span>
                             <kbd className="conversation-queue-shortcut">⌘/Ctrl ↵</kbd>
                           </button>
                         </div>
