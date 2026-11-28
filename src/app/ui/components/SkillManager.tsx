@@ -277,7 +277,13 @@ export function SkillManager({ copy, scope }: { copy: Copy; scope: "global" | "p
         copy={copy}
         basePath={base}
         onClose={() => setImportOpen(false)}
-        onImported={() => setNotice(copy.skillManagerSaved)}
+        onImported={(result) => {
+          setImportOpen(false);
+          setNotice(copy.skillImportSuccess
+            .replace("{created}", String(result.created.length))
+            .replace("{skipped}", String(result.skipped.length))
+            .replace("{errors}", String(result.errors.length)));
+        }}
       />
       <Modal
         open={updateOpen}

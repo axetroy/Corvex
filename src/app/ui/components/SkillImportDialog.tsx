@@ -32,7 +32,7 @@ interface Props {
   open: boolean;
   copy: Copy;
   onClose: () => void;
-  onImported: () => void;
+  onImported: (result: ImportResult) => void;
   /** 管理端或个人端的技能路由前缀。 */
   basePath?: string;
 }
@@ -108,8 +108,7 @@ export function SkillImportDialog({ open, copy, onClose, onImported, basePath = 
       const next = await sendJson<ImportResult>(`${basePath}/import`, {
         token: preview.token, selected, overwrite,
       }, copy, "POST");
-      setResult(next);
-      onImported();
+      onImported(next);
       reset();
     } catch (cause) {
       setError(errorMessage(cause));
