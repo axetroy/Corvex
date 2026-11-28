@@ -545,6 +545,53 @@ export class ConversationRunner {
     await this.repo.discardConversationFile(workspace, id, path, signal);
   }
 
+  /** 读取某一轮结束时的检查点；没有保存过改动时返回 undefined。 */
+  async getTurnCheckpoint(conversation: Conversation, turnId: string, signal?: AbortSignal) {
+    return this.repo.getConversationTurnCheckpoint(conversation.projectId, conversation.id, turnId, signal);
+  }
+
+  private assertNoActiveTurn(conversationId: string): void {
+    if (this.running.has(conversationId) || this.hasActiveTurn(conversationId) ||
+      this.store.activeConversationIds().has(conversationId)) {
+      throw new Error("cannot change checkpoints while a turn is active");
+    }
+  }
+
+  /**
+   * 把当前会话的改动 ref 指向某一轮检查点，并把基线设为该提交的父提交。
+   * 丢弃当前未发布改动；调用方必须先让用户确认。
+   */
+  async restoreCheckpoint(conversation: Conversation, turnId: string, signal?: AbortSignal) {
+    this.assertNoActiveTurn(conversation.id);
+    const checkpoint = await this.repo.getConversationTurnCheckpoint(
+      conversation.projectId, conversation.id, turnId, signal,
+    );
+    if (!checkpoint) throw new Error("this turn has no saved checkpoint");
+    const workspace = this.workspaces.get(conversation.id)?.workspace;
+    await this.repo.restoreConversationCheckpoint(
+      conversation.projectId, conversation.id, checkpoint.sha, workspace, signal,
+    );
+    this.store.setConversationBaseSha(
+      conversation.id, checkpoint.parentSha, conversation.baseBranch || conversation.targetBranch,
+    );
+    // 下一轮需要按新基线重新校验/检出，避免复用旧工作区缓存。
+    this.workspaces.delete(conversation.id);
+    return checkpoint;
+  }
+
+  /** 把检查点提交复制到新会话 ref；原会话不受影响。 */
+  async forkCheckpoint(
+    conversation: Conversation,
+    targetConversationId: string,
+    sha: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.assertNoActiveTurn(conversation.id);
+    await this.repo.cloneConversationRef(
+      conversation.projectId, conversation.id, targetConversationId, sha, signal,
+    );
+  }
+
   /** 控制台文件操作后把 worktree 改动写入会话 ref，避免淘汰 worktree 时丢失。 */
   async saveConversationChangesById(conversationId: string, projectId: number, expectedSha: string): Promise<void> {
     await this.repo.saveConversationChangesById(projectId, conversationId, expectedSha);

@@ -961,5 +961,59 @@ describe("Git workflows", () => {
     expect(() => conversationWorkspaceName("")).toThrow("invalid path characters");
     expect(() => conversationWorkspaceName("a/b")).toThrow("invalid path characters");
   });
+
+  it("reads turn checkpoints, restores a session ref and clones it to a fork", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-checkpoint-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(root, { recursive: true });
+    await execFile("git", ["init", "-q", "--bare", bare]);
+    await mkdir(source);
+    await execFile("git", ["init", "-q", source]);
+    await execFile("git", ["-C", source, "config", "user.email", "test@example.com"]);
+    await execFile("git", ["-C", source, "config", "user.name", "Corvex test"]);
+    await writeFile(join(source, "a.txt"), "base\n");
+    await execFile("git", ["-C", source, "add", "a.txt"]);
+    await execFile("git", ["-C", source, "commit", "-q", "-m", "base"]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "-q", "origin", "--all"]);
+    const mirrorPath = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "-q", "--mirror", bare, mirrorPath]);
+    await execFile("git", ["--git-dir", mirrorPath, "config", "user.email", "test@example.com"]);
+    await execFile("git", ["--git-dir", mirrorPath, "config", "user.name", "Corvex test"]);
+    const headSha = (await execFile("git", ["--git-dir", mirrorPath, "rev-parse", "HEAD"], { encoding: "utf8" })).stdout.trim();
+    const conversationId = "33333333-3333-4333-8333-333333333333";
+    const forkId = "44444444-4444-4444-8444-444444444444";
+    const workspacePath = join(root, "workspaces", "7", `conversation-${conversationId}`);
+    await mkdir(join(root, "workspaces", "7"), { recursive: true });
+    await execFile("git", ["--git-dir", mirrorPath, "worktree", "add", "-q", "--detach", workspacePath, headSha]);
+    const workspace: Workspace = { projectId: 7, workspaceName: `conversation-${conversationId}`, path: workspacePath, headSha };
+    const manager = new GitManager(root, "https://gitlab.example.com");
+
+    await writeFile(join(workspacePath, "a.txt"), "checkpoint one\n");
+    const first = await manager.saveConversationChanges(workspace, conversationId, undefined, undefined, "turn-1");
+    expect(first).toBeDefined();
+    await writeFile(join(workspacePath, "a.txt"), "checkpoint two\n");
+    await manager.saveConversationChanges(workspace, conversationId, undefined, undefined, "turn-2");
+
+    const checkpoint = await manager.getConversationTurnCheckpoint(7, conversationId, "turn-1");
+    expect(checkpoint).toMatchObject({ sha: first!.sha, parentSha: headSha, paths: ["a.txt"] });
+    expect(await manager.getConversationTurnCheckpoint(7, conversationId, "missing")).toBeUndefined();
+
+    await writeFile(join(workspacePath, "a.txt"), "unpublished\n");
+    await manager.restoreConversationCheckpoint(7, conversationId, checkpoint!.sha, workspace);
+    const head = await git(workspacePath, "rev-parse", "HEAD");
+    expect(head).toBe(checkpoint!.sha);
+    const refSha = await git(mirrorPath, "rev-parse", `refs/conversations/${conversationId}`);
+    expect(refSha).toBe(checkpoint!.sha);
+
+    await manager.cloneConversationRef(7, conversationId, forkId, checkpoint!.sha);
+    const forkSha = await git(mirrorPath, "rev-parse", `refs/conversations/${forkId}`);
+    expect(forkSha).toBe(checkpoint!.sha);
+    expect(await git(mirrorPath, "rev-parse", `refs/conversations/${conversationId}`)).toBe(checkpoint!.sha);
+  });
+
 });
 

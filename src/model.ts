@@ -732,6 +732,8 @@ export interface CreateConversationInput {
   projectName: string;
   targetBranch: string;
   headSha: string;
+  /** 派生会话的基线（检查点父提交）；省略时使用 headSha。 */
+  baseSha?: string;
   actorId: number;
   request: string;
   /** 随本轮传入的上传附件 ID；服务端已校验归属，缺省为空。 */

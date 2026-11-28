@@ -337,6 +337,9 @@ export class CorvexServer {
         this.startConversationTurn(turnId, gitlab, responseLanguage);
       },
       runScheduledTaskNow: (taskId) => this.scheduledTasks.runNow(taskId),
+      getTurnCheckpoint: (conversation, turnId) => this.conversations.getTurnCheckpoint(conversation, turnId),
+      restoreCheckpoint: (conversation, turnId) => this.conversations.restoreCheckpoint(conversation, turnId),
+      forkCheckpoint: (conversation, targetId, sha) => this.conversations.forkCheckpoint(conversation, targetId, sha),
     };
   }
 

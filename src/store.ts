@@ -1049,7 +1049,7 @@ export class AppStore {
          VALUES (?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         conversationId, input.projectId, input.projectName, input.targetBranch, mode,
-        input.headSha, input.targetBranch, input.ownerUserId ?? "", now, now,
+        input.baseSha ?? input.headSha, input.targetBranch, input.ownerUserId ?? "", now, now,
       );
       return this.enqueueConversationTurn(conversationId, input, now);
     });
@@ -2490,6 +2490,7 @@ export class AppStore {
     if (!Number.isSafeInteger(input.projectId) || input.projectId < 1) throw new Error("project ID must be positive");
     if (!input.targetBranch.trim() || input.targetBranch.length > 255) throw new Error("target branch is invalid");
     if (!/^[a-f0-9]{40,64}$/i.test(input.headSha)) throw new Error("conversation head SHA is invalid");
+    if (input.baseSha !== undefined && !/^[a-f0-9]{40,64}$/i.test(input.baseSha)) throw new Error("conversation base SHA is invalid");
     if (!Number.isSafeInteger(input.actorId) || input.actorId < 0) throw new Error("actor ID is invalid");
     if (input.projectName.length > 255) throw new Error("conversation labels are too long");
     if (input.mode !== undefined && !isConversationMode(input.mode)) throw new Error("conversation mode is invalid");

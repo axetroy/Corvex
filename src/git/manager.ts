@@ -1338,6 +1338,95 @@ export class GitManager {
     );
   }
 
+  /**
+   * 读取某一轮结束时的检查点：优先取该轮的 ref，包含提交 SHA、父提交与变更路径。
+   * 某一轮没有保存改动时返回 undefined，调用方可回退到会话基线。
+   */
+  async getConversationTurnCheckpoint(
+    projectId: number,
+    conversationId: string,
+    turnId: string,
+    signal?: AbortSignal,
+  ): Promise<{ sha: string; parentSha: string; paths: string[] } | undefined> {
+    if (!conversationRefPattern.test(conversationId) || !conversationRefPattern.test(turnId)) {
+      throw new Error("invalid conversation or turn ID");
+    }
+    const changes = await this.getConversationTurnChanges(projectId, conversationId, turnId, signal);
+    if (!changes.sha) return undefined;
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    const parent = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "rev-parse", `${changes.sha}^`],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+    );
+    const parentSha = parent.stdout.toString().trim();
+    if (!shaPattern.test(parentSha)) throw new Error("turn checkpoint has no valid parent commit");
+    return { sha: changes.sha, parentSha, paths: changes.files.map((file) => file.path) };
+  }
+
+  /**
+   * 把会话改动 ref 指回已有检查点。不创建新提交、不改轮次 ref、不碰远端。
+   * 有常驻 worktree 时先把它切到该提交；本地分支上拒绝操作，避免改写已检出的分支。
+   */
+  async restoreConversationCheckpoint(
+    projectId: number,
+    conversationId: string,
+    sha: string,
+    workspace?: Workspace,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("project ID must be positive");
+    if (!conversationRefPattern.test(conversationId)) throw new Error("invalid conversation ID");
+    if (!shaPattern.test(sha)) throw new Error("checkpoint must be a full SHA");
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
+    await this.verifyCheckpointCommit(mirror, sha, signal);
+    await this.withProjectLock(projectId, async () => {
+      if (workspace) {
+        this.validateWorkspace(workspace);
+        const branch = await this.currentBranch(workspace, signal);
+        if (branch) throw new Error("cannot restore a checkpoint while the worktree is on a local branch");
+        await this.run(
+          workspace.path, ["checkout", "--detach", "--force", sha],
+          undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
+        );
+      }
+      await this.run(
+        this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationChangesRef(conversationId), sha],
+        undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+      );
+    });
+  }
+
+  /** 把源会话的检查点复制到新会话 ref；只在本地镜像写目标 ref。 */
+  async cloneConversationRef(
+    projectId: number,
+    sourceConversationId: string,
+    targetConversationId: string,
+    sha: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("project ID must be positive");
+    if (!conversationRefPattern.test(sourceConversationId) || !conversationRefPattern.test(targetConversationId)) {
+      throw new Error("invalid conversation ID");
+    }
+    if (!shaPattern.test(sha)) throw new Error("checkpoint must be a full SHA");
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
+    await this.verifyCheckpointCommit(mirror, sha, signal);
+    await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationChangesRef(targetConversationId), sha],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+    );
+  }
+
+  private async verifyCheckpointCommit(mirror: string, sha: string, signal?: AbortSignal): Promise<void> {
+    const result = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "cat-file", "-e", `${sha}^{commit}`],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+    );
+    if (result.exitCode !== 0) throw new Error("checkpoint commit is not available in the local mirror");
+  }
+
   /** 删除一个对话的常驻 worktree；目录不存在时视为已清理。 */
   async removeConversationWorkspace(workspace: Workspace, signal?: AbortSignal): Promise<void> {
     if (workspace.projectId <= 0 || !conversationWorkspacePattern.test(workspace.workspaceName)) {

@@ -39,4 +39,8 @@ export interface OpsContext {
   startConversationTurn(turnId: string, gitlab: GitLabClient, responseLanguage?: ResponseLanguage): void;
   /** 手动触发一次计划任务（等价事件触发）。 */
   runScheduledTaskNow(taskId: string): Promise<boolean>;
+  /** 轮次检查点：还原会话与派生新会话。 */
+  getTurnCheckpoint(conversation: import("../../model.js").Conversation, turnId: string): Promise<{ sha: string; parentSha: string; paths: string[] } | undefined>;
+  restoreCheckpoint(conversation: import("../../model.js").Conversation, turnId: string): Promise<{ sha: string; parentSha: string; paths: string[] }>;
+  forkCheckpoint(conversation: import("../../model.js").Conversation, targetConversationId: string, sha: string): Promise<void>;
 }
