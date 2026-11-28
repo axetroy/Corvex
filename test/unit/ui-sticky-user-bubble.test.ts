@@ -5,10 +5,12 @@ describe("sticky user bubble", () => {
   it("sticks the user bubble instead of rendering a separate pinned bar", () => {
     const css = readFileSync("src/app/ui/pages/ConversationsPage.css", "utf8");
     const start = css.indexOf(".conversation-transcript .conversation-sticky-user-bubble .ant-bubble-content");
-    const block = css.slice(start, css.indexOf(".conversation-turn-nav {", start));
+    const block = css.slice(start, css.indexOf("}\n", start));
     expect(block).toContain("position: sticky");
     expect(block).toContain("top: 0");
-    expect(block).toContain("width: 100%");
+    expect(block).toContain("width: fit-content");
+    expect(block).toContain("margin-left: auto");
+    expect(block).not.toContain("  width: 100%;");
     expect(css).toContain(".conversation-sticky-user-bubble .ant-bubble-body {");
     expect(css).toContain("display: contents");
     expect(css).toContain("conversation-sticky-user-bubble .ant-bubble-content {");

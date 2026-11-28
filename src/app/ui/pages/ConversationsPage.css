@@ -300,11 +300,13 @@
   display: contents;
 }
 
-/* 只让当前轮次用户气泡的内容区吸顶，贴顶且占满可用宽度。 */
+/* 只让当前轮次用户气泡的内容块吸顶，保留气泡原本宽度与右侧对齐。 */
 .conversation-transcript .conversation-sticky-user-bubble .ant-bubble-content {
   position: sticky;
   top: 0;
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
   background: var(--bg-subtle);
 }
 
