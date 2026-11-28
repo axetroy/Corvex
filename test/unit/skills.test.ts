@@ -192,3 +192,12 @@ Do $ARGUMENTS.
     expect(expandSkillTemplate("Review the changes", "")).toBe("Review the changes");
   });
 });
+
+describe("long skill documents", () => {
+  it("accepts a large but valid SKILL.md body", () => {
+    const body = "# Long skill\n\n".repeat(900);
+    const parsed = parseSkillDocument(`---\nname: long-skill\ndescription: A long skill\n---\n\n${body}`);
+    expect(parsed.content.length).toBeGreaterThan(8_000);
+    expect(validateSkillDocument(parsed)).toEqual([]);
+  });
+});

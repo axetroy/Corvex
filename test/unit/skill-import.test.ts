@@ -86,6 +86,16 @@ describe("skill import", () => {
     expect(result.issues.some((issue) => issue.path === "broken/SKILL.md")).toBe(true);
   });
 
+  it("discovers long SKILL.md files from real-world skill repos", async () => {
+    const longDocument = skill("github-cdn-redirect") + "# Rules\n\n" + "- keep a long guide\n".repeat(450);
+    expect(longDocument.length).toBeGreaterThan(8_000);
+    const result = await discoverSkillsFromZip(zip({
+      ".agents/skills/github-cdn-redirect/SKILL.md": longDocument,
+    }));
+    expect(result.skills.map((item) => item.name)).toEqual(["github-cdn-redirect"]);
+    expect(result.issues).toEqual([]);
+  });
+
   it("enforces the archive size cap", async () => {
     await expect(discoverSkillsFromZip(Buffer.alloc(skillImportLimits.maxArchiveBytes + 1)))
       .rejects.toThrow(/byte limit/);

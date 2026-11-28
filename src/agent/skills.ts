@@ -125,6 +125,9 @@ export function isValidSkillName(name: string): boolean {
   return name.length >= 1 && name.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name);
 }
 
+/** SKILL.md 正文上限；长技能（如带完整使用指南）可能超过一万字符，按模型按需读取的方式放宽。 */
+const maxSkillBodyChars = 32_000;
+
 /** 校验解析后的 SKILL.md；返回错误信息数组，空数组表示合法。 */
 export function validateSkillDocument(skill: ParsedSkillDocument): string[] {
   const problems: string[] = [];
@@ -133,7 +136,7 @@ export function validateSkillDocument(skill: ParsedSkillDocument): string[] {
   }
   if (!skill.content) problems.push("SKILL.md body must not be empty");
   if (!skill.description) problems.push("description must not be empty");
-  if (skill.content.length > 8_000) problems.push("body must be at most 8000 characters");
+  if (skill.content.length > maxSkillBodyChars) problems.push(`body must be at most ${maxSkillBodyChars} characters`);
   if (skill.description.length > 1_024) problems.push("description must be at most 1024 characters");
   if (skill.whenToUse.length > 512) problems.push("when_to_use must be at most 512 characters");
   if (skill.description.length + skill.whenToUse.length > 1_536) {
