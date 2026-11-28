@@ -27,9 +27,10 @@ describe("conversation checkpoint marker", () => {
 
   it("sits between turns and reveals actions on hover", () => {
     const page = source("pages/ConversationsPage.tsx");
-    expect(page).toContain("checkpointTurnByMessageId");
-    expect(page).toContain("checkpointTurnId={checkpointTurnByMessageId.get(message.id)}");
-    expect(page).toContain("checkpointRefreshToken={refreshToken}");
+    expect(page).toContain('role: "divider"');
+    expect(page).toContain("checkpoint-${message.id}");
+    expect(page).toContain("return [...checkpointItem, bubble];");
+    expect(page).toContain("refreshToken={refreshToken}");
     expect(page).toContain("onChanged={() => setPollToken((value) => value + 1)}");
     const marker = source("components/ConversationCheckpointMarker.tsx");
     expect(marker).toContain("is-idle");

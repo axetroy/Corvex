@@ -146,10 +146,6 @@ function MessageContent({
   cards,
   locale,
   onPreviewAttachment,
-  checkpointRefreshToken,
-  checkpointTurnId,
-  onConversationChange,
-  onChanged,
 }: {
   message: ConversationMessage;
   copy: Copy;
@@ -167,11 +163,6 @@ function MessageContent({
   execs?: ReadonlyMap<string, ExecDisplay>;
   /** 只有最新一轮的回答才展示建议；用户发起下一轮后旧建议过期。 */
   showSuggestions?: boolean;
-  checkpointRefreshToken?: number;
-  /** 用户消息上方的检查点属于前一轮（轮次之间的分割线）。 */
-  checkpointTurnId?: string;
-  onConversationChange?: (conversationId: string) => void;
-  onChanged?: () => void;
 }) {
   const [messageExpanded, setMessageExpanded] = useState(false);
   const codeComponentsProps = useMemo(() => ({
@@ -188,16 +179,6 @@ function MessageContent({
     const clamped = isLong && !messageExpanded;
     return (
       <div className="conversation-message-text" data-turn-id={message.id}>
-        {checkpointTurnId && conversationId ? (
-          <ConversationCheckpointMarker
-            conversationId={conversationId}
-            turnId={checkpointTurnId}
-            copy={copy}
-            refreshToken={checkpointRefreshToken}
-            onConversationChange={onConversationChange}
-            onChanged={onChanged}
-          />
-        ) : null}
         <span className={`conversation-message-text-body${clamped ? " is-clamped" : ""}`}>{message.content}</span>
         {isLong ? (
           <button
@@ -1278,16 +1259,27 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
   );
   // 只有最后一条消息（最新一轮）的建议才有效；用户继续提问后旧建议隐藏。
   const lastMessageId = transcriptMessages.at(-1)?.id;
-  // 用户消息上方展示「前一轮」的检查点，作为两轮之间的分割线。
-  const checkpointTurnByMessageId = new Map<string, string>();
-  transcriptMessages.forEach((message, index) => {
-    if (message.role !== "user") return;
-    const previous = transcriptMessages[index - 1];
-    if (previous?.turnId) checkpointTurnByMessageId.set(message.id, previous.turnId);
-  });
-  const bubbleItems: BubbleItemType[] = transcriptMessages.map((message) => {
+  const bubbleItems: BubbleItemType[] = transcriptMessages.flatMap((message, index) => {
     const streaming = message.role === "assistant" && message.status === "running" &&
       streamedReply?.turnId === message.turnId;
+    // 分割项必须独立于用户气泡，否则会挤在消息文本里。
+    const previousTurnId = transcriptMessages[index - 1]?.turnId;
+    const checkpointItem: BubbleItemType[] = message.role === "user" && previousTurnId && selectedConversationId
+      ? [{
+          key: `checkpoint-${message.id}`,
+          role: "divider",
+          content: (
+            <ConversationCheckpointMarker
+              conversationId={selectedConversationId}
+              turnId={previousTurnId}
+              copy={copy}
+              refreshToken={refreshToken}
+              onConversationChange={onConversationChange}
+              onChanged={() => setPollToken((value) => value + 1)}
+            />
+          ),
+        }]
+      : [];
     const streamedSegments = message.turnId ? timelineByTurn[message.turnId] ?? [] : [];
     // 刷新后用落库的过程快照还原每次思考、中间回复与工具调用；旧数据回退到工具摘要。
     const persistedSegments: ConversationTimelineSegment[] = [];
@@ -1349,7 +1341,7 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
       seenCards.add(key);
       cards.push(card);
     }
-    return {
+    const bubble: BubbleItemType = {
       key: message.id,
       role: message.role === "user" ? "user" : "ai",
       header: (
@@ -1372,10 +1364,6 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
         conversationId={selectedConversationId}
         onSuggestion={(text) => applySuggestion(text)}
         showSuggestions={message.id === lastMessageId}
-        checkpointRefreshToken={refreshToken}
-        checkpointTurnId={checkpointTurnByMessageId.get(message.id)}
-        onConversationChange={onConversationChange}
-        onChanged={() => setPollToken((value) => value + 1)}
       />,
       // 只让当前轮次对应的用户气泡吸顶：多个同时 sticky 会互相重叠成一团。
       ...(message.role === "user" && message.id === activeTurnNavId
@@ -1385,6 +1373,7 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
       loading: false,
       status: message.status === "failed" ? "error" : message.status === "completed" ? "success" : undefined,
     };
+    return [...checkpointItem, bubble];
   });
 
   let userTurnNumber = 0;
