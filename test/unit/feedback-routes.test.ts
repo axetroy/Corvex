@@ -137,8 +137,10 @@ describe("feedback HTTP routes", () => {
 
     const exported = await app.inject({ method: "GET", url: `/api/ops/admin/feedback/${feedback.id}/export` });
     expect(exported.statusCode).toBe(200);
-    expect(exported.headers["content-disposition"]).toContain("attachment");
-    expect(JSON.parse(exported.body).format).toBe("corvex-conversation-feedback/v1");
+    expect(exported.headers["content-type"]).toContain("text/markdown");
+    expect(exported.headers["content-disposition"]).toContain(".md");
+    expect(exported.body).toContain("# BUG 反馈");
+    expect(exported.body).toContain("## 会话记录");
   });
 
   it("denies non-admins and reports missing feedback", async () => {

@@ -169,7 +169,7 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: OpsContext): void
           sendJson(reply, 404, { error: "conversation not found" });
           return;
         }
-        sendBinary(reply, exported.body, "application/json; charset=utf-8", {
+        sendBinary(reply, exported.body, "text/markdown; charset=utf-8", {
           "content-disposition": `attachment; filename="${exported.filename}"`,
           "x-corvex-export-truncated": String(exported.truncated),
         });

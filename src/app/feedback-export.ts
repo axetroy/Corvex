@@ -1,12 +1,12 @@
 import type { AppStore } from "../store.js";
 import type { ConversationFeedback } from "../model.js";
-import { redactModelFacingText, sanitizeSensitiveValue } from "../redact.js";
+import { redactModelFacingText } from "../redact.js";
 
-/** 导出 JSON 的总字节上限；超出时自动收缩单字段预算并在文件里标注 truncated。 */
+/** 导出 Markdown 的总字节上限；超出时自动收缩单字段预算并在文件里标注 truncated。 */
 const maxExportBytes = 8 << 20;
 /** 单条文本字段的初始预算，逐轮减半直到整体装得下。 */
 const initialFieldBudget = 32 << 10;
-/** 单段列表最多保留的条目数；与 sanitizeSensitiveValue 的截断上限一致。 */
+/** 单段列表最多保留的条目数。 */
 const maxSectionEntries = 500;
 
 export interface FeedbackExport {
@@ -23,14 +23,21 @@ function clip(value: string | null | undefined, budget: number): string {
 
 function section<T>(items: readonly T[] | undefined): { items: T[]; truncated: boolean } {
   const source = items ?? [];
-  return {
-    items: source.slice(0, maxSectionEntries),
-    truncated: source.length > maxSectionEntries,
-  };
+  return { items: source.slice(0, maxSectionEntries), truncated: source.length > maxSectionEntries };
+}
+
+/** 四反引号围栏，避免正文里的 ``` 提前闭合代码块。 */
+function codeBlock(value: string): string {
+  return `\n\`\`\`\n${value.trimEnd()}\n\`\`\`\n`;
+}
+
+function bullet(label: string, value: string): string {
+  return `- **${label}**：${value || "—"}\n`;
 }
 
 /**
- * 把反馈关联的会话序列化为可下载 JSON。
+ * 把反馈关联的会话整理成一份可直接交给 Agent 的 Markdown Issue：
+ * 上半部分是定位问题的上下文，下半部分是逐轮请求、回复、工具轨迹与执行步骤。
  * 用户请求与助手回复是原文入库，轨迹虽已落库脱敏，这里仍统一二次脱敏 + 限长；
  * 绝不携带用户令牌、宿主绝对路径或超出上限的原始负载。
  */
@@ -48,96 +55,78 @@ export function buildFeedbackExport(
     const turns = section(full?.turns);
     const trajectory = section(full?.trajectory);
     const events = section(full?.events);
-    const payload = {
-      format: "corvex-conversation-feedback/v1",
-      exportedAt: new Date().toISOString(),
-      truncated: false as boolean,
-      feedback: {
-        id: feedback.id,
-        conversationId: feedback.conversationId,
-        turnId: feedback.turnId,
-        submittedAt: feedback.createdAt,
-        content: clip(feedback.content, budget),
-        status: feedback.status,
-        note: clip(feedback.note, budget),
-      },
-      conversation: {
-        id: conversation.id,
-        title: clip(conversation.title, budget),
-        projectId: conversation.projectId,
-        projectName: clip(conversation.projectName, budget),
-        targetBranch: clip(conversation.targetBranch, budget),
-        createdAt: conversation.createdAt,
-        updatedAt: conversation.updatedAt,
-        turnCount: conversation.turnCount,
-        ownerUserId: conversation.ownerUserId,
-      },
-      messages: messages.items.map((message) => ({
-        id: message.id,
-        role: message.role,
-        kind: message.kind,
-        content: clip(message.content, budget),
-        turnId: message.turnId,
-        createdAt: message.createdAt,
-        updatedAt: message.updatedAt,
-        attachments: message.attachments.map((item) => ({
-          filename: clip(item.filename, budget), mime: item.mime, sizeBytes: item.sizeBytes,
-        })),
-      })),
-      turns: turns.items.map((turn) => ({
-        turnId: turn.turnId,
-        status: turn.status,
-        request: clip(turn.request, budget),
-        headSha: turn.headSha,
-        attemptCount: turn.attemptCount,
-        createdAt: turn.createdAt,
-        updatedAt: turn.updatedAt,
-        lastError: clip(turn.lastError, budget),
-      })),
-      trajectory: trajectory.items.map((entry) => ({
-        id: entry.id,
-        turnId: entry.turnId,
-        attempt: entry.attempt,
-        round: entry.round,
-        kind: entry.kind,
-        name: entry.name,
-        status: entry.status,
-        startedAt: entry.startedAt,
-        finishedAt: entry.finishedAt,
-        durationMs: entry.durationMs,
-        model: entry.model,
-        inputTokens: entry.inputTokens,
-        outputTokens: entry.outputTokens,
-        input: clip(entry.input, budget),
-        output: clip(entry.output, budget),
-        schema: clip(entry.schema, budget),
-        rawContent: clip(entry.rawContent, budget),
-        errorDetail: clip(entry.errorDetail, budget),
-      })),
-      events: events.items.map((entry) => ({
-        id: entry.id,
-        turnId: entry.turnId,
-        attempt: entry.attempt,
-        step: entry.step,
-        status: entry.status,
-        startedAt: entry.startedAt,
-        finishedAt: entry.finishedAt,
-        durationMs: entry.durationMs,
-        input: clip(entry.input, budget),
-        output: clip(entry.output, budget),
-        errorDetail: clip(entry.errorDetail, budget),
-      })),
-    };
-    payload.truncated = messages.truncated || turns.truncated || trajectory.truncated || events.truncated;
-    const json = JSON.stringify(sanitizeSensitiveValue(payload));
-    if (Buffer.byteLength(json) <= maxExportBytes || budget <= 256) {
-      if (Buffer.byteLength(json) > maxExportBytes) payload.truncated = true;
+    const truncated = messages.truncated || turns.truncated || trajectory.truncated || events.truncated;
+
+    const lines: string[] = [];
+    lines.push(`# BUG 反馈：${clip(conversation.title, budget) || feedback.conversationId}\n`);
+    lines.push("> 由 Corvex 反馈导出，包含定位上下文与完整会话记录，可直接交给 Agent 分析。\n");
+    if (truncated) lines.push("> ⚠️ 内容超出导出上限，已按字段与条目数截断。\n");
+
+    lines.push("\n## 上下文\n");
+    lines.push(bullet("反馈 ID", feedback.id));
+    lines.push(bullet("会话 ID", feedback.conversationId));
+    lines.push(bullet("当前轮次", feedback.turnId));
+    lines.push(bullet("项目", `${conversation.projectName} (${conversation.projectId})`));
+    lines.push(bullet("目标分支", clip(conversation.targetBranch, budget)));
+    lines.push(bullet("同步基线", `${clip(conversation.baseBranch, budget)} @ ${clip(conversation.baseSha, budget)}`));
+    lines.push(bullet("提交人", feedback.username));
+    lines.push(bullet("提交时间", feedback.createdAt));
+    lines.push(bullet("处理状态", feedback.status));
+    lines.push(bullet("处理备注", clip(feedback.note, budget)));
+    lines.push(bullet("导出时间", new Date().toISOString()));
+
+    lines.push("\n## 反馈内容\n");
+    lines.push(codeBlock(clip(feedback.content, budget)));
+
+    lines.push("\n## 会话记录\n");
+    if (turns.items.length === 0) lines.push("（暂无轮次）\n");
+    turns.items.forEach((turn, index) => {
+      lines.push(`\n### 第 ${index + 1} 轮 · ${turn.turnId}\n`);
+      lines.push(bullet("状态", turn.status));
+      lines.push(bullet("时间", `${turn.createdAt} → ${turn.updatedAt}`));
+      lines.push(bullet("固定提交", turn.headSha));
+      lines.push(bullet("尝试次数", String(turn.attemptCount)));
+      if (turn.lastError) lines.push(bullet("错误", clip(turn.lastError, budget)));
+
+      lines.push("\n**用户输入**\n");
+      lines.push(codeBlock(clip(turn.request, budget)));
+
+      const answer = messages.items.find((message) => message.role === "assistant" && message.turnId === turn.turnId);
+      if (answer) {
+        lines.push("\n**助手回复**\n");
+        lines.push(codeBlock(clip(answer.content, budget)));
+      }
+
+      const turnTrace = trajectory.items.filter((entry) => entry.turnId === turn.turnId);
+      if (turnTrace.length > 0) {
+        lines.push("\n**轨迹**\n");
+        for (const entry of turnTrace) {
+          lines.push(`- [${entry.kind}] ${entry.name} · ${entry.status}${entry.durationMs === null ? "" : ` · ${entry.durationMs}ms`}${entry.round === null ? "" : ` · 第 ${entry.round} 轮`}\n`);
+          if (entry.input) lines.push(`  - 输入：${clip(entry.input, budget).replace(/\n/g, " ")}\n`);
+          if (entry.output) lines.push(`  - 输出：${clip(entry.output, budget).replace(/\n/g, " ")}\n`);
+          if (entry.errorDetail) lines.push(`  - 错误：${clip(entry.errorDetail, budget).replace(/\n/g, " ")}\n`);
+          if (entry.rawContent) lines.push(`  - 原始内容：${clip(entry.rawContent, budget).replace(/\n/g, " ")}\n`);
+        }
+      }
+
+      const turnEvents = events.items.filter((entry) => entry.turnId === turn.turnId);
+      if (turnEvents.length > 0) {
+        lines.push("\n**执行步骤**\n");
+        for (const entry of turnEvents) {
+          lines.push(`- ${entry.step} · ${entry.status}${entry.durationMs === null ? "" : ` · ${entry.durationMs}ms`}\n`);
+          if (entry.input) lines.push(`  - 输入：${clip(entry.input, budget).replace(/\n/g, " ")}\n`);
+          if (entry.output) lines.push(`  - 输出：${clip(entry.output, budget).replace(/\n/g, " ")}\n`);
+          if (entry.errorDetail) lines.push(`  - 错误：${clip(entry.errorDetail, budget).replace(/\n/g, " ")}\n`);
+        }
+      }
+    });
+
+    const markdown = lines.join("");
+    if (Buffer.byteLength(markdown) <= maxExportBytes || budget <= 256) {
       return {
-        filename: `conversation-${feedback.conversationId.slice(0, 8)}-${feedback.id.slice(0, 8)}.json`,
-        body: Buffer.from(Buffer.byteLength(json) <= maxExportBytes
-          ? json
-          : JSON.stringify({ ...payload, format: "corvex-conversation-feedback/v1", note: "[EXPORT TRUNCATED]", messages: [], turns: [], trajectory: [], events: [] })),
-        truncated: payload.truncated,
+        filename: `feedback-${feedback.conversationId.slice(0, 8) || "global"}-${feedback.id.slice(0, 8)}.md`,
+        body: Buffer.from(markdown),
+        truncated,
       };
     }
     budget = Math.max(256, Math.floor(budget / 2));

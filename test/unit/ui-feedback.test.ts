@@ -71,9 +71,14 @@ describe("feedback UI", () => {
     const page = source("src/app/ui/pages/AdminFeedbackPage.tsx");
     expect(page).toContain("/api/ops/admin/feedback?");
     expect(page).toContain('"PATCH"');
-    expect(page).toContain("downloadJson(");
+    expect(page).toContain("downloadFile(");
     expect(page).toContain("<Table<ConversationFeedback>");
     expect(page).toContain("<Pagination");
+    expect(page).toContain("<Panel title={copy.adminFeedbackListTitle}>");
+    expect(page).toContain("admin-feedback-toolbar");
+    expect(page).toContain("formatRelativeTime(");
+    expect(page).toContain("FiFileText");
+    expect(page).toContain("adminFeedbackTotalTemplate");
   });
 
   it("downloads JSON through a temporary anchor and releases the object URL", () => {
@@ -81,6 +86,7 @@ describe("feedback UI", () => {
     expect(helper).toContain("URL.createObjectURL(blob)");
     expect(helper).toContain("URL.revokeObjectURL(url)");
     expect(helper).toContain("handleUnauthorized(response");
+    expect(helper).toContain('accept = "application/json"');
   });
 
   it("uses only theme variables for new feedback styles", () => {

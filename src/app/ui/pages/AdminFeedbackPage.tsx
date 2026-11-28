@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Button, Input, Modal, Pagination, Select, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
+import { FiEdit2, FiFileText, FiRefreshCw } from "react-icons/fi";
 import { fetchJson, sendJson } from "../lib/api.js";
-import { downloadJson } from "../lib/download.js";
+import { downloadFile } from "../lib/download.js";
 import { errorMessage } from "../../../errors.js";
-import { formatDate } from "../lib/format.js";
+import { formatDate, formatRelativeTime } from "../lib/format.js";
 import type { Copy, Locale } from "../lib/i18n.js";
 import type { ConversationFeedback, ConversationFeedbackStatus } from "../lib/types.js";
 import { AdminPage } from "../components/AdminPage.js";
-import { ErrorBanner } from "../components/common.js";
+import { ErrorBanner, Panel } from "../components/common.js";
 import "./AdminFeedbackPage.css";
 
 interface Props {
@@ -32,12 +33,14 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
   const [status, setStatus] = useState<ConversationFeedbackStatus | "">("");
   const [token, setToken] = useState(0);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<ConversationFeedback | undefined>();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
     const query = new URLSearchParams({ limit: String(pageSize), offset: String((page - 1) * pageSize) });
     if (status) query.set("status", status);
     fetchJson<FeedbackPage>(`/api/ops/admin/feedback?${query.toString()}`, copy)
@@ -46,7 +49,8 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
         setItems(result.items ?? []);
         setTotal(result.total ?? 0);
       })
-      .catch((cause: unknown) => active && setError(errorMessage(cause)));
+      .catch((cause: unknown) => active && setError(errorMessage(cause)))
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [copy, page, status, token]);
 
@@ -76,13 +80,14 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     }
   }
 
-  async function exportConversation(item: ConversationFeedback): Promise<void> {
+  async function downloadIssue(item: ConversationFeedback): Promise<void> {
     setError("");
     try {
-      await downloadJson(
+      await downloadFile(
         `/api/ops/admin/feedback/${encodeURIComponent(item.id)}/export`,
-        `conversation-${item.conversationId.slice(0, 8)}.json`,
+        `feedback-${item.conversationId.slice(0, 8) || "global"}-${item.id.slice(0, 8)}.md`,
         copy,
+        "text/markdown",
       );
     } catch (cause) {
       setError(errorMessage(cause));
@@ -98,28 +103,34 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     {
       title: copy.adminFeedbackColumnUser,
       dataIndex: "username",
-      width: "12%",
-      render: (value: string) => <Typography.Text copyable>{value}</Typography.Text>,
+      width: "11%",
+      render: (value: string) => <Typography.Text className="admin-feedback-user" title={value}>{value}</Typography.Text>,
     },
     {
       title: copy.adminFeedbackColumnConversation,
       dataIndex: "conversationId",
       width: "14%",
-      render: (value: string) => <Typography.Text code title={value}>{value.slice(0, 8)}</Typography.Text>,
+      render: (value: string) => (value
+        ? <Typography.Text className="admin-feedback-id" code title={value}>{value.slice(0, 8)}</Typography.Text>
+        : <Typography.Text type="secondary">{copy.none}</Typography.Text>),
     },
     {
       title: copy.adminFeedbackColumnTurn,
       dataIndex: "turnId",
-      width: "12%",
+      width: "14%",
       render: (value: string) => (value
-        ? <Typography.Text code title={value}>{value.slice(0, 8)}</Typography.Text>
+        ? <Typography.Text className="admin-feedback-id" code title={value}>{value.slice(0, 8)}</Typography.Text>
         : <Typography.Text type="secondary">{copy.none}</Typography.Text>),
     },
     {
       title: copy.adminFeedbackColumnContent,
       dataIndex: "content",
-      width: "26%",
-      render: (value: string) => <Typography.Text ellipsis title={value}>{value}</Typography.Text>,
+      width: "29%",
+      render: (value: string) => (
+        <Typography.Paragraph className="admin-feedback-content" ellipsis={{ rows: 1, tooltip: value }}>
+          {value.replace(/\s+/g, " ")}
+        </Typography.Paragraph>
+      ),
     },
     {
       title: copy.adminFeedbackColumnStatus,
@@ -134,19 +145,31 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     {
       title: copy.adminFeedbackColumnCreated,
       dataIndex: "createdAt",
-      width: "12%",
-      render: (value: string) => <Typography.Text>{formatDate(value, copy, locale)}</Typography.Text>,
+      width: "11%",
+      render: (value: string) => (
+        <span className="admin-feedback-time" title={formatDate(value, copy, locale)}>
+          {formatRelativeTime(value, copy)}
+        </span>
+      ),
     },
     {
       title: copy.adminFeedbackColumnActions,
       key: "actions",
-      width: "14%",
+      width: "11%",
       render: (_value, item) => (
         <div className="admin-feedback-actions">
-          <Button size="small" onClick={() => openHandle(item)}>{copy.adminFeedbackHandle}</Button>
+          <Button size="small" icon={<FiEdit2 />} onClick={() => openHandle(item)}>
+            {copy.adminFeedbackHandle}
+          </Button>
           {item.conversationId ? (
-            <Button size="small" type="link" onClick={() => void exportConversation(item)}>
-              {copy.adminFeedbackExport}
+            <Button
+              size="small"
+              type="link"
+              icon={<FiFileText />}
+              title={copy.adminFeedbackIssue}
+              onClick={() => void downloadIssue(item)}
+            >
+              {copy.adminFeedbackIssue}
             </Button>
           ) : null}
         </div>
@@ -158,40 +181,54 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     <AdminPage
       title={copy.adminFeedbackTitle}
       description={copy.adminFeedbackHint}
-      actions={<Button size="small" onClick={() => setToken((value) => value + 1)}>{copy.refresh}</Button>}
+      actions={(
+        <Button size="small" icon={<FiRefreshCw />} onClick={() => setToken((value) => value + 1)}>
+          {copy.refresh}
+        </Button>
+      )}
     >
       {error ? <ErrorBanner message={error} /> : null}
-      <div className="admin-feedback-filter">
-        <Select<ConversationFeedbackStatus | "">
-          value={status}
-          onChange={(value) => { setStatus(value); setPage(1); }}
-          options={[
-            { value: "", label: copy.adminFeedbackStatusFilterAll },
-            ...statuses.map((value) => ({ value, label: statusLabel(value) })),
-          ]}
-          aria-label={copy.adminFeedbackColumnStatus}
+      <Panel title={copy.adminFeedbackListTitle}>
+        <div className="admin-feedback-toolbar">
+          <Typography.Text type="secondary">
+            {copy.adminFeedbackTotalTemplate.replace("{total}", String(total))}
+          </Typography.Text>
+          <Select<ConversationFeedbackStatus | "">
+            className="admin-feedback-filter"
+            value={status}
+            onChange={(value) => { setStatus(value); setPage(1); }}
+            options={[
+              { value: "", label: copy.adminFeedbackStatusFilterAll },
+              ...statuses.map((value) => ({ value, label: statusLabel(value) })),
+            ]}
+            aria-label={copy.adminFeedbackColumnStatus}
+          />
+        </div>
+        <Table<ConversationFeedback>
+          className="admin-feedback-table"
+          rowKey="id"
+          size="small"
+          columns={columns}
+          dataSource={items}
+          loading={loading}
+          pagination={false}
+          tableLayout="fixed"
+          locale={{ emptyText: copy.adminFeedbackEmpty }}
         />
-      </div>
-      <Table<ConversationFeedback>
-        className="admin-feedback-table"
-        rowKey="id"
-        size="small"
-        columns={columns}
-        dataSource={items}
-        pagination={false}
-        tableLayout="fixed"
-        locale={{ emptyText: copy.adminFeedbackEmpty }}
-      />
-      <Pagination
-        current={page}
-        pageSize={pageSize}
-        total={total}
-        showSizeChanger={false}
-        onChange={(next) => { setPage(next); }}
-      />
+        <div className="admin-feedback-pagination">
+          <Pagination
+            current={page}
+            pageSize={pageSize}
+            total={total}
+            showSizeChanger={false}
+            onChange={(next) => { setPage(next); }}
+          />
+        </div>
+      </Panel>
       <Modal
         open={selected !== undefined}
         title={copy.adminFeedbackDetailTitle}
+        width={520}
         okText={copy.adminFeedbackSave}
         cancelText={copy.feedbackCancel}
         confirmLoading={busy}
@@ -203,27 +240,33 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
             <div className="admin-feedback-detail-meta">
               {copy.adminFeedbackColumnUser}: {selected.username}
               <br />
-              {copy.adminFeedbackColumnConversation}: {selected.conversationId}
+              {copy.adminFeedbackColumnConversation}: {selected.conversationId || copy.none}
               <br />
               {copy.adminFeedbackColumnTurn}: {selected.turnId || copy.none}
             </div>
             <Typography.Paragraph className="admin-feedback-detail-content">{selected.content}</Typography.Paragraph>
-            <Select<ConversationFeedbackStatus>
-              className="admin-feedback-detail-status"
-              value={selected.status}
-              onChange={(value) => setSelected({ ...selected, status: value })}
-              options={statuses.map((value) => ({ value, label: statusLabel(value) }))}
-              aria-label={copy.adminFeedbackColumnStatus}
-            />
-            <Input.TextArea
-              className="admin-feedback-detail-note"
-              aria-label={copy.adminFeedbackNote}
-              placeholder={copy.adminFeedbackNotePlaceholder}
-              value={note}
-              maxLength={2000}
-              autoSize={{ minRows: 3, maxRows: 8 }}
-              onChange={(event) => setNote(event.target.value)}
-            />
+            <div className="admin-feedback-detail-field">
+              <span className="admin-feedback-detail-label">{copy.adminFeedbackColumnStatus}</span>
+              <Select<ConversationFeedbackStatus>
+                className="admin-feedback-detail-status"
+                value={selected.status}
+                onChange={(value) => setSelected({ ...selected, status: value })}
+                options={statuses.map((value) => ({ value, label: statusLabel(value) }))}
+                aria-label={copy.adminFeedbackColumnStatus}
+              />
+            </div>
+            <div className="admin-feedback-detail-field is-column">
+              <span className="admin-feedback-detail-label">{copy.adminFeedbackNote}</span>
+              <Input.TextArea
+                className="admin-feedback-detail-note"
+                aria-label={copy.adminFeedbackNote}
+                placeholder={copy.adminFeedbackNotePlaceholder}
+                value={note}
+                maxLength={2000}
+                autoSize={{ minRows: 3, maxRows: 8 }}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </div>
           </div>
         ) : null}
       </Modal>

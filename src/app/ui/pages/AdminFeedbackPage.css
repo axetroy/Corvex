@@ -1,25 +1,64 @@
-.admin-feedback-filter {
+/* 反馈列表沿用管理中心统一的 Panel + Table 配色，这里只定义布局与局部组件。 */
+.admin-feedback-toolbar {
   display: flex;
-  justify-content: flex-end;
-  margin-bottom: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 
-.admin-feedback-filter .ant-select {
-  min-width: 140px;
+.admin-feedback-filter {
+  width: 160px;
+  flex: 0 0 160px;
+}
+
+.admin-feedback-table {
+  margin-bottom: 0;
+}
+
+.admin-feedback-table .ant-table-cell {
+  vertical-align: middle;
+}
+
+.admin-feedback-user,
+.admin-feedback-id,
+.admin-feedback-time {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-feedback-time {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-feedback-content {
+  max-width: 100%;
+  margin: 0;
 }
 
 .admin-feedback-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
   align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  white-space: nowrap;
 }
 
-.admin-feedback-table {
-  margin-bottom: 12px;
+.admin-feedback-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 
 .admin-feedback-detail-meta {
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-subtle);
   color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.8;
@@ -27,20 +66,34 @@
 }
 
 .admin-feedback-detail-content {
-  margin: 12px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border-soft);
-  border-radius: 6px;
-  background: var(--bg-subtle);
+  margin: 14px 0;
   color: var(--text);
   font-size: 13px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.admin-feedback-detail-status {
-  width: 160px;
+.admin-feedback-detail-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-bottom: 12px;
+}
+
+.admin-feedback-detail-field.is-column {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.admin-feedback-detail-label {
+  flex: 0 0 60px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.admin-feedback-detail-status {
+  width: 180px;
 }
 
 .admin-feedback-detail-note {

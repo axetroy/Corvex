@@ -2,14 +2,19 @@ import type { Copy } from "./i18n.js";
 import { handleUnauthorized } from "./api.js";
 
 /**
- * 下载管理员导出的 JSON：不经过 fetchJson（它会把响应解析成 JSON），
+ * 下载管理员导出的文件（Markdown Issue 等）：不经过 fetchJson（它会把响应解析成 JSON），
  * 而是取 Blob 后用临时 <a> 触发浏览器保存，并复用统一的鉴权失败处理。
  */
-export async function downloadJson(path: string, filename: string, copy: Copy): Promise<void> {
+export async function downloadFile(
+  path: string,
+  filename: string,
+  copy: Copy,
+  accept = "application/json",
+): Promise<void> {
   let response: Response;
   try {
     response = await fetch(path, {
-      headers: { accept: "application/json" },
+      headers: { accept },
       cache: "no-store",
       signal: AbortSignal.timeout(60_000),
     });

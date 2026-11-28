@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AppStore } from "../../src/store.js";
 import { buildFeedbackExport } from "../../src/app/feedback-export.js";
 
-describe("feedback export", () => {
+describe("feedback issue export", () => {
   let store: AppStore | undefined;
 
   afterEach(() => {
@@ -32,20 +32,21 @@ describe("feedback export", () => {
     return { created, feedback };
   }
 
-  it("exports conversation, turns and trajectory with redaction", async () => {
+  it("exports a Markdown issue with context and the full transcript", async () => {
     const { created, feedback } = await seeded();
     const exported = buildFeedbackExport(store!, feedback);
     expect(exported).toBeDefined();
-    expect(exported!.filename).toMatch(/^conversation-[a-f0-9]{8}-[a-f0-9]{8}\.json$/);
+    expect(exported!.filename).toMatch(/^feedback-[a-f0-9]{8}-[a-f0-9]{8}\.md$/);
     expect(exported!.truncated).toBe(false);
     const text = exported!.body.toString("utf8");
-    const data = JSON.parse(text) as Record<string, unknown>;
-    expect(data.format).toBe("corvex-conversation-feedback/v1");
-    expect((data.conversation as Record<string, unknown>).id).toBe(created.conversationId);
-    expect((data.messages as unknown[]).length).toBeGreaterThan(0);
-    expect((data.turns as unknown[]).length).toBeGreaterThan(0);
-    expect((data.trajectory as unknown[]).length).toBeGreaterThan(0);
+    expect(text).toContain("# BUG 反馈");
+    expect(text).toContain("## 上下文");
+    expect(text).toContain("## 会话记录");
+    expect(text).toContain("### 第 1 轮");
+    expect(text).toContain("**用户输入**");
+    expect(text).toContain("**助手回复**");
     expect(text).toContain("web_fetch");
+    expect(text).toContain(created.conversationId);
     expect(text).not.toContain("glpat-abcdefghijklmnopqrstuvwxyz");
     expect(text).not.toContain("glpat-zzzzzzzzzzzzzzzzzz");
     expect(text).not.toContain("/Users/alice/private");
