@@ -402,6 +402,15 @@ export interface ConversationUpload {
   createdAt: string;
 }
 
+/** 会话附件的跨轮引用：挂只读根需要文件本身，来源信息用于给模型生成紧凑索引。 */
+export interface ConversationUploadRef {
+  upload: ConversationUpload;
+  /** 上传该附件的轮次；本轮附件由调用方单独展示，不进历史索引。 */
+  turnId: string;
+  /** 该轮用户请求的有界摘要，供模型判断附件是否与当前问题相关。 */
+  request: string;
+}
+
 /** 排队等待下一轮执行的补充消息；顺序由 position 决定，不依赖创建时间。 */
 export interface ConversationFollowUp {
   id: string;

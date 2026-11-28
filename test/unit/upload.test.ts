@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildUploadContext, maxUploadBytes, sanitizeUploadFilename, uploadUrl, validateUpload } from "../../src/app/upload.js";
+import { buildHistoryUploadIndex, buildUploadContext, maxUploadBytes, sanitizeUploadFilename, uploadUrl, validateUpload } from "../../src/app/upload.js";
 import { detectUploadKind } from "../../src/app/upload-magic.js";
 import type { ConversationUpload } from "../../src/model.js";
 
@@ -100,5 +100,38 @@ describe("buildUploadContext", () => {
     const result = buildUploadContext([upload({ filename: "token=supersecret.txt" })], "/storage", "zh-CN");
     expect(result.manifest).toContain("不可信数据");
     expect(result.manifest).not.toContain("supersecret");
+  });
+});
+
+describe("buildHistoryUploadIndex", () => {
+  const ref = (id: string, filename: string, request: string) => ({
+    upload: {
+      id, conversationId: "c1", ownerUserId: "u1", filename, mime: "text/plain",
+      sizeBytes: 12, storagePath: `uploads/c1/${id}/${filename}`, sha256: "abc",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+    turnId: "t1",
+    request,
+  });
+
+  it("lists earlier attachments with their source question but no host path", () => {
+    const text = buildHistoryUploadIndex([ref("u1", "notes.txt", "check the screenshot")], "en");
+    expect(text).toContain("earlier turns");
+    expect(text).toContain("upload://u1/notes.txt");
+    expect(text).toContain("check the screenshot");
+    expect(text).not.toContain("uploads/c1");
+  });
+
+  it("respects entry and character limits and stays empty for no history", () => {
+    expect(buildHistoryUploadIndex([], "zh-CN")).toBe("");
+    const refs = [ref("u1", "a.txt", "one"), ref("u2", "b.txt", "two"), ref("u3", "c.txt", "three")];
+    expect(buildHistoryUploadIndex(refs, "zh-CN", { maxEntries: 2 })).not.toContain("c.txt");
+    expect(buildHistoryUploadIndex(refs, "en", { maxChars: 60 })).toBe("");
+  });
+
+  it("redacts sensitive text in filenames and source questions", () => {
+    const text = buildHistoryUploadIndex([ref("u1", "token=supersecret.txt", "token=abcd1234")], "en");
+    expect(text).not.toContain("supersecret");
+    expect(text).not.toContain("abcd1234");
   });
 });

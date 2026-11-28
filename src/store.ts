@@ -30,6 +30,7 @@ import {
   type ConversationMessage,
   type ConversationMessageAttachment,
   type ConversationUpload,
+  type ConversationUploadRef,
   type DraftUpload,
   type ScheduledTaskCard,
   type ScheduledTask,
@@ -1623,6 +1624,28 @@ export class AppStore {
       if (upload) result.push(upload);
     }
     return result;
+  }
+
+  /**
+   * 会话内全部仍存在的附件及其来源轮次。每轮只挂载本轮附件会让早期附件在后续轮次
+   * 完全不可见，这里提供全会话视图；只读根是运行时参数，不会因此增加提示词体积。
+   */
+  getConversationUploadRefs(conversationId: string): ConversationUploadRef[] {
+    const uploads = this.listConversationUploads(conversationId);
+    if (uploads.length === 0) return [];
+    const turnRows = this.db.prepare(
+      "SELECT id,upload_ids,request FROM conversation_turns WHERE conversation_id=? AND role='assistant'",
+    ).all(conversationId) as Array<{ id: string; upload_ids: string; request: string }>;
+    const owners = new Map<string, { turnId: string; request: string }>();
+    for (const row of turnRows) {
+      for (const id of parseStoredIds(row.upload_ids)) {
+        owners.set(id, { turnId: row.id, request: row.request });
+      }
+    }
+    return uploads
+      .filter((upload) => owners.has(upload.id))
+      .map((upload) => ({ upload, ...owners.get(upload.id)! }))
+      .reverse();
   }
 
   /**

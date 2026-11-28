@@ -696,7 +696,7 @@ export class PiAgent {
           config.agent.responseLanguage,
         )
       : "";
-    // 上传附件是仅本轮有效的只读根；realpath 失败（已被用户删除）时跳过，不让整轮失败。
+    // 上传附件是会话级只读根（含早期轮次）；realpath 失败（已被用户删除）时跳过，不让整轮失败。
     const uploadEntries = (await Promise.all((request.uploads ?? []).map(async (upload) => {
       const root = await realpath(resolve(upload.rootPath)).catch(() => undefined);
       return root ? { id: upload.id, path: root } : undefined;

@@ -20,7 +20,7 @@ import { resolveTurnBaseSha } from "./conversation-base.js";
 import { buildStaleConflictNote, type StaleConflictDetail } from "./stale-conflict.js";
 import { buildConversationPrompt, chunkForSummary, estimateConservativeTokens, resolveHistoryBudgetTokens, trimHistory } from "../agent/budget.js";
 import { buildFailureSummary, buildToolEvidence } from "../agent/tool-evidence.js";
-import { buildUploadContext } from "./upload.js";
+import { buildHistoryUploadIndex, buildUploadContext, uploadRoots } from "./upload.js";
 import { isContinuationRequest } from "./conversation-continuation.js";
 import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
 import { installSkillFromSource } from "../agent/skill-install.js";
@@ -1360,7 +1360,14 @@ export class ConversationRunner {
         .map((message) => message.turnId!)
         .slice(-10);
       const toolEvidence = buildToolEvidence(this.store.getToolEvidence(historyTurnIds));
-      const uploadContext = buildUploadContext(this.store.getTurnUploads(turn.turnId), this.config.storage.root, language);
+      const currentUploads = this.store.getTurnUploads(turn.turnId);
+      const uploadContext = buildUploadContext(currentUploads, this.config.storage.root, language);
+      // 全部附件都挂成只读根（运行时参数，不占提示词 token）；只有本轮附件写完整清单，
+      // 历史附件给紧凑索引，模型按需 read_file，不必重复发送大文件或多模态图片。
+      const historyRefs = this.store.getConversationUploadRefs(turn.conversationId)
+        .filter((ref) => ref.turnId !== turn.turnId);
+      const historyIndex = buildHistoryUploadIndex(historyRefs, language);
+      const uploadManifest = uploadContext.manifest + (historyIndex ? `\n\n${historyIndex}` : "");
       // 图片只在视觉模型开启时转成多模态内容；否则明确告知用户，避免"上传了但没看到"的困惑。
       const imageUploads = uploadContext.uploads.filter((item) => item.mime.startsWith("image/"));
       const images: { data: string; mimeType: string; filename: string }[] = [];
@@ -1409,7 +1416,7 @@ export class ConversationRunner {
         summary: turn.summary,
         currentRequest: effectiveRequest,
         toolEvidence,
-      }) + (uploadContext.manifest ? `\n\n${uploadContext.manifest}` : "") + imageNotice + continueNote;
+      }) + (uploadManifest ? `\n\n${uploadManifest}` : "") + imageNotice + continueNote;
       // 出站前按 token 预算裁剪历史：注入多少由预算决定，而不是由条数决定，
       // 否则 30 条 × 20K 字符的历史足以撑爆任何窗口。预算同时受
       // `agent.max_input_tokens` 约束，使这个配置真正限制单次请求的输入。
@@ -1516,8 +1523,11 @@ export class ConversationRunner {
                 },
               },
               gitlab,
-              // 上传目录作为仅本轮有效的只读根注入；模型侧只看到 upload://<id>/<filename>。
-              uploads: uploadContext.uploads.map(({ id, rootPath }) => ({ id, rootPath })),
+              // 上传目录作为会话内所有轮的只读根注入；模型侧只看到 upload://<id>/<filename>。
+              uploads: uploadRoots(
+                [...currentUploads, ...historyRefs.map((ref) => ref.upload)],
+                this.config.storage.root,
+              ).map(({ id, rootPath }) => ({ id, rootPath })),
               images,
               systemPrompt,
               userPrompt,

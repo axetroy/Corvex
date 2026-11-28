@@ -680,6 +680,38 @@ describe("AppStore", () => {
     expect(store.listConversationUploads(created.conversationId)).toHaveLength(0);
   });
 
+  it("lists every still-present attachment with its originating turn across the conversation", async () => {
+    store = await AppStore.open(":memory:");
+    const created = store.createConversation({
+      projectId: 7, projectName: "g/p", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first", ownerUserId: "u1",
+    });
+    store.createConversationUpload({
+      id: "old-upload", conversationId: created.conversationId, ownerUserId: "u1",
+      filename: "old.txt", mime: "text/plain", sizeBytes: 3,
+      storagePath: "uploads/c1/old-upload/old.txt", sha256: "x",
+    });
+    // createConversation 自带一个初始轮次，先结束它才能排下一轮。
+    const initial = store.claimConversationTurn(created.turnId);
+    if (!initial) throw new Error("expected initial turn to be claimable");
+    store.finishConversationTurn(created.turnId, "initial answer");
+    const first = store.addConversationMessage(created.conversationId, {
+      ownerUserId: "u1", projectId: 7, targetBranch: "main", headSha: "a".repeat(40),
+      actorId: 0, request: "first", uploadIds: ["old-upload"],
+    });
+    const claimed = store.claimConversationTurn(first.turnId);
+    if (!claimed) throw new Error("expected first turn to be claimable");
+    store.finishConversationTurn(first.turnId, "done");
+    const second = store.addConversationMessage(created.conversationId, {
+      ownerUserId: "u1", projectId: 7, targetBranch: "main", headSha: "a".repeat(40),
+      actorId: 0, request: "second",
+    });
+    const refs = store.getConversationUploadRefs(created.conversationId);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({ turnId: expect.any(String), request: "first" });
+    expect(refs[0]!.turnId).not.toBe(second.turnId);
+  });
+
   it("manages scheduled tasks with atomic claim and run records", async () => {
     store = await AppStore.open(":memory:");
     const created = store.createConversation({
