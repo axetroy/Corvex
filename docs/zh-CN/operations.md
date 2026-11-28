@@ -60,6 +60,7 @@ Compose 端口映射使用普通 HTTP；请在可信反向代理或负载均衡�
 | `GET /api/ops/conversations`、`GET /api/ops/conversations/<id>` | 列出持久对话（含轮次数与最近一轮状态）及消息；详情还附带派生的系统提示词。 |
 | `POST /api/ops/conversations`、`POST /api/ops/conversations/<id>/messages` | 创建固定版本的可读可写对话，或排入下一轮。 |
 | `POST /api/ops/conversations/<id>/archive`、`DELETE /api/ops/conversations/<id>` | 归档/取消归档，或删除对话（轮次运行中拒绝）。 |
+| `POST /api/ops/conversations/<id>/feedback` | 用 `{ "content": "..." }` 反馈 BUG；服务端固定记录会话 ID 与最近一轮的轮次 ID。 |
 | `GET /api/ops/conversations/<id>/turns`、`GET /api/ops/conversations/<id>/turns/<turnId>` | 读取整段对话合并后的时间线，或单轮的轨迹与执行记录（校验归属）。 |
 | `GET /api/ops/conversations/<id>/turns/<turnId>/stream` | SSE：运行中轮次的累计助手正文（`text`）、思考（`thinking`）、工具执行（`tool`）、上下文变化（`context`）与最终 `done`。 |
 | `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` | 请求取消排队或运行中的轮次。 |
@@ -81,12 +82,13 @@ Compose 端口映射使用普通 HTTP；请在可信反向代理或负载均衡�
 | `GET /api/ops/admin/users`、`PUT /api/ops/admin/users/<id>` | 仅管理员可用：列出用户；`{admin}` 授予/取消管理员，`{disabled}` 禁用/启用。禁用会清空该用户令牌与全部会话，恢复后必须重新登录；管理员不能取消或禁用自己，用户需先取消管理员身份才能被禁用，且至少保留一名管理员。被禁用用户无法登录，调用任何接口返回 401。 |
 | `GET`/`PUT`/`DELETE /api/ops/admin/execution` | 读取、保存或重置执行环境配置（开关、后端、沙箱/本地限额）。仅管理员可用；存 SQLite 并做 fail-closed 校验，YAML/环境变量作为文件兜底。 |
 | `GET /api/ops/admin/storage` | 只读扫描 Git 镜像与会话工作树，返回大小和最近修改时间；仅管理员可用，扫描有上限，超限标记 `truncated`。 |
+| `GET` / `PATCH /api/ops/admin/feedback`、`GET /api/ops/admin/feedback/<id>/export` | 管理员专属：分页/按状态筛选反馈、更新处理状态与备注，并导出关联会话的有界 JSON（含每轮轨迹与执行记录）。导出内容经 `src/redact.ts` 脱敏，仍应按敏感数据保管。 |
 | `GET /api/ops/conversations/<id>/executions` | 会话内历史 `run_command` 记录（命令、后端、退出码、时间）。 |
 | `POST /api/ops/conversations/<id>/turns/<turnId>/executions/<execId>/cancel` | 只停止某条正在运行的命令，不取消整轮。 |
 
 运维台接口需要 GitLab OAuth2 会话；API 遇到未登录返回 401 JSON（永不 302），前端据此重定向到登录或安装页。请保护会话并使用 HTTPS。除非监控系统需要，否则不要公开暴露 `/metrics`；应在网络或代理层限制访问。不存在 `/webhooks/gitlab` 或 `/api/ops/events` 端点。
 
-控制台以对话为主：左侧导航就是会话列表，按仓库分组展示轮次数与最近一轮状态，不再有单独的「对话」菜单项；点击会话即在工作区打开。设置入口在侧栏头部的齿轮按钮（管理后台仍在 `#/admin`）。外壳铺满视口：左侧为可折叠导航（品牌、语言与主题选择，均提供「跟随系统」及明确选项并保存在 `localStorage`），主区域占据剩余宽度，无页脚。新建对话使用带搜索的仓库与分支选择器；欢迎页提供按意图分组的快捷提示词，点击后填入输入框。每轮固定到服务端解析的分支头 SHA，消息保存在 SQLite，并可用仓库读写工具与项目/Issue/MR 工具，在用户明确要求时向 GitLab 写入。工作区把仓库信息与 **Chat**、**调用记录**、**轨迹**、**上下文**、**统计**、**变更**、**Git 图谱**、**文件面板** 放在同一行：Chat 流式呈现 Markdown 回复与交错的思考/工具时间线，展示系统提示词，已完成的回复附复制按钮、TPS、耗时与模型标签；轨迹默认合并全部轮次，可聚焦单轮，按轮分段、每段自带标尺，支持缩放与框选；「上下文」标签按请求展示窗口占用、组成条、请求时间线、逐项脱敏预览与上下文事件，选中请求后各区块同步更新，采集可在「设置 → 预算」关闭；文件面板默认读取本地工作区，必要时回退到 GitLab 接口并显示来源。输入框默认三行，底栏内置模型切换器，选择后立即作用于下一轮；斜杠命令只是本轮模型指令，不创建状态也不发布。系统级概览位于管理后台（`#/admin/overview`）；管理后台还提供用户、上下文指标、执行环境与「存储管理」（列出镜像/工作树的大小与修改时间并可清理）；每个用户还有个人设置页（`#/settings`）管理私有模型。对话列表、Git 图谱与文件面板的布局可在 `localStorage` 中持久化。控制台是构建阶段打包到 `dist/app/ui` 的 React 应用；本地可用 `pnpm run ui:build` 构建，或用 `pnpm run ui:dev` 连接本地 Server 进行界面开发（`ui:dev` 把 `/api` 代理到 `http://127.0.0.1:8080`）。`/ops` 只响应 `GET` 和 `HEAD`。
+控制台以对话为主：左侧导航就是会话列表，按仓库分组展示轮次数与最近一轮状态，不再有单独的「对话」菜单项；点击会话即在工作区打开；右键菜单可归档、反馈 BUG 或删除会话。设置入口在侧栏头部的齿轮按钮（管理后台仍在 `#/admin`）。外壳铺满视口：左侧为可折叠导航（品牌、语言与主题选择，均提供「跟随系统」及明确选项并保存在 `localStorage`），主区域占据剩余宽度，无页脚。新建对话使用带搜索的仓库与分支选择器；欢迎页提供按意图分组的快捷提示词，点击后填入输入框。每轮固定到服务端解析的分支头 SHA，消息保存在 SQLite，并可用仓库读写工具与项目/Issue/MR 工具，在用户明确要求时向 GitLab 写入。工作区把仓库信息与 **Chat**、**调用记录**、**轨迹**、**上下文**、**统计**、**变更**、**Git 图谱**、**文件面板** 放在同一行：Chat 流式呈现 Markdown 回复与交错的思考/工具时间线，展示系统提示词，已完成的回复附复制按钮、TPS、耗时与模型标签；轨迹默认合并全部轮次，可聚焦单轮，按轮分段、每段自带标尺，支持缩放与框选；「上下文」标签按请求展示窗口占用、组成条、请求时间线、逐项脱敏预览与上下文事件，选中请求后各区块同步更新，采集可在「设置 → 预算」关闭；文件面板默认读取本地工作区，必要时回退到 GitLab 接口并显示来源。输入框默认三行，底栏内置模型切换器，选择后立即作用于下一轮；斜杠命令只是本轮模型指令，不创建状态也不发布。系统级概览位于管理后台（`#/admin/overview`）；管理后台还提供用户、上下文指标、执行环境、「反馈」与「存储管理」（列出镜像/工作树的大小与修改时间并可清理）；每个用户还有个人设置页（`#/settings`）管理私有模型。对话列表、Git 图谱与文件面板的布局可在 `localStorage` 中持久化。控制台是构建阶段打包到 `dist/app/ui` 的 React 应用；本地可用 `pnpm run ui:build` 构建，或用 `pnpm run ui:dev` 连接本地 Server 进行界面开发（`ui:dev` 把 `/api` 代理到 `http://127.0.0.1:8080`）。`/ops` 只响应 `GET` 和 `HEAD`。
 
 界面支持英文和简体中文。首次访问时会选择浏览器语言中受支持的语言；手动切换后会保存在浏览器中，供后续访问使用。
 
