@@ -122,10 +122,22 @@ export function SkillImportDialog({ open, copy, onClose, onImported, basePath = 
   return (
     <Modal
       open={open}
-      title={copy.skillImportTitle}
-      width={720}
+      title={(
+        <div className="skill-import-header">
+          <span>{copy.skillImportTitle}</span>
+          <Button
+            type="primary"
+            size="small"
+            loading={busy}
+            onClick={() => void runPreview()}
+          >
+            {copy.skillImportPreview}
+          </Button>
+        </div>
+      )}
+      footer={null}
+      width={860}
       onCancel={onClose}
-      footer={<Button onClick={onClose}>{copy.skillImportClose}</Button>}
       destroyOnClose
     >
       <Segmented<Channel>
@@ -221,9 +233,6 @@ export function SkillImportDialog({ open, copy, onClose, onImported, basePath = 
         <Switch checked={overwrite} onChange={setOverwrite} />
         <Typography.Text>{copy.skillImportOverwrite}</Typography.Text>
       </div>
-      <Button loading={busy} onClick={() => void runPreview()} style={{ marginTop: 12 }}>
-        {copy.skillImportPreview}
-      </Button>
       {preview ? (
         <div className="skill-import-results" style={{ marginTop: 12 }}>
           <div className="skill-import-results-head">

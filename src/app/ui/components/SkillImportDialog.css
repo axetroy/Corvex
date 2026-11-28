@@ -59,3 +59,21 @@
   color: var(--text-muted);
   font-size: 11px;
 }
+
+/* 标题栏：预览操作贴近右上角关闭按钮，并采用主色调。 */
+.skill-import-header {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding-right: 8px;
+}
+
+.skill-import-header > span {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.skill-import-header .ant-btn {
+  margin-left: auto;
+}

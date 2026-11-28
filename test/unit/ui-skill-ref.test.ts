@@ -16,5 +16,8 @@ describe("skill import ref field", () => {
     expect(dialog).toContain('className={`skill-import-dropzone');
     expect(dialog).toContain("onDrop=");
     expect(dialog).toContain("dataTransfer.files");
+    expect(dialog).toContain("width={860}");
+    expect(dialog).toContain('className="skill-import-header"');
+    expect(dialog).toContain("type=\"primary\"");
   });
 });
