@@ -1354,11 +1354,11 @@ export class GitManager {
     const changes = await this.getConversationTurnChanges(projectId, conversationId, turnId, signal);
     if (!changes.sha) return undefined;
     const mirror = join(this.mirrorRoot, `${projectId}.git`);
-    const parent = await this.run(
-      this.mirrorRoot, ["--git-dir", mirror, "rev-parse", `${changes.sha}^`],
+    const parents = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "rev-list", "--parents", "-n", "1", changes.sha],
       undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
     );
-    const parentSha = parent.stdout.toString().trim();
+    const parentSha = parents.stdout.toString().trim().split(" ")[1] ?? changes.sha;
     if (!shaPattern.test(parentSha)) throw new Error("turn checkpoint has no valid parent commit");
     return { sha: changes.sha, parentSha, paths: changes.files.map((file) => file.path) };
   }
@@ -1395,6 +1395,28 @@ export class GitManager {
         undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
       );
     });
+  }
+
+  /** 某一轮没有文件改动时，也把该轮的 ref 指向当时的基线，保证每轮都有检查点。 */
+  async setConversationTurnCheckpoint(
+    projectId: number,
+    conversationId: string,
+    turnId: string,
+    sha: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("project ID must be positive");
+    if (!conversationRefPattern.test(conversationId) || !conversationRefPattern.test(turnId)) {
+      throw new Error("invalid conversation or turn ID");
+    }
+    if (!shaPattern.test(sha)) throw new Error("checkpoint must be a full SHA");
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
+    await this.verifyCheckpointCommit(mirror, sha, signal);
+    await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), sha],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+    );
   }
 
   /** 把源会话的检查点复制到新会话 ref；只在本地镜像写目标 ref。 */
@@ -2087,10 +2109,12 @@ export class GitManager {
     );
     const sha = resolved.stdout.toString().trim();
     if (!shaPattern.test(sha)) throw new Error("conversation ref contains an invalid commit");
-    const parentResult = await this.run(
-      this.mirrorRoot, ["--git-dir", mirror, "rev-parse", `${sha}^`], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+    const parents = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "rev-list", "--parents", "-n", "1", sha],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
     );
-    const base = parentResult.stdout.toString().trim();
+    // 根提交没有父节点：以自身为基线，diff 为空，检查点仍可还原。
+    const base = parents.stdout.toString().trim().split(" ")[1] ?? sha;
     if (!shaPattern.test(base)) throw new Error("conversation ref has no valid parent commit");
 
     const status = await this.run(

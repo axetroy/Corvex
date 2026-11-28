@@ -426,7 +426,13 @@ export class ConversationRunner {
 
   private async persistChanges(workspace: Workspace, conversationId: string, turnId: string, signal?: AbortSignal): Promise<void> {
     try {
-      await this.repo.saveConversationChanges(workspace, conversationId, signal, undefined, turnId);
+      const saved = await this.repo.saveConversationChanges(workspace, conversationId, signal, undefined, turnId);
+      // 没有文件改动的轮次也要留下检查点，否则聊天时间线里这一轮没有可还原状态。
+      if (!saved) {
+        await this.repo.setConversationTurnCheckpoint(
+          workspace.projectId, conversationId, turnId, workspace.headSha, signal,
+        );
+      }
     } catch (error) {
       console.warn("save conversation workspace changes failed", {
         conversationId,

@@ -1001,6 +1001,8 @@ describe("Git workflows", () => {
     const checkpoint = await manager.getConversationTurnCheckpoint(7, conversationId, "turn-1");
     expect(checkpoint).toMatchObject({ sha: first!.sha, parentSha: headSha, paths: ["a.txt"] });
     expect(await manager.getConversationTurnCheckpoint(7, conversationId, "missing")).toBeUndefined();
+    await manager.setConversationTurnCheckpoint(7, conversationId, "turn-3", headSha);
+    expect(await manager.getConversationTurnCheckpoint(7, conversationId, "turn-3")).toMatchObject({ sha: headSha });
 
     await writeFile(join(workspacePath, "a.txt"), "unpublished\n");
     await manager.restoreConversationCheckpoint(7, conversationId, checkpoint!.sha, workspace);
