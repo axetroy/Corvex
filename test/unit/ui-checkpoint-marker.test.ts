@@ -37,6 +37,10 @@ describe("conversation checkpoint marker", () => {
     expect(marker).toContain("conversation-checkpoint-hover-content");
     const css = source("components/ConversationCheckpointMarker.css");
     expect(css).toContain(".conversation-checkpoint-marker:hover");
+    expect(css).toContain(".ant-bubble-divider:hover");
+    expect(css).toContain("width: 100%");
+    expect(css).toContain(".ant-divider::before");
+    expect(css).toContain(".ant-divider-rail");
     expect(css).toContain("opacity: 0");
     expect(css).toContain("var(--primary)");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);

@@ -80,3 +80,40 @@
 .conversation-checkpoint-error {
   flex: 0 0 auto;
 }
+
+/* 分割项整行都是热区：鼠标移到线上任意位置都能浮出操作。 */
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider,
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider,
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-inner-text {
+  width: 100%;
+  max-width: none;
+}
+
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-inner-text {
+  background: transparent;
+}
+
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .conversation-checkpoint-marker {
+  width: 100%;
+  margin: 0;
+}
+
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider:hover .conversation-checkpoint-hover-content,
+.conversation-checkpoint-marker:focus-within .conversation-checkpoint-hover-content {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* antd Divider 自带的左右伪元素会挤压中间内容，这里改用标记自身的两段细线。 */
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider::before,
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider::after {
+  display: none;
+}
+
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-inner-text {
+  flex: 1 1 auto;
+}
+
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-rail {
+  display: none;
+}
