@@ -13,5 +13,8 @@ describe("skill import ref field", () => {
     expect(dialog).toContain("copy.skillImportSourceLabel");
     expect(dialog).toContain("copy.skillImportRefLabel");
     expect(dialog).toContain("copy.skillImportPathLabel");
+    expect(dialog).toContain('className={`skill-import-dropzone');
+    expect(dialog).toContain("onDrop=");
+    expect(dialog).toContain("dataTransfer.files");
   });
 });

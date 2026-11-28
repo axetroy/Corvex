@@ -4,6 +4,7 @@ import "./SkillImportDialog.css";
 import { sendBinary, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
+import { FiUploadCloud } from "react-icons/fi";
 import "./SkillImportDialog.css";
 
 type Channel = "upload" | "url" | "github" | "gitlab";
@@ -44,6 +45,7 @@ const maxZipBytes = 10 * 1024 * 1024;
 export function SkillImportDialog({ open, copy, onClose, onImported, basePath = "/api/ops/admin/skills" }: Props) {
   const [channel, setChannel] = useState<Channel>("upload");
   const [file, setFile] = useState<File | undefined>();
+  const [dragging, setDragging] = useState(false);
   const [value, setValue] = useState("");
   const [ref, setRef] = useState("");
   const [path, setPath] = useState("");
@@ -148,7 +150,36 @@ export function SkillImportDialog({ open, copy, onClose, onImported, basePath = 
           />
           <div className="skill-import-field">
             <span className="skill-import-field-label">{copy.skillImportFileLabel}</span>
-            <Button onClick={() => fileInput.current?.click()}>{file?.name ?? copy.skillImportUpload}</Button>
+            <div
+              className={`skill-import-dropzone${dragging ? " is-dragging" : ""}`}
+              role="button"
+              tabIndex={0}
+              onClick={() => fileInput.current?.click()}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  fileInput.current?.click();
+                }
+              }}
+              onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                const dropped = event.dataTransfer.files[0];
+                if (!dropped) return;
+                if (!dropped.name.toLowerCase().endsWith(".zip")) {
+                  setError(copy.skillImportFileHint);
+                  return;
+                }
+                setFile(dropped);
+                reset();
+              }}
+            >
+              <FiUploadCloud className="skill-import-dropzone-icon" aria-hidden="true" />
+              <span className="skill-import-dropzone-title">{file?.name ?? copy.skillImportDropHint}</span>
+              <span className="skill-import-dropzone-meta">{copy.skillImportDropMeta}</span>
+            </div>
           </div>
         </>
       ) : (

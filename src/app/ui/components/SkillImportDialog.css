@@ -15,3 +15,47 @@
   font-size: 12px;
   font-weight: 600;
 }
+
+/* ZIP 上传区：拖拽或点击选择，悬停/拖入时高亮。 */
+.skill-import-dropzone {
+  display: flex;
+  min-height: 104px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.skill-import-dropzone:hover,
+.skill-import-dropzone.is-dragging {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.skill-import-dropzone:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.skill-import-dropzone-icon {
+  font-size: 22px;
+  color: var(--primary);
+}
+
+.skill-import-dropzone-title {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.skill-import-dropzone-meta {
+  color: var(--text-muted);
+  font-size: 11px;
+}
