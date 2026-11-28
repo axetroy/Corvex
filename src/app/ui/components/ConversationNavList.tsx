@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Dropdown, Modal, Typography } from "antd";
+import { Button, Dropdown, Input, Modal, Typography } from "antd";
 import { Conversations } from "@ant-design/x";
 import type { ConversationItemType } from "@ant-design/x";
-import { fetchJson, handleUnauthorized } from "../lib/api.js";
+import { fetchJson, handleUnauthorized, sendJson } from "../lib/api.js";
 import { ArchiveIcon } from "./icons.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy, Locale } from "../lib/i18n.js";
@@ -60,6 +60,10 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
   const [showArchived, setShowArchived] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState(readCollapsedGroups);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [feedbackTarget, setFeedbackTarget] = useState<ConversationSummary | undefined>();
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [modal, modalContextHolder] = Modal.useModal();
   /** 加载更多时记住视口顶部的会话，新页到达后滚回同一条，避免列表跳动。 */
   const listRef = useRef<HTMLDivElement>(null);
@@ -116,10 +120,12 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
           menu={{
             items: [
               { key: "archive", label: item.archived ? copy.conversationMenuUnarchive : copy.conversationMenuArchive },
+              { key: "feedback", label: copy.conversationMenuFeedback },
               { key: "delete", label: copy.conversationMenuDelete, danger: true },
             ],
             onClick: ({ key }) => {
               if (key === "archive") void changeArchived(item, !item.archived);
+              else if (key === "feedback") openFeedback(item);
               else confirmDelete(item);
             },
           }}
@@ -165,6 +171,31 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
     }
   }
 
+  function openFeedback(item: ConversationSummary) {
+    setNotice("");
+    setFeedbackTarget(item);
+    setFeedbackText("");
+  }
+
+  async function submitFeedback() {
+    const item = feedbackTarget;
+    const content = feedbackText.trim();
+    if (!item || !content || feedbackBusy) return;
+    setFeedbackBusy(true);
+    setError("");
+    try {
+      // 轮次 ID 由服务端取该会话最近一轮，避免列表接口为反馈额外加载详情。
+      await sendJson(`/api/ops/conversations/${encodeURIComponent(item.id)}/feedback`, { content }, copy, "POST");
+      setFeedbackTarget(undefined);
+      setFeedbackText("");
+      setNotice(copy.feedbackSubmitted);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+
   function confirmDelete(item: ConversationSummary) {
     modal.confirm({
       title: copy.conversationDeleteConfirm,
@@ -201,6 +232,7 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
     <aside className="conversation-sidebar" aria-label={copy.conversationList}>
       {modalContextHolder}
       {error ? <ErrorBanner message={error} /> : null}
+      {notice ? <div className="conversation-feedback-notice">{notice}</div> : null}
       <div className="conversation-sidebar-heading">
         <Button className="conversation-new-button" type="primary" onClick={() => onConversationChange("")}>
           <span aria-hidden="true">+</span>
@@ -268,6 +300,28 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
           </Button>
         ) : null}
       </div>
+      <Modal
+        open={feedbackTarget !== undefined}
+        title={copy.feedbackTitle}
+        okText={feedbackBusy ? copy.feedbackSubmitting : copy.feedbackSubmit}
+        cancelText={copy.feedbackCancel}
+        confirmLoading={feedbackBusy}
+        okButtonProps={{ disabled: !feedbackText.trim() || feedbackBusy }}
+        onCancel={() => setFeedbackTarget(undefined)}
+        onOk={() => void submitFeedback()}
+        destroyOnClose
+      >
+        <p className="conversation-feedback-hint">{copy.feedbackDescription}</p>
+        <Input.TextArea
+          className="conversation-feedback-input"
+          aria-label={copy.feedbackContentLabel}
+          placeholder={copy.feedbackContentPlaceholder}
+          value={feedbackText}
+          maxLength={2000}
+          autoSize={{ minRows: 4, maxRows: 10 }}
+          onChange={(event) => setFeedbackText(event.target.value)}
+        />
+      </Modal>
     </aside>
   );
 }

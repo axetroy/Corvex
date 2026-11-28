@@ -1,6 +1,8 @@
 import type {
   Conversation,
   ConversationDetail,
+  ConversationFeedback,
+  ConversationFeedbackStatus,
   ConversationMessage,
   ConversationPage,
   ConversationProcessEntry,
@@ -39,6 +41,8 @@ import type {
 export type {
   Conversation,
   ConversationDetail,
+  ConversationFeedback,
+  ConversationFeedbackStatus,
   ConversationMessage,
   ConversationPage,
   ConversationProcessEntry,

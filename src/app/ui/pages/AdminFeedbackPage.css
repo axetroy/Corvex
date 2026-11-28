@@ -1,0 +1,48 @@
+.admin-feedback-filter {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+.admin-feedback-filter .ant-select {
+  min-width: 140px;
+}
+
+.admin-feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.admin-feedback-table {
+  margin-bottom: 12px;
+}
+
+.admin-feedback-detail-meta {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.admin-feedback-detail-content {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-feedback-detail-status {
+  width: 160px;
+  margin-bottom: 12px;
+}
+
+.admin-feedback-detail-note {
+  width: 100%;
+}
