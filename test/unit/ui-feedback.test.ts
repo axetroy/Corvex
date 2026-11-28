@@ -36,6 +36,14 @@ describe("feedback UI", () => {
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
   });
 
+  it("does not block page clicks when the panel is closed", () => {
+    const css = source("src/app/ui/components/FeedbackWidget.css");
+    expect(css).toContain("pointer-events: none");
+    expect(css).toContain(".feedback-widget-panel.is-open {");
+    expect(css).toContain("pointer-events: auto");
+    expect(css).toContain("position: absolute;");
+  });
+
   it("mounts the widget on both the console shell and the admin console", () => {
     const app = source("src/app/ui/App.tsx");
     expect(app).toContain('import { FeedbackWidget } from "./components/FeedbackWidget.js";');
