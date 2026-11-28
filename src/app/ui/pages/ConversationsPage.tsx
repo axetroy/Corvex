@@ -1280,7 +1280,10 @@ export function ConversationsPage({
               copy={copy}
               refreshToken={refreshToken}
               onConversationChange={onConversationChange}
-              onChanged={() => setPollToken((value) => value + 1)}
+              onChanged={() => {
+                setPollToken((value) => value + 1);
+                onRefresh();
+              }}
             />
           ),
         }]

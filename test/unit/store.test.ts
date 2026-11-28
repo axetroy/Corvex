@@ -1384,3 +1384,30 @@ describe("AppStore", () => {
     expect(keys).toContain("schema:no-shared-gitlab-tokens");
   });
 });
+
+describe("restore conversation to a turn", () => {
+  it("truncates later turns, messages and follow-ups", async () => {
+    const opened = await AppStore.open(":memory:");
+    const first = opened.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    opened.claimConversationTurn(first.turnId);
+    opened.finishConversationTurn(first.turnId, "first answer");
+    const second = opened.addConversationMessage(first.conversationId, {
+      projectId: 7, targetBranch: "main", headSha: "a".repeat(40), actorId: 0, request: "second",
+    });
+    opened.claimConversationTurn(second.turnId);
+    opened.finishConversationTurn(second.turnId, "second answer");
+    opened.enqueueFollowUp(first.conversationId, "queued later");
+
+    const result = await opened.restoreConversationToTurn(first.conversationId, first.turnId);
+    expect(result).toEqual({ removedTurns: 1, removedMessages: 2, removedUploads: 0 });
+    expect(opened.getConversationTurns(first.conversationId)?.turns.map((turn) => turn.turnId))
+      .toEqual([first.turnId]);
+    const messages = opened.getConversation(first.conversationId)?.messages ?? [];
+    expect(messages.map((message) => message.content)).toEqual(["first", "first answer"]);
+    expect(opened.listFollowUps(first.conversationId)).toEqual([]);
+    opened.close();
+  });
+});

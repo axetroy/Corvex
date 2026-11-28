@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   backup as sqliteBackup,
@@ -130,6 +130,17 @@ function stringColumn(row: Record<string, unknown>, name: string): string {
   const value = row[name];
   if (typeof value !== "string") throw new Error(`SQLite column "${name}" is not text`);
   return value;
+}
+
+/** 解析落库里的 ID 数组；坏数据按空数组处理。 */
+function parseStoredIds(value: string | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function numberColumn(row: Record<string, unknown>, name: string): number {
@@ -1053,6 +1064,94 @@ export class AppStore {
       );
       return this.enqueueConversationTurn(conversationId, input, now);
     });
+  }
+
+  /**
+   * 把会话记录截断到某一轮结束时的状态：删除其后的轮次、消息、轨迹、
+   * 排队消息、上下文快照与附件记录。Pi 会话条目同步清空，后续轮次使用
+   * Corvex 自己保存的有界历史证据，避免模型看到未来的消息。
+   */
+  async restoreConversationToTurn(
+    conversationId: string,
+    turnId: string,
+  ): Promise<{ removedTurns: number; removedMessages: number; removedUploads: number }> {
+    const removed = this.transaction(() => {
+      const target = this.db.prepare(
+        "SELECT id,created_at,message_id FROM conversation_turns WHERE id=? AND conversation_id=? AND role='assistant'",
+      ).get(turnId, conversationId) as { id: string; created_at: string; message_id: string | null } | undefined;
+      if (!target) throw new Error("conversation turn not found");
+      // 同一毫秒内创建的轮次很多，必须按插入顺序而不是时间戳判断「之后」。
+      const laterIds = (this.db.prepare(
+        `SELECT id FROM conversation_turns
+         WHERE conversation_id=? AND rowid>(SELECT rowid FROM conversation_turns WHERE id=?)`,
+      ).all(conversationId, target.id) as { id: string }[]).map((turn) => turn.id);
+      const list = (values: string[]) => values.map(() => "?").join(",");
+
+      const removedMessages = target.message_id
+        ? this.db.prepare(
+            `SELECT id,upload_snapshot FROM conversation_messages
+             WHERE conversation_id=? AND rowid>(SELECT rowid FROM conversation_messages WHERE id=?)`,
+          ).all(conversationId, target.message_id) as Array<{ id: string; upload_snapshot: string }>
+        : this.db.prepare(
+            `SELECT id,upload_snapshot FROM conversation_messages WHERE conversation_id=? AND created_at>?`,
+          ).all(conversationId, target.created_at) as Array<{ id: string; upload_snapshot: string }>;
+      const removedMessageIds = removedMessages.map((message) => message.id);
+      const uploadIds = new Set<string>();
+      for (const id of laterIds) {
+        const row = this.db.prepare("SELECT upload_ids FROM conversation_turns WHERE id=?").get(id) as
+          | { upload_ids: string }
+          | undefined;
+        for (const uploadId of parseStoredIds(row?.upload_ids)) uploadIds.add(uploadId);
+      }
+      for (const message of removedMessages) {
+        for (const uploadId of parseStoredIds(message.upload_snapshot)) uploadIds.add(uploadId);
+      }
+      const uploadRows = uploadIds.size
+        ? this.db.prepare(
+            `SELECT id,storage_path FROM conversation_uploads WHERE id IN (${list([...uploadIds])})`,
+          ).all(...uploadIds) as Array<{ id: string; storage_path: string }>
+        : [];
+
+      if (laterIds.length) {
+        const placeholders = list(laterIds);
+        this.db.prepare(`DELETE FROM conversation_trace WHERE turn_id IN (${placeholders})`).run(...laterIds);
+        this.db.prepare(`DELETE FROM execution_steps WHERE turn_id IN (${placeholders})`).run(...laterIds);
+        this.db.prepare(`DELETE FROM conversation_context_snapshots WHERE turn_id IN (${placeholders})`).run(...laterIds);
+      }
+      if (removedMessageIds.length) {
+        this.db.prepare(`DELETE FROM conversation_messages WHERE id IN (${list(removedMessageIds)})`)
+          .run(...removedMessageIds);
+      }
+      if (uploadIds.size) {
+        this.db.prepare(`DELETE FROM conversation_uploads WHERE id IN (${list([...uploadIds])})`).run(...uploadIds);
+      }
+      // 排队消息都是等待执行的新任务，还原到过去时全部丢弃。
+      this.db.prepare("DELETE FROM conversation_followups WHERE conversation_id=?").run(conversationId);
+      if (laterIds.length) {
+        this.db.prepare(`DELETE FROM conversation_turns WHERE id IN (${list(laterIds)})`).run(...laterIds);
+      }
+      this.db.prepare("UPDATE conversation_sessions SET entries='[]',updated_at=? WHERE conversation_id=?")
+        .run(new Date().toISOString(), conversationId);
+      if (removedMessageIds.length) {
+        this.db.prepare(
+          `UPDATE conversations SET summary='',summary_message_id='',updated_at=?
+           WHERE id=? AND summary_message_id IN (${list(removedMessageIds)})`,
+        ).run(new Date().toISOString(), conversationId, ...removedMessageIds);
+      }
+      return {
+        paths: uploadRows.map((row) => row.storage_path),
+        removedTurns: laterIds.length,
+        removedMessages: removedMessageIds.length,
+        removedUploads: uploadRows.length,
+      };
+    });
+
+    for (const path of removed.paths) await rm(resolve(path), { force: true }).catch(() => undefined);
+    return {
+      removedTurns: removed.removedTurns,
+      removedMessages: removed.removedMessages,
+      removedUploads: removed.removedUploads,
+    };
   }
 
   /** 全部会话 ID，用于清理镜像里已无对应会话的改动 ref。 */

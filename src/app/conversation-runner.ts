@@ -581,6 +581,8 @@ export class ConversationRunner {
     await this.repo.restoreConversationCheckpoint(
       conversation.projectId, conversation.id, checkpoint.sha, workspace, signal,
     );
+    // Git 状态先回到检查点，再把会话记录、轨迹与附件一并截断到那一刻。
+    await this.store.restoreConversationToTurn(conversation.id, turnId);
     this.store.setConversationBaseSha(
       conversation.id, checkpoint.parentSha, conversation.baseBranch || conversation.targetBranch,
     );
