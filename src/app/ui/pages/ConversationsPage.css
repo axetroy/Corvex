@@ -297,7 +297,7 @@
 /* 只让当前轮次的用户气泡整体吸顶：保留原有结构、对齐与宽度，位置样式不变。 */
 .conversation-transcript .ant-bubble.conversation-sticky-user-bubble {
   position: sticky;
-  top: 0;
+  top: -6px;
   z-index: 2;
 }
 
@@ -307,7 +307,7 @@
   z-index: -1;
   inset: -8px -6px;
   border-radius: 10px;
-  background: var(--bg-panel);
+  /* background: var(--bg-panel); */
   content: "";
 }
 
@@ -603,12 +603,12 @@
   color: var(--conversation-brand);
 }
 
-/* 宽屏下把消息列限制在舒适阅读宽度（约 70 字符）并居中，避免长回复一行铺满屏幕。 */
+/* 消息列铺满会话区：长回复占满可用宽度，不再限制阅读宽度。 */
 .conversation-transcript.ant-bubble-list {
   width: 100%;
-  max-width: 768px;
+  max-width: none;
   max-height: none;
-  margin: 0 auto;
+  margin: 0;
   padding: 2px 0;
 }
 
