@@ -25,6 +25,7 @@ import { estimateTokens, isContextOverflowError, nextOverflowRetryContextWindow 
 import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension } from "./tool-catalog.js";
+import { createDateTimeExtension } from "./datetime-tool.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { readProjectGuidance } from "./project-guidance.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
@@ -911,6 +912,8 @@ export class PiAgent {
         // 把本轮真实注册的全部工具写进系统提示词：SDK 在自定义 systemPrompt 下不会
         // 自动生成 tools 段，模型只能看到函数 schema，无法在能力类提问中感知全部工具。
         createToolCatalogExtension(config.agent.responseLanguage),
+        // 当前日期以服务端时钟为准；noTools 会话会被 SDK 整体禁用，无需特殊分支。
+        createDateTimeExtension(),
         ...(managedSkillSection ? [createSkillCatalogExtension(managedSkillSection)] : []),
         // 先于其它工具注册：在结果进入会话历史之前按窗口预算截断，避免单轮工具输出
         // 在 SDK 下一次压缩检查之前把窗口顶爆。
