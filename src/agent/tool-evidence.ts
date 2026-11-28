@@ -99,3 +99,39 @@ export function buildToolEvidence(
   if (truncated) lines.push(`(truncated: showing at most ${maxTurns} turns and ${maxToolsPerTurn} tools per turn)`);
   return lines.join("\n");
 }
+
+/**
+ * 失败/取消轮次的可继续摘要：把真实工具轨迹压成「做了多少、最后停在哪些步骤、为什么停」。
+ * 摘要会写成该轮的助手消息，因此 `list_turns`、「继续」提示与历史注入都能读到，
+ * 而不是只剩一句通用错误。文本同样走脱敏与有界截断。
+ */
+export function buildFailureSummary(
+  error: string,
+  tools: readonly ToolEvidenceEntry[],
+  language: "en" | "zh-CN",
+  maxChars = 2000,
+): string {
+  const succeeded = tools.filter((tool) => tool.status === "succeeded").length;
+  const failed = tools.filter((tool) => tool.status === "failed").length;
+  const last = tools.slice(-3).map((tool) => {
+    const args = resultText(tool.input, 160);
+    const label = `${tool.name}${args ? `: ${args}` : ""}`;
+    return `  - ${label} → ${tool.status}`;
+  });
+  const reason = resultText(error, 240) || (language === "zh-CN" ? "未知原因" : "unknown reason");
+  const lines = language === "zh-CN"
+    ? [
+        `本轮未完成，原因：${reason}`,
+        `已完成 ${tools.length} 次工具调用（成功 ${succeeded}，失败 ${failed}），最后几步：`,
+        ...last,
+        "可从最后一步继续；用 get_turn 查看本轮完整工具证据与过程记录。",
+      ]
+    : [
+        `This turn did not finish. Reason: ${reason}`,
+        `${tools.length} tool calls made (${succeeded} succeeded, ${failed} failed); last steps:`,
+        ...last,
+        "Continue from the last step; use get_turn for the full tool evidence and process notes.",
+      ];
+  const text = lines.join("\n");
+  return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
+}

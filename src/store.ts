@@ -1469,19 +1469,22 @@ export class AppStore {
   previousIncompleteTurn(
     conversationId: string,
     beforeTurnId: string,
-  ): { turnId: string; request: string; status: string; error: string; createdAt: string } | undefined {
+  ): { turnId: string; request: string; status: string; error: string; answer: string; createdAt: string } | undefined {
     const row = this.db.prepare(
-      `SELECT id,request,status,last_error,created_at FROM conversation_turns
-       WHERE conversation_id=? AND id<>? AND role='assistant' AND status IN ('failed','cancelled','stale')
-       ORDER BY created_at DESC,rowid DESC LIMIT 1`,
+      `SELECT t.id,t.request,t.status,t.last_error,t.created_at,m.content AS answer
+       FROM conversation_turns t
+       LEFT JOIN conversation_messages m ON m.id=t.message_id
+       WHERE t.conversation_id=? AND t.id<>? AND t.role='assistant' AND t.status IN ('failed','cancelled','stale')
+       ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1`,
     ).get(conversationId, beforeTurnId) as
-      | { id: string; request: string; status: string; last_error: string; created_at: string }
+      | { id: string; request: string; status: string; last_error: string; answer: string | null; created_at: string }
       | undefined;
     return row ? {
       turnId: String(row.id),
       request: String(row.request),
       status: String(row.status),
       error: String(row.last_error ?? ""),
+      answer: String(row.answer ?? ""),
       createdAt: String(row.created_at),
     } : undefined;
   }
@@ -2190,6 +2193,7 @@ export class AppStore {
     turnId: string,
     status: Exclude<ConversationTurnStatus, "queued" | "running" | "completed">,
     error: string,
+    answer?: string,
   ): void {
     const now = new Date().toISOString();
     this.transaction(() => {
@@ -2206,7 +2210,7 @@ export class AppStore {
       if (turn.message_id) {
         this.db.prepare(
           "UPDATE conversation_messages SET content=?,status='failed',updated_at=? WHERE id=?",
-        ).run(error.slice(0, 20_000), now, turn.message_id);
+        ).run((answer ?? error).slice(0, 20_000), now, turn.message_id);
       }
       this.db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(now, turn.conversation_id);
     });
@@ -2667,7 +2671,7 @@ export class AppStore {
   }
 
   /** 标记对话轮次为取消；已结束的轮次保持原状。 */
-  cancelConversationTurn(turnId: string, content: string): void {
+  cancelConversationTurn(turnId: string, content: string, answer?: string): void {
     const now = new Date().toISOString();
     this.transaction(() => {
       const row = this.db.prepare("SELECT * FROM conversation_turns WHERE id=?").get(turnId) as
@@ -2683,7 +2687,7 @@ export class AppStore {
       if (turn.message_id) {
         this.db.prepare(
           "UPDATE conversation_messages SET content=?,status='failed',updated_at=? WHERE id=?",
-        ).run(content.slice(0, 20_000), now, turn.message_id);
+        ).run((answer ?? content).slice(0, 20_000), now, turn.message_id);
       }
       this.db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(now, turn.conversation_id);
     });

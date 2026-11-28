@@ -433,13 +433,19 @@ describe("AppStore", () => {
     });
     const claimedSecond = store.claimConversationTurn(second.turnId);
     if (!claimedSecond) throw new Error("expected second turn to be claimed");
-    store.failConversationTurn(second.turnId, "failed", "latest task failed");
+    store.failConversationTurn(second.turnId, "failed", "latest task failed", "done 12 tool calls, stopped at git_status");
     const current = store.addConversationMessage(created.conversationId, {
       ownerUserId: "u1", projectId: 1, targetBranch: "main",
       headSha: "a".repeat(40), actorId: 0, request: "继续",
     });
     const previous = store.previousIncompleteTurn(created.conversationId, current.turnId);
-    expect(previous).toMatchObject({ turnId: second.turnId, request: "latest task", status: "failed", error: "latest task failed" });
+    expect(previous).toMatchObject({
+      turnId: second.turnId,
+      request: "latest task",
+      status: "failed",
+      error: "latest task failed",
+      answer: "done 12 tool calls, stopped at git_status",
+    });
   });
 
   it("keeps an attachment snapshot on the user message after the upload is deleted", async () => {

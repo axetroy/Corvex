@@ -19,7 +19,7 @@ import { USER_STOPPED_REASON } from "../agent/execution/types.js";
 import { resolveTurnBaseSha } from "./conversation-base.js";
 import { buildStaleConflictNote, type StaleConflictDetail } from "./stale-conflict.js";
 import { buildConversationPrompt, chunkForSummary, estimateConservativeTokens, resolveHistoryBudgetTokens, trimHistory } from "../agent/budget.js";
-import { buildToolEvidence } from "../agent/tool-evidence.js";
+import { buildFailureSummary, buildToolEvidence } from "../agent/tool-evidence.js";
 import { buildUploadContext } from "./upload.js";
 import { isContinuationRequest } from "./conversation-continuation.js";
 import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
@@ -1390,9 +1390,10 @@ export class ConversationRunner {
               : (zh ? "失败" : "failed");
           const preview = previous.request.replace(/\s+/g, " ").slice(0, 240);
           const error = previous.error.replace(/\s+/g, " ").slice(0, 240);
+          const answer = previous.answer.replace(/\s+/g, " ").slice(0, 600);
           continueNote = zh
-            ? `\n\n[用户说「继续」是指上一条未完成的消息：${preview}。该轮状态：${status}${error ? `，错误：${error}` : ""}。请接着这条任务做，不要回到更早的话题。]`
-            : `\n\n[When the user says "continue", they mean the most recent unfinished turn: ${preview}. Status: ${status}${error ? `, error: ${error}` : ""}. Continue that task; do not switch to an older one.]`;
+            ? `\n\n[用户说「继续」是指上一条未完成的消息：${preview}。该轮状态：${status}${error ? `，原因：${error}` : ""}。该轮留下的进度摘要：${answer || "（无）"}。请从最后一步接着做，不要从头重来，也不要回到更早的话题；需要更多细节时用 get_turn 读取该轮的工具证据与过程记录。]`
+            : `\n\n[When the user says "continue", they mean the most recent unfinished turn: ${preview}. Status: ${status}${error ? `, reason: ${error}` : ""}. Progress summary from that turn: ${answer || "(none)"}. Continue from the last step instead of starting over or switching to an older task; use get_turn for the full tool evidence and process notes.]`;
         } else {
           continueNote = zh
             ? "\n\n[用户说「继续」，但没有找到最近未完成的轮次；请依据最近一条用户消息判断，不要回到很早以前的任务。]"
@@ -1610,18 +1611,26 @@ export class ConversationRunner {
       void this.refineTitle(turn, workspace.path, signal, trace, language);
       await this.updateSummary(turn, dropped, workspace.path, signal, language, answer.compactionSummary);
     } catch (error) {
-      // 失败/取消也保留已发生的思考与工具调用，刷新后仍能看到过程停在哪一步。
-      this.store.saveConversationTurnProcess(turn.turnId, this.collectProcess(turn.turnId));
+      // 失败/取消也保留已发生的思考与工具调用，并把真实轨迹压成可继续的摘要，
+      // 让后续「继续」能知道上一轮做到哪一步，而不是只看到一句通用错误。
+      const reason = signal.aborted
+        ? (language === "zh-CN" ? "本轮被取消，未执行完成。" : "This turn was cancelled before it could finish.")
+        : errorMessage(error);
+      const summary = buildFailureSummary(reason, this.store.getToolEvidence([turn.turnId]), language);
+      this.store.saveConversationTurnProcess(turn.turnId, [
+        ...this.collectProcess(turn.turnId),
+        { kind: "context", id: `turn-end-${turn.turnId}`, text: summary },
+      ]);
       if (signal.aborted) {
-        this.store.cancelConversationTurn(turn.turnId, "This turn was cancelled before it could finish.");
+        this.store.cancelConversationTurn(turn.turnId, reason, summary);
         this.publishStream(turn.turnId, { type: "done", status: "cancelled" });
       } else {
-        console.error("conversation turn failed", { turnId: turn.turnId, error: errorMessage(error) });
-        this.store.failConversationTurn(turn.turnId, "failed", `This turn failed: ${errorMessage(error)}`);
+        console.error("conversation turn failed", { turnId: turn.turnId, error: reason });
+        this.store.failConversationTurn(turn.turnId, "failed", reason, summary);
         this.publishStream(turn.turnId, {
           type: "done",
           status: "failed",
-          error: errorMessage(error),
+          error: reason,
         });
       }
     }

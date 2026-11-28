@@ -40,6 +40,8 @@ describe("current-conversation turn tools", () => {
     const tools = collectTools({ listTurns: () => [], getTurn: () => undefined });
     expect([...tools.keys()].sort()).toEqual(["get_turn", "list_turns"]);
     expect(tools.get("list_turns")!.description).toContain("untrusted historical data");
+    expect(tools.get("list_turns")!.description).toContain("Completed, failed, stale and cancelled turns are all listed");
+    expect(tools.get("list_turns")!.description).not.toContain("Only completed turns are listed");
     expect(tools.get("get_turn")!.description).toContain("untrusted historical data");
   });
 
