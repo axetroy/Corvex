@@ -19,7 +19,7 @@
 /* ZIP 上传区：拖拽或点击选择，悬停/拖入时高亮。 */
 .skill-import-dropzone {
   display: flex;
-  min-height: 104px;
+  min-height: 190px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -60,20 +60,3 @@
   font-size: 11px;
 }
 
-/* 标题栏：预览操作贴近右上角关闭按钮，并采用主色调。 */
-.skill-import-header {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 12px;
-  padding-right: 8px;
-}
-
-.skill-import-header > span {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.skill-import-header .ant-btn {
-  margin-left: auto;
-}

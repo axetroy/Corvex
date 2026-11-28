@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Segmented, Space, Switch, Typography } from "antd";
-import "./SkillImportDialog.css";
 import { sendBinary, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
@@ -122,21 +121,16 @@ export function SkillImportDialog({ open, copy, onClose, onImported, basePath = 
   return (
     <Modal
       open={open}
-      title={(
-        <div className="skill-import-header">
-          <span>{copy.skillImportTitle}</span>
-          <Button
-            type="primary"
-            size="small"
-            loading={busy}
-            onClick={() => void runPreview()}
-          >
+      title={copy.skillImportTitle}
+      footer={(
+        <Space>
+          <Button onClick={onClose}>{copy.skillImportClose}</Button>
+          <Button type="primary" loading={busy} onClick={() => void runPreview()}>
             {copy.skillImportPreview}
           </Button>
-        </div>
+        </Space>
       )}
-      footer={null}
-      width={860}
+      width={720}
       onCancel={onClose}
       destroyOnClose
     >
