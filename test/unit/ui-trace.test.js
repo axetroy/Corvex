@@ -12,6 +12,7 @@ import {
   clampZoom,
   reconstructLlmInput,
   timelineTickCount,
+  timelineTickRatios,
   timelineTicksForWidth,
   traceTurnId,
   wheelZoomFactor,
@@ -202,6 +203,13 @@ describe("operations UI trace reconstruction", () => {
     expect(timelineTicksForWidth(120, 33)).toBe(2);
     expect(timelineTicksForWidth(320, 2)).toBe(2);
     expect(timelineTicksForWidth(Number.NaN, 9)).toBe(2);
+  });
+
+  it("omits the zero tick at the start of each turn band", () => {
+    // 每轮都从 0 开始，起点刻度没有信息量，且贴着左边缘会被裁掉。
+    expect(timelineTickRatios(2)).toEqual([1]);
+    expect(timelineTickRatios(5)).toEqual([0.25, 0.5, 0.75, 1]);
+    expect(timelineTickRatios(1)).toEqual([]);
   });
 
   it("segments a merged conversation trace by turn and compresses idle gaps", () => {

@@ -1107,6 +1107,15 @@ details summary {
   content: "";
 }
 
+/* 末端刻度贴着轮次右边界；向右居中会被 band 的 overflow 裁掉一半。 */
+.trace-overview-tick.is-last {
+  transform: translateX(-100%);
+}
+
+.trace-overview-tick.is-last::before {
+  left: calc(100% - 1px);
+}
+
 .trace-overview-track {
   min-height: 29px;
   border-bottom: 1px solid var(--border-soft);

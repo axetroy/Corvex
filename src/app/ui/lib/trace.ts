@@ -35,6 +35,15 @@ export function timelineTicksForWidth(width: number, max: number): number {
 }
 
 /**
+ * 一段轮次时间轴的刻度比例：每轮都从 0 开始，起点刻度没有信息量且会被边缘裁切，
+ * 因此只保留中间与末端刻度（末端为 1，显示该轮总时长）。
+ */
+export function timelineTickRatios(count: number): number[] {
+  if (count <= 1) return [];
+  return Array.from({ length: count - 1 }, (_, index) => (index + 1) / (count - 1));
+}
+
+/**
  * 滚轮事件的缩放系数。触控板在按住修饰键时会把缩放转为 `ctrlKey`，因此两者都按
  * 缩放处理；未按修饰键的 Shift 滚轮用于平移，返回 1 表示不缩放。
  */

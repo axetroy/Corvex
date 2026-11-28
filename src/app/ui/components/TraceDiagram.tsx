@@ -13,6 +13,7 @@ import {
   parseTraceValue,
   reconstructLlmInput,
   timelineTickCount,
+  timelineTickRatios,
   timelineTicksForWidth,
   traceTurnId,
   wheelZoomFactor,
@@ -441,14 +442,14 @@ export const TraceDiagram = memo(function TraceDiagram({ traces, turns, copy, lo
                           {copy.traceTurnLabelTemplate.replace("{turn}", String(band.ordinal))}
                         </span>
                       ) : null}
-                      {Array.from({ length: bandTicks }, (_, index) => (
+                      {timelineTickRatios(bandTicks).map((ratio, index, ratios) => (
                         <span
-                          key={index}
-                          className="trace-overview-tick"
+                          key={ratio}
+                          className={`trace-overview-tick${index === ratios.length - 1 ? " is-last" : ""}`}
                           aria-hidden="true"
-                          style={{ left: `${(index / (bandTicks - 1)) * 100}%` }}
+                          style={{ left: `${ratio * 100}%` }}
                         >
-                          {formatTraceDuration(Math.round(band.duration * (index / (bandTicks - 1))), copy)}
+                          {formatTraceDuration(Math.round(band.duration * ratio), copy)}
                         </span>
                       ))}
                     </div>
