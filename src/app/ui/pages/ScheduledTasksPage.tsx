@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, Modal, Popconfirm, Popover, Select, Tag, Ty
 import { fetchJson, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy, Locale } from "../lib/i18n.js";
-import { formatDate } from "../lib/format.js";
+import { formatDate, formatRelativeTime } from "../lib/format.js";
 import { Loading, PageHeading, Panel } from "../components/common.js";
 import type { ScheduledTaskRun, ScheduledTaskStatus, ScheduledTaskView } from "../lib/types.js";
 import { conversationsPath } from "../lib/routing.js";
@@ -122,6 +122,9 @@ export function ScheduledTasksPage({ copy, locale, onNavigateToConversations }: 
   };
 
   const filteredTasks = (tasks ?? []).filter((task) => status === "all" || task.status === status);
+  const recentTask = (tasks ?? [])
+    .filter((task) => task.lastRunAt)
+    .sort((a, b) => Date.parse(b.lastRunAt) - Date.parse(a.lastRunAt))[0];
 
   if (!tasks) return <Loading>{copy.loading}</Loading>;
 
@@ -142,8 +145,25 @@ export function ScheduledTasksPage({ copy, locale, onNavigateToConversations }: 
         </div>
       </Panel>
       <Panel title={copy.scheduledTaskListTitle}>
-        <div className="scheduled-task-filter">
+        <div className="scheduled-task-toolbar">
+          <div className="scheduled-task-recent">
+            <span className="scheduled-task-recent-label">{copy.scheduledTaskRecentRun}</span>
+            {recentTask ? (
+              <>
+                <span className="scheduled-task-recent-title" title={recentTask.prompt}>{recentTask.prompt}</span>
+                <span className="scheduled-task-recent-time" title={formatDate(recentTask.lastRunAt, copy, locale)}>
+                  {formatRelativeTime(recentTask.lastRunAt, copy)}
+                </span>
+                <Tag color={recentTask.lastStatus === "succeeded" ? "success" : "default"}>
+                  {recentTask.lastStatus || copy.none}
+                </Tag>
+              </>
+            ) : (
+              <Typography.Text type="secondary">{copy.none}</Typography.Text>
+            )}
+          </div>
           <Select<StatusFilter>
+            className="scheduled-task-filter"
             value={status}
             onChange={setStatus}
             aria-label={copy.scheduledTaskFilterLabel}

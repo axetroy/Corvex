@@ -10,6 +10,9 @@ describe("scheduled task filter", () => {
     expect(page).toContain('value: "done", label: copy.scheduledTaskDone');
     expect(page).toContain('value: "all", label: copy.scheduledTaskFilterAll');
     expect(page).toContain("filteredTasks.map((task)");
+    expect(page).toContain('className="scheduled-task-toolbar"');
+    expect(page).toContain("scheduled-task-recent");
+    expect(page).toContain("formatRelativeTime(recentTask.lastRunAt, copy)");
   });
 
   it("uses theme variables for the filter styles", () => {
