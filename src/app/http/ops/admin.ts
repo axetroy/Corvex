@@ -1,8 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { currentUser, requireAdmin } from "../../auth/context.js";
+import type { ConversationFeedbackStatus } from "../../../model.js";
+import { buildFeedbackExport } from "../../feedback-export.js";
 import type { OpsContext } from "../context.js";
-import { readJsonObject, sendJson } from "../respond.js";
+import { idParam, optionalInteger, queryParam, readJsonObject, sendBinary, sendJson } from "../respond.js";
 import { registerSkillManagementRoutes } from "./skill-management.js";
+
+const feedbackStatuses: readonly ConversationFeedbackStatus[] = ["pending", "in_progress", "resolved"];
 
 
 /**
@@ -94,6 +98,81 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: OpsContext): void
 
       admin.delete("/execution", async (_request, reply) => {
         sendJson(reply, 200, ctx.executionConfig.reset());
+      });
+
+      // 会话反馈：管理员分页查看、更新处理状态，并把关联会话轨迹导出为 JSON。
+      admin.get("/feedback", async (request, reply) => {
+        const query = request.query as Record<string, unknown>;
+        const rawStatus = queryParam(query, "status") ?? "";
+        const status = feedbackStatuses.find((item) => item === rawStatus);
+        if (rawStatus && !status) {
+          sendJson(reply, 400, { error: "invalid status" });
+          return;
+        }
+        const rawLimit = optionalInteger(queryParam(query, "limit"), 1, 100);
+        const rawOffset = optionalInteger(queryParam(query, "offset"), 0, 1_000_000);
+        if (rawLimit === false || rawOffset === false) {
+          sendJson(reply, 400, { error: "invalid pagination" });
+          return;
+        }
+        sendJson(reply, 200, ctx.store.listConversationFeedback(rawLimit ?? 25, rawOffset ?? 0, status));
+      });
+
+      admin.patch("/feedback/:id", async (request, reply) => {
+        const id = idParam((request.params as { id: string }).id);
+        if (!id) {
+          sendJson(reply, 400, { error: "invalid feedback ID" });
+          return;
+        }
+        const body = readJsonObject(request, reply);
+        if (!body) return;
+        let status: ConversationFeedbackStatus | undefined;
+        if (body.status !== undefined) {
+          if (typeof body.status !== "string" || !feedbackStatuses.some((item) => item === body.status)) {
+            sendJson(reply, 400, { error: "invalid status" });
+            return;
+          }
+          status = body.status as ConversationFeedbackStatus;
+        }
+        let note: string | undefined;
+        if (body.note !== undefined) {
+          if (typeof body.note !== "string" || body.note.length > 2_000) {
+            sendJson(reply, 400, { error: "note must be at most 2000 characters" });
+            return;
+          }
+          note = body.note.trim();
+        }
+        if (status === undefined && note === undefined) {
+          sendJson(reply, 400, { error: "status or note is required" });
+          return;
+        }
+        const feedback = ctx.store.updateConversationFeedback(id, {
+          ...(status ? { status } : {}),
+          ...(note !== undefined ? { note } : {}),
+        });
+        if (!feedback) {
+          sendJson(reply, 404, { error: "feedback not found" });
+          return;
+        }
+        sendJson(reply, 200, { feedback });
+      });
+
+      admin.get("/feedback/:id/export", async (request, reply) => {
+        const id = idParam((request.params as { id: string }).id);
+        const feedback = id ? ctx.store.getConversationFeedback(id) : undefined;
+        if (!feedback) {
+          sendJson(reply, 404, { error: "feedback not found" });
+          return;
+        }
+        const exported = buildFeedbackExport(ctx.store, feedback);
+        if (!exported) {
+          sendJson(reply, 404, { error: "conversation not found" });
+          return;
+        }
+        sendBinary(reply, exported.body, "application/json; charset=utf-8", {
+          "content-disposition": `attachment; filename="${exported.filename}"`,
+          "x-corvex-export-truncated": String(exported.truncated),
+        });
       });
 
       // 存储管理：只读扫描镜像与工作树目录，大小/修改时间为扫描瞬间的近似值。

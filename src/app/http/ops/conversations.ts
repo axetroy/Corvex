@@ -6,7 +6,7 @@ import { conversationWorkspaceName } from "../../../git/manager.js";
 import { isConversationMode } from "../../../model.js";
 import type { Conversation, ConversationStreamEvent } from "../../../model.js";
 import type { ContextSnapshotData } from "../../../agent/context-inspect.js";
-import { requireUser } from "../../auth/context.js";
+import { currentUser, requireUser } from "../../auth/context.js";
 import { callAsyncHook, type ConversationDeleteContext } from "../../hooks.js";
 import { resolveCommandRequest } from "../../conversation-command.js";
 import { getConversationSystemPrompt } from "../../../agent/prompts.js";
@@ -285,6 +285,39 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       ...conversation,
       systemPrompt: getConversationSystemPrompt(ctx.config.agent.responseLanguage, conversation.mode, ctx.config.agent.followupsEnabled),
     });
+  });
+
+  // 用户从会话列表反馈 BUG：固定记录提交时的会话与轮次，不修改任何会话内容。
+  app.post("/api/ops/conversations/:id/feedback", async (request, reply) => {
+    const conversationId = idParam((request.params as { id: string }).id);
+    if (!conversationId) {
+      invalidConversationId(reply);
+      return;
+    }
+    const conversation = ownedConversation(ctx, request, reply, conversationId);
+    if (!conversation) return;
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const content = typeof body.content === "string" ? body.content.trim() : "";
+    if (!content || content.length > 2_000) {
+      sendJson(reply, 400, { error: "content must be between 1 and 2000 characters" });
+      return;
+    }
+    // 前端带上当前轮次；缺省时用最近一轮，避免反馈丢失定位信息。
+    let turnId = typeof body.turnId === "string" ? body.turnId : "";
+    if (turnId) {
+      if (!ctx.store.getConversationTurn(conversationId, turnId)) {
+        invalidTurnId(reply);
+        return;
+      }
+    } else {
+      turnId = ctx.store.getConversationTurns(conversationId)?.turns.at(-1)?.turnId ?? "";
+    }
+    const user = currentUser(request)!;
+    const feedback = ctx.store.createConversationFeedback({
+      conversationId, turnId, userId: user.id, username: user.username, content,
+    });
+    sendJson(reply, 201, { feedback });
   });
 
   // 文件浏览只读取当前会话的 worktree：如果已被回收或首轮尚未准备，明确报错，
