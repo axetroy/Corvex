@@ -696,6 +696,14 @@ export class SkillStore {
     };
   }
 
+  /** 放弃一次预览（例如安装时发现技能名不存在），清掉暂存 ZIP 与缓存。 */
+  async discardImportPreview(token: string): Promise<void> {
+    const preview = this.previews.get(token);
+    if (!preview) return;
+    await rm(preview.archivePath, { force: true }).catch(() => undefined);
+    this.previews.delete(token);
+  }
+
   /** 按勾选结果导入技能；ZIP 留在本地供 verify 离线恢复。 */
   async importSkills(input: SkillImportInput): Promise<SkillImportResult> {
     return this.withLock(async () => {

@@ -26,6 +26,7 @@ import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension } from "./tool-catalog.js";
 import { createDateTimeExtension } from "./datetime-tool.js";
+import { createSkillInstallExtension, type SkillInstallToolOptions } from "./skill-install-tool.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { readProjectGuidance } from "./project-guidance.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
@@ -390,6 +391,8 @@ export interface ModelRequest {
   /** 当前用户消息是否明确要求提交/推送；未授权时 git_commit/git_publish 等直接拒绝。 */
   allowGitWrites?: boolean;
   deniedGitWriteMessage?: string;
+  /** 个人技能安装能力；由 Runner 绑定会话拥有者后注入。 */
+  skillInstall?: SkillInstallToolOptions;
   /** 当前会话历史的只读查询能力；只在对话轮次中提供。 */
   turnTools?: TurnToolAdapter;
   /** 当前会话可见的技能命令目录；只在启用执行环境的对话轮次中提供。 */
@@ -915,6 +918,7 @@ export class PiAgent {
         // 当前日期以服务端时钟为准；noTools 会话会被 SDK 整体禁用，无需特殊分支。
         createDateTimeExtension(),
         ...(managedSkillSection ? [createSkillCatalogExtension(managedSkillSection)] : []),
+        ...(request.skillInstall ? [createSkillInstallExtension(request.skillInstall)] : []),
         // 先于其它工具注册：在结果进入会话历史之前按窗口预算截断，避免单轮工具输出
         // 在 SDK 下一次压缩检查之前把窗口顶爆。
         createToolResultBudgetExtension(config.agent.contextWindow),

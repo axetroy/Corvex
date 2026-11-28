@@ -23,6 +23,8 @@ import { buildToolEvidence } from "../agent/tool-evidence.js";
 import { buildUploadContext } from "./upload.js";
 import { isContinuationRequest } from "./conversation-continuation.js";
 import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
+import { installSkillFromSource } from "../agent/skill-install.js";
+import { toSkillInstallRequest } from "../agent/skill-install-tool.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims } from "../agent/claim-verification.js";
 import { parseFollowups } from "../agent/followups.js";
@@ -1477,7 +1479,17 @@ export class ConversationRunner {
               ...(conversationCapabilities(turn.mode).gitToolset
                 ? {
                   gitTools: this.gitTools(workspace, turn.conversationId, turn.turnId, turn.targetBranch, gitlab, signal),
-                  allowGitWrites: hasExplicitGitWriteConsent(turn.request),
+                  ...(this.registry && skillUserId ? {
+                skillInstall: {
+                  gitlabOrigin: this.config.gitlab.baseUrl ? new URL(this.config.gitlab.baseUrl).origin : "",
+                  install: (request) => installSkillFromSource(
+                    this.registry!.forUser(skillUserId),
+                    toSkillInstallRequest(request, this.config.gitlab.baseUrl ? new URL(this.config.gitlab.baseUrl).origin : ""),
+                    { gitlab, gitlabBaseUrl: this.config.gitlab.baseUrl, signal },
+                  ),
+                },
+              } : {}),
+              allowGitWrites: hasExplicitGitWriteConsent(turn.request),
                   deniedGitWriteMessage: language === "zh-CN"
                     ? "本轮用户没有明确要求提交或推送，已拒绝该操作。请先让用户审查改动并明确说「提交」或「推送」；可以继续查看和本地修改。"
                     : undefined,
