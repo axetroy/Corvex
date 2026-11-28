@@ -128,7 +128,7 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     {
       title: copy.adminFeedbackColumnContent,
       dataIndex: "content",
-      width: "29%",
+      width: "20%",
       render: (value: string) => (
         <Typography.Paragraph className="admin-feedback-content" ellipsis={{ rows: 1, tooltip: value }}>
           {value.replace(/\s+/g, " ")}
@@ -148,7 +148,7 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     {
       title: copy.adminFeedbackColumnCreated,
       dataIndex: "createdAt",
-      width: "11%",
+      width: "14%",
       render: (value: string) => (
         <span className="admin-feedback-time" title={formatDate(value, copy, locale)}>
           {formatRelativeTime(value, copy)}
@@ -158,7 +158,7 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
     {
       title: copy.adminFeedbackColumnActions,
       key: "actions",
-      width: "11%",
+      width: "17%",
       render: (_value, item) => (
         <div className="admin-feedback-actions">
           <Button size="small" icon={<FiEdit2 />} onClick={() => openHandle(item)}>
