@@ -32,7 +32,8 @@ describe("conversation checkpoint marker", () => {
     expect(page).toContain("checkpoint-${message.id}");
     expect(page).toContain("return [...checkpointItem, bubble];");
     expect(page).toContain("refreshToken={refreshToken}");
-    expect(page).toContain("onChanged={() => setPollToken((value) => value + 1)}");
+    expect(page).toContain("setPollToken((value) => value + 1)");
+    expect(page).toContain("onRefresh()");
     const marker = source("components/ConversationCheckpointMarker.tsx");
     expect(marker).toContain("conversation-checkpoint-button");
     expect(marker).toContain("<FiRotateCcw");
