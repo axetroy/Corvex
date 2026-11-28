@@ -433,9 +433,11 @@ export function createWebSearchExtension(
   });
   return (pi) => {
     let queries = 0;
-    const textResult = (value: WebSearchResult) => ({
+    // 失败必须置 isError，否则 Pi 与轨迹会把「全部后端失败/触发上限」记成成功。
+    const textResult = (value: WebSearchResult, isError = false) => ({
       content: [{ type: "text" as const, text: JSON.stringify(value) }],
       details: {},
+      ...(isError ? { isError: true as const } : {}),
     });
     pi.registerTool({
       name: "web_search",
@@ -458,13 +460,14 @@ export function createWebSearchExtension(
             results: [],
             backend: "none",
             notice: `web_search session limit of ${maxQueriesPerSession} queries reached`,
-          });
+          }, true);
         }
         queries++;
         try {
-          return textResult(await client.search(params.query, params.count ?? 5));
+          const result = await client.search(params.query, params.count ?? 5);
+          return textResult(result, result.backend === "none");
         } catch (error) {
-          return textResult({ results: [], backend: "none", notice: `Web search failed: ${errorMessage(error)}` });
+          return textResult({ results: [], backend: "none", notice: `Web search failed: ${errorMessage(error)}` }, true);
         }
       },
     });

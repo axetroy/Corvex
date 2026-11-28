@@ -17,6 +17,15 @@ export interface SkillInstallToolOptions {
   gitlabOrigin?: string;
 }
 
+/** 把结果包成工具消息；有错误时必须置 isError，否则 SDK 与轨迹会把失败记成「成功」。 */
+function toolResult(result: InstallSkillResult | { installed: []; errors: string[] }) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(result) }],
+    details: {},
+    ...(result.errors.length > 0 ? { isError: true as const } : {}),
+  };
+}
+
 /**
  * 模型侧的技能安装入口。是否安装、来源是哪个、装哪个技能，全部由模型从用户原话里判断；
  * 服务端只做 URL/repo 结构归类与受控安装，不解析任何命令关键字、不执行 shell。
@@ -36,23 +45,14 @@ export function createSkillInstallExtension(options: SkillInstallToolOptions): (
       }),
       execute: async (_id, params) => {
         const source = params.source.trim();
-        if (!source) {
-          return {
-            content: [{ type: "text", text: JSON.stringify({ installed: [], errors: ["source is required"] }) }],
-            details: {},
-          };
-        }
+        if (!source) return toolResult({ installed: [], errors: ["source is required"] });
         try {
-          const result = await options.install({
+          return toolResult(await options.install({
             source,
             ...(params.skill?.trim() ? { skill: params.skill.trim() } : {}),
-          });
-          return { content: [{ type: "text", text: JSON.stringify(result) }], details: {} };
+          }));
         } catch (cause) {
-          return {
-            content: [{ type: "text", text: JSON.stringify({ installed: [], errors: [errorMessage(cause)] }) }],
-            details: {},
-          };
+          return toolResult({ installed: [], errors: [errorMessage(cause)] });
         }
       },
     });

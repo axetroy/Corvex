@@ -179,7 +179,7 @@ describe("keyless web search", () => {
 
   it("enforces the per-session query cap and reports tool failures as text", async () => {
     let execute:
-      | ((toolCallId: string, params: { query: string; count?: number }) => Promise<{ content: Array<{ text: string }> }>)
+      | ((toolCallId: string, params: { query: string; count?: number }) => Promise<{ content: Array<{ text: string }>; isError?: boolean }>)
       | undefined;
     createWebSearchExtension(2, [])({
       registerTool: (tool) => { execute = tool.execute; },
@@ -188,8 +188,10 @@ describe("keyless web search", () => {
 
     const failed = await execute("call-1", { query: "" });
     expect(JSON.parse(failed.content[0]?.text ?? "{}").notice).toContain("Web search failed");
+    expect(failed.isError).toBe(true);
     await execute("call-2", { query: "" });
     const limited = await execute("call-3", { query: "still searching" });
     expect(JSON.parse(limited.content[0]?.text ?? "{}").notice).toContain("session limit of 2 queries reached");
+    expect(limited.isError).toBe(true);
   });
 });
