@@ -23,6 +23,13 @@ describe("feedback UI", () => {
     expect(widget).toContain("inputRef.current?.focus()");
   });
 
+  it("auto-closes shortly after a successful submission", () => {
+    const widget = source("src/app/ui/components/FeedbackWidget.tsx");
+    expect(widget).toContain("setTimeout(() => {");
+    expect(widget).toContain("}, 1200);");
+    expect(widget).toContain("cancelAnimationFrame");
+  });
+
   it("keeps IDs and long titles on one line", () => {
     const widget = source("src/app/ui/components/FeedbackWidget.tsx");
     expect(widget).toContain('className="feedback-widget-id"');

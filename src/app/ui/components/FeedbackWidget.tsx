@@ -63,6 +63,17 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
     return () => cancelAnimationFrame(frame);
   }, [open]);
 
+  // 提交成功后短暂显示确认，再自动收起；期间用户继续输入则取消自动关闭。
+  useEffect(() => {
+    if (!submitted) return;
+    const timer = setTimeout(() => {
+      setOpen(false);
+      setSubmitted(false);
+      setError("");
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [submitted]);
+
   async function submit(): Promise<void> {
     const content = text.trim();
     if (!content || busy) return;
