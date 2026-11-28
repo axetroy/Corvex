@@ -1,110 +1,63 @@
-/* VSCode 风格的检查点标记：细线 + 圆点，操作贴在同一行。 */
+/* 两轮之间的检查点操作条：默认完全隐藏，鼠标移到这一行才浮出。 */
 .conversation-checkpoint-marker {
   display: flex;
   width: 100%;
+  min-height: 32px;
   align-items: center;
-  gap: 8px;
-  margin: 4px 0 8px;
-  color: var(--text-muted);
-  font-size: 12px;
+  justify-content: center;
+  margin: 0;
 }
 
-.conversation-checkpoint-line {
-  height: 1px;
-  flex: 1 1 40px;
-  background: var(--border-soft);
-}
-
-.conversation-checkpoint-line.is-tail {
-  flex: 0 1 48px;
-}
-
-.conversation-checkpoint-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-  background: var(--primary);
-}
-
-/* 默认只显示分割线；悬停/键盘聚焦时才浮出标签与操作。 */
-.conversation-checkpoint-hover-content {
+.conversation-checkpoint-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--bg-panel);
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;
 }
 
-.conversation-checkpoint-marker:hover .conversation-checkpoint-hover-content,
-.conversation-checkpoint-marker:focus-within .conversation-checkpoint-hover-content {
+.conversation-checkpoint-marker:hover .conversation-checkpoint-actions,
+.conversation-checkpoint-marker:focus-within .conversation-checkpoint-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.conversation-checkpoint-marker.is-idle {
-  opacity: 0.5;
-}
-
-.conversation-checkpoint-label {
-  flex: 0 0 auto;
+.conversation-checkpoint-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.conversation-checkpoint-action {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
-  place-items: center;
-  border: 1px solid var(--border-soft);
-  border-radius: 6px;
-  background: var(--bg-panel);
-  color: var(--primary);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.conversation-checkpoint-action:hover {
+.conversation-checkpoint-button:hover {
   background: var(--primary-soft);
-  border-color: var(--primary);
+  color: var(--primary);
 }
 
-.conversation-checkpoint-action:focus-visible {
+.conversation-checkpoint-button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 1px;
 }
 
 .conversation-checkpoint-error {
-  flex: 0 0 auto;
+  margin-left: 8px;
+  font-size: 11px;
 }
 
-/* 分割项整行都是热区：鼠标移到线上任意位置都能浮出操作。 */
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider,
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider,
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-inner-text {
-  width: 100%;
-  max-width: none;
-}
-
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-inner-text {
-  background: transparent;
-}
-
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .conversation-checkpoint-marker {
-  width: 100%;
-  margin: 0;
-}
-
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider:hover .conversation-checkpoint-hover-content,
-.conversation-checkpoint-marker:focus-within .conversation-checkpoint-hover-content {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* antd Divider 自带的左右伪元素会挤压中间内容，这里改用标记自身的两段细线。 */
+/* 让 antd Divider 的轨道完全让位，避免露出默认横线。 */
+.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-rail,
 .conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider::before,
 .conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider::after {
   display: none;
@@ -112,8 +65,7 @@
 
 .conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-inner-text {
   flex: 1 1 auto;
-}
-
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble-divider .ant-divider-rail {
-  display: none;
+  width: 100%;
+  max-width: none;
+  background: transparent;
 }

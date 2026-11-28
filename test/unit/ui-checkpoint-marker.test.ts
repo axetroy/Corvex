@@ -9,7 +9,6 @@ describe("conversation checkpoint marker", () => {
   it("renders an inline VSCode-style checkpoint with restore and fork", () => {
     const marker = source("components/ConversationCheckpointMarker.tsx");
     expect(marker).toContain("conversation-checkpoint-marker");
-    expect(marker).toContain("conversation-checkpoint-line");
     expect(marker).toContain("copy.gitChangesRestore");
     expect(marker).toContain("copy.gitChangesFork");
     expect(marker).toContain("FiGitBranch");
@@ -33,15 +32,16 @@ describe("conversation checkpoint marker", () => {
     expect(page).toContain("refreshToken={refreshToken}");
     expect(page).toContain("onChanged={() => setPollToken((value) => value + 1)}");
     const marker = source("components/ConversationCheckpointMarker.tsx");
-    expect(marker).toContain("is-idle");
-    expect(marker).toContain("conversation-checkpoint-hover-content");
+    expect(marker).toContain("conversation-checkpoint-button");
+    expect(marker).toContain("<FiRotateCcw");
+    expect(marker).toContain("<FiGitBranch");
+    expect(marker).not.toContain("conversation-checkpoint-dot");
+    expect(marker).not.toContain("conversation-checkpoint-line");
     const css = source("components/ConversationCheckpointMarker.css");
     expect(css).toContain(".conversation-checkpoint-marker:hover");
-    expect(css).toContain(".ant-bubble-divider:hover");
     expect(css).toContain("width: 100%");
-    expect(css).toContain(".ant-divider::before");
-    expect(css).toContain(".ant-divider-rail");
     expect(css).toContain("opacity: 0");
+    expect(css).not.toContain("conversation-checkpoint-dot");
     expect(css).toContain("var(--primary)");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
