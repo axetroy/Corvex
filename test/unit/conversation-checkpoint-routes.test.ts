@@ -99,7 +99,9 @@ describe("conversation checkpoint routes", () => {
     });
     expect(response.statusCode).toBe(202);
     const created = response.json() as { conversationId: string };
-    expect(forkCheckpoint).toHaveBeenCalledWith(expect.objectContaining({ id: conversationId }), created.conversationId, checkpoint.sha);
+    expect(forkCheckpoint).toHaveBeenCalledWith(
+      expect.objectContaining({ id: conversationId }), created.conversationId, checkpoint.sha, checkpoint.parentSha,
+    );
     expect(store.getConversation(created.conversationId)?.baseSha).toBe(checkpoint.parentSha);
     expect(store.getConversation(conversationId)?.baseSha).toBe("a".repeat(40));
     expect(startConversationTurn).toHaveBeenCalledTimes(1);

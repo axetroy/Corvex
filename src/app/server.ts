@@ -339,7 +339,8 @@ export class CorvexServer {
       runScheduledTaskNow: (taskId) => this.scheduledTasks.runNow(taskId),
       getTurnCheckpoint: (conversation, turnId) => this.conversations.getTurnCheckpoint(conversation, turnId),
       restoreCheckpoint: (conversation, turnId) => this.conversations.restoreCheckpoint(conversation, turnId),
-      forkCheckpoint: (conversation, targetId, sha) => this.conversations.forkCheckpoint(conversation, targetId, sha),
+      forkCheckpoint: (conversation, targetId, sha, baselineSha) =>
+        this.conversations.forkCheckpoint(conversation, targetId, sha, baselineSha),
     };
   }
 

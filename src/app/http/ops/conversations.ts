@@ -161,7 +161,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       responseLanguage?: "en" | "zh-CN";
       draftUploadIds: string[];
       baseSha?: string;
-      fork?: { source: Conversation; sha: string; turnId: string };
+      fork?: { source: Conversation; sha: string; baselineSha: string; turnId: string };
     },
   ): Promise<{ conversationId: string; turnId: string } | undefined> => {
     const user = requireUser(request, reply);
@@ -183,7 +183,9 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
         ...(input.mode ? { mode: input.mode as Conversation["mode"] } : {}),
       });
       if (input.fork) {
-        await ctx.conversations.forkCheckpoint(input.fork.source, created.conversationId, input.fork.sha);
+        await ctx.conversations.forkCheckpoint(
+          input.fork.source, created.conversationId, input.fork.sha, input.fork.baselineSha,
+        );
         await ctx.store.forkConversationState(
           input.fork.source.id, created.conversationId, input.fork.turnId, ctx.config.storage.root,
         );
@@ -927,7 +929,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       responseLanguage,
       draftUploadIds: [],
       baseSha: checkpoint.parentSha,
-      fork: { source: conversation, sha: checkpoint.sha, turnId },
+      fork: { source: conversation, sha: checkpoint.sha, baselineSha: checkpoint.parentSha, turnId },
     });
     if (created) sendJson(reply, 202, created);
   });

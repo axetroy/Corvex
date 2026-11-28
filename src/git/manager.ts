@@ -1364,13 +1364,75 @@ export class GitManager {
   }
 
   /**
-   * 把会话改动 ref 指回已有检查点。不创建新提交、不改轮次 ref、不碰远端。
+   * 会话 ref 的父提交必须是会话基线。旧轮次的检查点可能是分支快照或基线提交本身，
+   * 其 Git 父节点并不是基线；这类检查点改造成 tree 相同、父为基线的提交，
+   * 否则 Changes 视图会把快照自身的历史改动算成本会话的未发布改动。
+   */
+  private async checkpointForConversationRef(
+    mirror: string,
+    conversationId: string,
+    sha: string,
+    baselineSha: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    if (!shaPattern.test(baselineSha)) throw new Error("checkpoint baseline must be a full SHA");
+    const parents = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "rev-list", "--parents", "-n", "1", sha],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+    );
+    if (parents.stdout.toString().trim().split(" ")[1] === baselineSha) return sha;
+
+    const treeResult = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "rev-parse", `${sha}^{tree}`],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+    );
+    const tree = treeResult.stdout.toString().trim();
+    if (!shaPattern.test(tree)) throw new Error("cannot resolve checkpoint tree");
+
+    // 幂等：目标 ref 已指向 tree 与父都匹配的提交时直接复用，避免反复造对象。
+    const ref = conversationChangesRef(conversationId);
+    const current = await this.run(
+      this.mirrorRoot, ["--git-dir", mirror, "rev-parse", "--verify", "--quiet", ref],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+    );
+    if (current.exitCode === 0) {
+      const currentSha = current.stdout.toString().trim();
+      if (shaPattern.test(currentSha)) {
+        const [currentTree, currentParents] = await Promise.all([
+          this.run(this.mirrorRoot, ["--git-dir", mirror, "rev-parse", `${currentSha}^{tree}`],
+            undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+          this.run(this.mirrorRoot, ["--git-dir", mirror, "rev-list", "--parents", "-n", "1", currentSha],
+            undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+        ]);
+        if (
+          currentTree.stdout.toString().trim() === tree &&
+          currentParents.stdout.toString().trim().split(" ")[1] === baselineSha
+        ) return currentSha;
+      }
+    }
+
+    const created = await this.run(
+      mirror,
+      commitTreeArgs(this.commitAuthor(conversationId), [
+        tree, "-p", baselineSha,
+        "-m", withCommitTrailer(`Corvex checkpoint ${conversationId} on ${baselineSha}`, this.policy().trailer),
+      ]),
+      undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
+    );
+    const normalizedSha = created.stdout.toString().trim();
+    if (!shaPattern.test(normalizedSha)) throw new Error("git commit-tree returned an invalid object id");
+    return normalizedSha;
+  }
+
+  /**
+   * 把会话改动 ref 指回已有检查点，并保证该提交的父节点是会话基线。
    * 有常驻 worktree 时先把它切到该提交；本地分支上拒绝操作，避免改写已检出的分支。
    */
   async restoreConversationCheckpoint(
     projectId: number,
     conversationId: string,
     sha: string,
+    baselineSha: string,
     workspace?: Workspace,
     signal?: AbortSignal,
   ): Promise<void> {
@@ -1380,18 +1442,19 @@ export class GitManager {
     const mirror = join(this.mirrorRoot, `${projectId}.git`);
     if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
     await this.verifyCheckpointCommit(mirror, sha, signal);
+    const targetSha = await this.checkpointForConversationRef(mirror, conversationId, sha, baselineSha, signal);
     await this.withProjectLock(projectId, async () => {
       if (workspace) {
         this.validateWorkspace(workspace);
         const branch = await this.currentBranch(workspace, signal);
         if (branch) throw new Error("cannot restore a checkpoint while the worktree is on a local branch");
         await this.run(
-          workspace.path, ["checkout", "--detach", "--force", sha],
+          workspace.path, ["checkout", "--detach", "--force", targetSha],
           undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
         );
       }
       await this.run(
-        this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationChangesRef(conversationId), sha],
+        this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationChangesRef(conversationId), targetSha],
         undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
       );
     });
@@ -1443,6 +1506,7 @@ export class GitManager {
     sourceConversationId: string,
     targetConversationId: string,
     sha: string,
+    baselineSha: string,
     signal?: AbortSignal,
   ): Promise<void> {
     if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("project ID must be positive");
@@ -1453,8 +1517,9 @@ export class GitManager {
     const mirror = join(this.mirrorRoot, `${projectId}.git`);
     if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
     await this.verifyCheckpointCommit(mirror, sha, signal);
+    const targetSha = await this.checkpointForConversationRef(mirror, targetConversationId, sha, baselineSha, signal);
     await this.run(
-      this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationChangesRef(targetConversationId), sha],
+      this.mirrorRoot, ["--git-dir", mirror, "update-ref", conversationChangesRef(targetConversationId), targetSha],
       undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
     );
   }

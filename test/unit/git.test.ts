@@ -1008,16 +1008,61 @@ describe("Git workflows", () => {
     expect(emptyCheckpoint?.sha).not.toBe(headSha);
 
     await writeFile(join(workspacePath, "a.txt"), "unpublished\n");
-    await manager.restoreConversationCheckpoint(7, conversationId, checkpoint!.sha, workspace);
+    await manager.restoreConversationCheckpoint(7, conversationId, checkpoint!.sha, checkpoint!.parentSha, workspace);
     const head = await git(workspacePath, "rev-parse", "HEAD");
     expect(head).toBe(checkpoint!.sha);
     const refSha = await git(mirrorPath, "rev-parse", `refs/conversations/${conversationId}`);
     expect(refSha).toBe(checkpoint!.sha);
 
-    await manager.cloneConversationRef(7, conversationId, forkId, checkpoint!.sha);
+    await manager.cloneConversationRef(7, conversationId, forkId, checkpoint!.sha, checkpoint!.parentSha);
     const forkSha = await git(mirrorPath, "rev-parse", `refs/conversations/${forkId}`);
     expect(forkSha).toBe(checkpoint!.sha);
     expect(await git(mirrorPath, "rev-parse", `refs/conversations/${conversationId}`)).toBe(checkpoint!.sha);
+  });
+
+  it("normalizes legacy checkpoints so the conversation ref parent is the baseline", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-checkpoint-normalize-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(root, { recursive: true });
+    await execFile("git", ["init", "-q", "--bare", bare]);
+    await mkdir(source);
+    await execFile("git", ["-C", source, "init", "-q"]);
+    await execFile("git", ["-C", source, "config", "user.email", "test@example.com"]);
+    await execFile("git", ["-C", source, "config", "user.name", "Corvex test"]);
+    await writeFile(join(source, "a.txt"), "init\n");
+    await execFile("git", ["-C", source, "add", "."]);
+    await execFile("git", ["-C", source, "commit", "-q", "-m", "init"]);
+    // 基线提交自身改了两个文件，legacy 检查点直接指向它时父节点是上一个提交。
+    await writeFile(join(source, "a.txt"), "base\n");
+    await writeFile(join(source, "b.txt"), "base\n");
+    await execFile("git", ["-C", source, "add", "."]);
+    await execFile("git", ["-C", source, "commit", "-q", "-m", "baseline"]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "-q", "origin", "--all"]);
+    const mirrorPath = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "-q", "--mirror", bare, mirrorPath]);
+    const baseSha = (await execFile("git", ["--git-dir", mirrorPath, "rev-parse", "HEAD"], { encoding: "utf8" })).stdout.trim();
+    const manager = new GitManager(root, "https://gitlab.example.com");
+    const conversationId = "55555555-5555-4555-8555-555555555555";
+    const forkId = "66666666-6666-4666-8666-666666666666";
+
+    await manager.cloneConversationRef(7, conversationId, forkId, baseSha, baseSha);
+    const forkSha = await git(mirrorPath, "rev-parse", `refs/conversations/${forkId}`);
+    expect(forkSha).not.toBe(baseSha);
+    expect(await git(mirrorPath, "rev-parse", `${forkSha}^`)).toBe(baseSha);
+    expect(await manager.getConversationChangeDetails(7, forkId)).toMatchObject({ files: [] });
+
+    // 幂等：同一目标 ref 再派生一次复用同一个提交。
+    await manager.cloneConversationRef(7, conversationId, forkId, baseSha, baseSha);
+    expect(await git(mirrorPath, "rev-parse", `refs/conversations/${forkId}`)).toBe(forkSha);
+
+    await manager.restoreConversationCheckpoint(7, conversationId, baseSha, baseSha);
+    const restoredSha = await git(mirrorPath, "rev-parse", `refs/conversations/${conversationId}`);
+    expect(await git(mirrorPath, "rev-parse", `${restoredSha}^`)).toBe(baseSha);
+    expect(await manager.getConversationChangeDetails(7, conversationId)).toMatchObject({ files: [] });
   });
 
 });

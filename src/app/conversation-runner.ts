@@ -555,8 +555,11 @@ export class ConversationRunner {
   /** 读取某一轮结束时的检查点；旧会话没有 ref 时用该轮 pin 的分支快照兜底。 */
   async getTurnCheckpoint(conversation: Conversation, turnId: string, signal?: AbortSignal) {
     const checkpoint = await this.repo.getConversationTurnCheckpoint(conversation.projectId, conversation.id, turnId, signal);
-    // 旧数据里无改动轮次的 ref 可能直接指向基线提交，这类检查点没有未发布改动。
-    if (checkpoint && checkpoint.sha === conversation.baseSha) return { ...checkpoint, paths: [] };
+    // 旧数据里无改动轮次的 ref 可能直接指向基线提交：这类检查点没有未发布改动，
+    // 且它的 Git 父节点并不是会话基线，必须把 parentSha 纠正回来，避免还原时基线倒退。
+    if (checkpoint && checkpoint.sha === conversation.baseSha) {
+      return { sha: checkpoint.sha, parentSha: conversation.baseSha, paths: [] };
+    }
     if (checkpoint) return checkpoint;
     const turn = this.store.getConversationTurn(conversation.id, turnId);
     return turn ? fallbackTurnCheckpoint(conversation, turn) : undefined;
@@ -579,7 +582,7 @@ export class ConversationRunner {
     if (!checkpoint) throw new Error("this turn has no saved checkpoint");
     const workspace = this.workspaces.get(conversation.id)?.workspace;
     await this.repo.restoreConversationCheckpoint(
-      conversation.projectId, conversation.id, checkpoint.sha, workspace, signal,
+      conversation.projectId, conversation.id, checkpoint.sha, checkpoint.parentSha, workspace, signal,
     );
     // Git 状态先回到检查点，再把会话记录、轨迹与附件一并截断到那一刻。
     await this.store.restoreConversationToTurn(conversation.id, turnId);
@@ -596,11 +599,12 @@ export class ConversationRunner {
     conversation: Conversation,
     targetConversationId: string,
     sha: string,
+    baselineSha: string,
     signal?: AbortSignal,
   ): Promise<void> {
     this.assertNoActiveTurn(conversation.id);
     await this.repo.cloneConversationRef(
-      conversation.projectId, conversation.id, targetConversationId, sha, signal,
+      conversation.projectId, conversation.id, targetConversationId, sha, baselineSha, signal,
     );
   }
 
