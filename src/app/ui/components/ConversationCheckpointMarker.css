@@ -27,6 +27,26 @@
   background: var(--primary);
 }
 
+/* 默认只显示分割线；悬停/键盘聚焦时才浮出标签与操作。 */
+.conversation-checkpoint-hover-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.conversation-checkpoint-marker:hover .conversation-checkpoint-hover-content,
+.conversation-checkpoint-marker:focus-within .conversation-checkpoint-hover-content {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.conversation-checkpoint-marker.is-idle {
+  opacity: 0.5;
+}
+
 .conversation-checkpoint-label {
   flex: 0 0 auto;
   color: var(--text-secondary);

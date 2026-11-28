@@ -84,34 +84,38 @@ export function ConversationCheckpointMarker({
     }
   }
 
-  if (!checkpoint) return null;
-
   return (
-    <div className="conversation-checkpoint-marker">
+    <div className={`conversation-checkpoint-marker${checkpoint ? "" : " is-idle"}`}>
       <span className="conversation-checkpoint-line" aria-hidden="true" />
       <span className="conversation-checkpoint-dot" aria-hidden="true" />
       <span className="conversation-checkpoint-line" aria-hidden="true" />
-      <Typography.Text className="conversation-checkpoint-label">{copy.gitChangesRestore}</Typography.Text>
-      <button
-        type="button"
-        className="conversation-checkpoint-action"
-        aria-label={copy.gitChangesFork}
-        title={copy.gitChangesFork}
-        onClick={() => { setForkMessage(""); setForkOpen(true); }}
-      >
-        <FiGitBranch aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="conversation-checkpoint-action"
-        aria-label={copy.gitChangesRestore}
-        title={copy.gitChangesRestore}
-        onClick={() => setRestoreOpen(true)}
-      >
-        <FiRotateCcw aria-hidden="true" />
-      </button>
-      <span className="conversation-checkpoint-line is-tail" aria-hidden="true" />
-      {error ? <Typography.Text type="danger" className="conversation-checkpoint-error">{error}</Typography.Text> : null}
+      {checkpoint ? (
+        <>
+          <span className="conversation-checkpoint-hover-content">
+            <Typography.Text className="conversation-checkpoint-label">{copy.gitChangesRestore}</Typography.Text>
+            <button
+              type="button"
+              className="conversation-checkpoint-action"
+              aria-label={copy.gitChangesFork}
+              title={copy.gitChangesFork}
+              onClick={() => { setForkMessage(""); setForkOpen(true); }}
+            >
+              <FiGitBranch aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="conversation-checkpoint-action"
+              aria-label={copy.gitChangesRestore}
+              title={copy.gitChangesRestore}
+              onClick={() => setRestoreOpen(true)}
+            >
+              <FiRotateCcw aria-hidden="true" />
+            </button>
+          </span>
+          <span className="conversation-checkpoint-line is-tail" aria-hidden="true" />
+          {error ? <Typography.Text type="danger" className="conversation-checkpoint-error">{error}</Typography.Text> : null}
+        </>
+      ) : null}
 
       <Modal
         open={restoreOpen}
@@ -123,7 +127,7 @@ export function ConversationCheckpointMarker({
         onOk={() => void restore()}
       >
         <Typography.Text>
-          {copy.restoreCheckpointConfirm.replace("{count}", String(checkpoint.paths.length))}
+          {copy.restoreCheckpointConfirm.replace("{count}", String(checkpoint?.paths.length ?? 0))}
         </Typography.Text>
       </Modal>
       <Modal

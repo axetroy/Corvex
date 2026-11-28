@@ -25,11 +25,18 @@ describe("conversation checkpoint marker", () => {
     expect(marker).toContain("onConversationChange?.(created.conversationId)");
   });
 
-  it("is wired into the assistant transcript", () => {
+  it("sits between turns and reveals actions on hover", () => {
     const page = source("pages/ConversationsPage.tsx");
+    expect(page).toContain("checkpointTurnByMessageId");
+    expect(page).toContain("checkpointTurnId={checkpointTurnByMessageId.get(message.id)}");
     expect(page).toContain("checkpointRefreshToken={refreshToken}");
     expect(page).toContain("onChanged={() => setPollToken((value) => value + 1)}");
+    const marker = source("components/ConversationCheckpointMarker.tsx");
+    expect(marker).toContain("is-idle");
+    expect(marker).toContain("conversation-checkpoint-hover-content");
     const css = source("components/ConversationCheckpointMarker.css");
+    expect(css).toContain(".conversation-checkpoint-marker:hover");
+    expect(css).toContain("opacity: 0");
     expect(css).toContain("var(--primary)");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });

@@ -147,6 +147,7 @@ function MessageContent({
   locale,
   onPreviewAttachment,
   checkpointRefreshToken,
+  checkpointTurnId,
   onConversationChange,
   onChanged,
 }: {
@@ -167,6 +168,8 @@ function MessageContent({
   /** 只有最新一轮的回答才展示建议；用户发起下一轮后旧建议过期。 */
   showSuggestions?: boolean;
   checkpointRefreshToken?: number;
+  /** 用户消息上方的检查点属于前一轮（轮次之间的分割线）。 */
+  checkpointTurnId?: string;
   onConversationChange?: (conversationId: string) => void;
   onChanged?: () => void;
 }) {
@@ -185,6 +188,16 @@ function MessageContent({
     const clamped = isLong && !messageExpanded;
     return (
       <div className="conversation-message-text" data-turn-id={message.id}>
+        {checkpointTurnId && conversationId ? (
+          <ConversationCheckpointMarker
+            conversationId={conversationId}
+            turnId={checkpointTurnId}
+            copy={copy}
+            refreshToken={checkpointRefreshToken}
+            onConversationChange={onConversationChange}
+            onChanged={onChanged}
+          />
+        ) : null}
         <span className={`conversation-message-text-body${clamped ? " is-clamped" : ""}`}>{message.content}</span>
         {isLong ? (
           <button
@@ -231,16 +244,6 @@ function MessageContent({
   const settled = message.status === "completed" || message.status === "failed";
   return (
     <div className={`conversation-message-markdown${streaming && message.content ? " is-streaming" : ""}`}>
-      {message.turnId && conversationId && !streaming ? (
-        <ConversationCheckpointMarker
-          conversationId={conversationId}
-          turnId={message.turnId}
-          copy={copy}
-          refreshToken={checkpointRefreshToken}
-          onConversationChange={onConversationChange}
-          onChanged={onChanged}
-        />
-      ) : null}
       {/* 先按发生顺序展示每次思考与工具调用，再展示最终回答。 */}
       <ConversationTimeline
         segments={timeline}
@@ -1275,6 +1278,13 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
   );
   // 只有最后一条消息（最新一轮）的建议才有效；用户继续提问后旧建议隐藏。
   const lastMessageId = transcriptMessages.at(-1)?.id;
+  // 用户消息上方展示「前一轮」的检查点，作为两轮之间的分割线。
+  const checkpointTurnByMessageId = new Map<string, string>();
+  transcriptMessages.forEach((message, index) => {
+    if (message.role !== "user") return;
+    const previous = transcriptMessages[index - 1];
+    if (previous?.turnId) checkpointTurnByMessageId.set(message.id, previous.turnId);
+  });
   const bubbleItems: BubbleItemType[] = transcriptMessages.map((message) => {
     const streaming = message.role === "assistant" && message.status === "running" &&
       streamedReply?.turnId === message.turnId;
@@ -1363,6 +1373,7 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
         onSuggestion={(text) => applySuggestion(text)}
         showSuggestions={message.id === lastMessageId}
         checkpointRefreshToken={refreshToken}
+        checkpointTurnId={checkpointTurnByMessageId.get(message.id)}
         onConversationChange={onConversationChange}
         onChanged={() => setPollToken((value) => value + 1)}
       />,
