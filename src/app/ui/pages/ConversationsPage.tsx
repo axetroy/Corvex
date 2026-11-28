@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import type { Layout } from "react-resizable-panels";
-import { Button, Dropdown, Modal, Space, Tabs, Tag, Typography } from "antd";
+import { Button, Modal, Space, Tabs, Tag, Typography } from "antd";
 import { Actions, Bubble, Prompts, Sender, Welcome } from "@ant-design/x";
 import type { BubbleItemType, PromptsItemType } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
@@ -34,7 +34,7 @@ import { BranchPicker } from "../components/BranchPicker.js";
 import { displayModelName } from "../lib/modelLabel.js";
 import { ProjectPicker } from "../components/ProjectPicker.js";
 import { RepositoryInfoPopover } from "../components/RepositoryInfoPopover.js";
-import { BookIcon, FileIcon, FilesIcon, InterjectIcon, MoreIcon, RocketIcon, ScrollBottomIcon, SearchIcon, StopIcon, WrenchIcon } from "../components/icons.js";
+import { BookIcon, FileIcon, FilesIcon, RocketIcon, ScrollBottomIcon, SearchIcon, StopIcon, WrenchIcon } from "../components/icons.js";
 import { ConversationFilePanel } from "../components/ConversationFilePanel.js";
 import { ExecutionHistoryTab } from "../components/ExecutionHistoryTab.js";
 import { applyExecDelta, createExecDisplay, replayExecsFromProcess, commandFromToolInput, type ExecDisplay } from "../components/execDisplay.js";
@@ -1222,10 +1222,6 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
   }
 
   // 输入框在任何时候都可编辑（繁忙时除外），只有发送按钮要求仓库/分支与内容齐备。
-  const canSend = !busy && (showCreate
-    ? Boolean(project && selectedBranch && draftMessage.trim())
-    // 轮次执行中也可发送：服务端会把消息作为插话送进当前轮次。
-    : Boolean(currentConversation && draftMessage.trim() && !pendingReplyConversations.has(currentConversation.id)));
 
   function toggleFilesPanel() {
     const panel = filesPanelRef.current;
@@ -1772,82 +1768,47 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
                           <button
                             type="button"
                             className="conversation-queue-button"
-                            aria-label={copy.queueAction}
-                            title={copy.queueShortcutHint}
+                            aria-label={copy.queue}
+                            title={`${copy.queueHint} ${copy.queueShortcutHint}`}
                             disabled={busy || !draftMessage.trim() || attachments.length > 0}
                             onClick={() => {
                               const queued = draftMessage.trim();
                               if (queued) void submitMessage(queued, "queue");
                             }}
                           >
-                            <span>{copy.queueAction}</span>
+                            <span>{copy.queue}</span>
                             <kbd className="conversation-queue-shortcut">⌘/Ctrl ↵</kbd>
+                          </button>
+                          {isTurnActive ? (
+                            <button
+                              type="button"
+                              className="conversation-stop-button"
+                              aria-label={cancelling ? copy.cancelTurning : copy.cancelTurn}
+                              title={cancelling ? copy.cancelTurning : copy.cancelTurn}
+                              disabled={cancelling}
+                              onClick={() => void cancelActiveTurn()}
+                            >
+                              <StopIcon />
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="conversation-send-button"
+                            aria-label={isTurnActive
+                              ? copy.interject
+                              : showCreate ? copy.createConversationLabel : copy.sendMessage}
+                            title={isTurnActive ? copy.interjectHint : copy.sendMessage}
+                            disabled={busy || !draftMessage.trim()}
+                            onClick={() => {
+                              const message = draftMessage.trim();
+                              if (message) void submitMessage(message);
+                            }}
+                          >
+                            <span aria-hidden="true">↑</span>
                           </button>
                         </div>
                       )}
-                      suffix={(_node, { components: { SendButton } }) => (isTurnActive ? (
-                        <div className="conversation-active-actions">
-                          <button
-                            type="button"
-                            className="conversation-interject-button"
-                            aria-label={copy.interject}
-                            title={copy.interjectHint}
-                            disabled={!canSend}
-                            onClick={() => submitMessage(draftMessage)}
-                          >
-                            <InterjectIcon />
-                            <span>{copy.interject}</span>
-                          </button>
-                          <Dropdown
-                            trigger={["click"]}
-                            placement="topRight"
-                            menu={{
-                              items: [
-                                {
-                                  key: "queue",
-                                  label: copy.queue,
-                                  title: copy.queueHint,
-                                  disabled: !canSend,
-                                },
-                                {
-                                  key: "interrupt",
-                                  label: copy.interrupt,
-                                  title: copy.interruptHint,
-                                  disabled: !canSend || !activeTurnId,
-                                },
-                              ],
-                              onClick: ({ key }) => {
-                                if (key === "queue") submitMessage(draftMessage, "queue");
-                                else if (key === "interrupt") submitMessage(draftMessage, "interrupt");
-                              },
-                            }}
-                          >
-                            <button
-                              type="button"
-                              className="conversation-active-more"
-                              aria-label={copy.moreActions}
-                              title={copy.moreActions}
-                            >
-                              <MoreIcon />
-                            </button>
-                          </Dropdown>
-                          <button
-                            type="button"
-                            className="conversation-stop-button"
-                            aria-label={cancelling ? copy.cancelTurning : copy.cancelTurn}
-                            title={cancelling ? copy.cancelTurning : copy.cancelTurn}
-                            disabled={cancelling}
-                            onClick={() => void cancelActiveTurn()}
-                          >
-                            <StopIcon />
-                          </button>
-                        </div>
-                      ) : (
-                        <SendButton
-                          aria-label={showCreate ? copy.createConversationLabel : copy.sendMessage}
-                          disabled={!canSend}
-                        />
-                      ))}
+                      suffix={false}
                     />
                     {!showCreate && selectedConversationId ? (
                       <ContextBrief

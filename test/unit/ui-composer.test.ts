@@ -9,7 +9,7 @@ describe("chat composer footer", () => {
   it("exposes a visible add-to-queue action", () => {
     const page = source("src/app/ui/pages/ConversationsPage.tsx");
     expect(page).toContain('className="conversation-queue-button"');
-    expect(page).toContain("title={copy.queueShortcutHint}");
+    expect(page).toContain("title={`${copy.queueHint} ${copy.queueShortcutHint}`}");
     expect(page).toContain('submitMessage(queued, "queue")');
     expect(page).toContain("⌘/Ctrl ↵");
   });
@@ -25,6 +25,17 @@ describe("chat composer footer", () => {
     const page = source("src/app/ui/pages/ConversationsPage.tsx");
     expect(page).toContain('aria-label={copy.attachFile}');
     expect(page).toContain('<span aria-hidden="true">+</span>');
+  });
+
+
+  it("keeps all actions in one footer row and sends interjections by default", () => {
+    const page = source("src/app/ui/pages/ConversationsPage.tsx");
+    expect(page).toContain("suffix={false}");
+    expect(page).toContain('className="conversation-send-button"');
+    expect(page).toContain("if (message) void submitMessage(message);");
+    expect(page).not.toContain("label: copy.interrupt");
+    expect(page).not.toContain('submitMessage(draftMessage, "interrupt")');
+    expect(page).not.toContain("copy.moreActions");
   });
 
   it("uses theme variables for new footer styles", () => {

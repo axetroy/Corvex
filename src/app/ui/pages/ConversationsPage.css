@@ -1922,32 +1922,26 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
 /* 输入框：与正文列对齐，不贴边。Ant Design 运行时样式的选择器带三个类名，
    这里用四个类名覆盖宽度、边框与圆角，否则会退回默认的 100% 宽。 */
 /* 输入框与快捷操作一起锚定在底部，面板本身不再绝对定位。 */
+/* 停止与发送都在底栏同一行：运行中发送即插话，不再单独禁用按钮。 */
 .conversation-stop-button,
-.conversation-active-more {
+.conversation-send-button {
   display: inline-flex;
   width: 32px;
   height: 32px;
+  flex: 0 0 32px;
   align-items: center;
   justify-content: center;
   padding: 0;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
   border-radius: 6px;
   cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
 }
 
 .conversation-stop-button {
   color: var(--danger);
-  border-color: var(--danger);
-}
-
-.conversation-active-more {
-  color: var(--text-secondary);
-
-  &:hover {
-    color: var(--text);
-    background: var(--bg-hover);
-  }
+  background: var(--bg-panel);
+  border: 1px solid var(--danger);
 }
 
 .conversation-stop-button:hover:not(:disabled) {
@@ -1959,35 +1953,20 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
   opacity: 0.6;
 }
 
-/* 轮次执行中的发送区：插话与停止并列，避免用停止按钮替掉补充输入。 */
-.conversation-active-actions {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 8px;
+.conversation-send-button {
+  color: var(--bg-panel);
+  background: var(--text);
+  border: 1px solid var(--text);
 }
 
-.conversation-interject-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 12px;
-  color: var(--primary);
-  background: var(--bg-panel);
-  border: 1px solid var(--primary);
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 12px;
+.conversation-send-button:hover:not(:disabled) {
+  background: var(--text-strong);
+  border-color: var(--text-strong);
 }
 
-.conversation-interject-button:hover:not(:disabled) {
-  background: var(--primary-soft, var(--bg-hover));
-}
-
-.conversation-interject-button:disabled {
+.conversation-send-button:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 /* 排队补充消息列表：展示顺序，允许上移/下移与移除。 */
@@ -2436,16 +2415,10 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
   padding: 9px 10px 9px 14px;
 }
 
-/* 长文本时发送/操作按钮移到 textarea 下方自成一行，避免形成「左滚动文本 + 右按钮」的割裂布局。 */
+/* 自定义底栏承载所有操作，textarea 占满剩余宽度。 */
 .conversations-layout .conversation-chat .conversation-composer.ant-sender .ant-sender-content > .ant-sender-input {
   flex: 1 1 100%;
   min-width: 0;
-}
-
-.conversations-layout .conversation-chat .conversation-composer.ant-sender .ant-sender-content > .ant-sender-actions-list {
-  justify-content: flex-end;
-  width: 100%;
-  margin-top: 6px;
 }
 
 /* 输入框底栏：模型切换器留在框内，保持低视觉权重并允许长名称省略。 */
