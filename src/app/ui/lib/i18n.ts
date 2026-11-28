@@ -1518,7 +1518,7 @@ export const zhCN: Copy = {
   adminFeedbackColumnStatus: "状态",
   adminFeedbackColumnCreated: "提交时间",
   adminFeedbackColumnActions: "操作",
-  adminFeedbackStatusUnresolved: "未完成",
+  adminFeedbackStatusUnresolved: "未解决",
   adminFeedbackStatusPending: "待处理",
   adminFeedbackStatusInProgress: "处理中",
   adminFeedbackStatusResolved: "已解决",

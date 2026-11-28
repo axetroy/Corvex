@@ -83,7 +83,7 @@ Compose 端口映射使用普通 HTTP；请在可信反向代理或负载均衡�
 | `GET /api/ops/admin/users`、`PUT /api/ops/admin/users/<id>` | 仅管理员可用：列出用户；`{admin}` 授予/取消管理员，`{disabled}` 禁用/启用。禁用会清空该用户令牌与全部会话，恢复后必须重新登录；管理员不能取消或禁用自己，用户需先取消管理员身份才能被禁用，且至少保留一名管理员。被禁用用户无法登录，调用任何接口返回 401。 |
 | `GET`/`PUT`/`DELETE /api/ops/admin/execution` | 读取、保存或重置执行环境配置（开关、后端、沙箱/本地限额）。仅管理员可用；存 SQLite 并做 fail-closed 校验，YAML/环境变量作为文件兜底。 |
 | `GET /api/ops/admin/storage` | 只读扫描 Git 镜像与会话工作树，返回大小和最近修改时间；仅管理员可用，扫描有上限，超限标记 `truncated`。 |
-| `GET` / `PATCH /api/ops/admin/feedback`、`GET /api/ops/admin/feedback/<id>/export` | 管理员专属：分页反馈列表（默认只看未完成，可用 `status=unresolved|pending|in_progress|resolved` 筛选）、更新处理状态与备注，并下载有界 Markdown Issue（`.md`）：含反馈上下文与每一轮请求、回复、轨迹与执行记录，可直接交给 Agent。内容经 `src/redact.ts` 脱敏，仍应按敏感数据保管。 |
+| `GET` / `PATCH /api/ops/admin/feedback`、`GET /api/ops/admin/feedback/<id>/export` | 管理员专属：分页反馈列表（默认只看未解决，可用 `status=unresolved|pending|in_progress|resolved` 筛选）、更新处理状态与备注，并下载有界 Markdown Issue（`.md`）：含反馈上下文与每一轮请求、回复、轨迹与执行记录，可直接交给 Agent。内容经 `src/redact.ts` 脱敏，仍应按敏感数据保管。 |
 | `GET /api/ops/conversations/<id>/executions` | 会话内历史 `run_command` 记录（命令、后端、退出码、时间）。 |
 | `POST /api/ops/conversations/<id>/turns/<turnId>/executions/<execId>/cancel` | 只停止某条正在运行的命令，不取消整轮。 |
 
