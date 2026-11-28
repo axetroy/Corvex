@@ -16,6 +16,15 @@ describe("feedback UI", () => {
     expect(widget).toContain(': "/api/ops/feedback"');
     expect(widget).toContain("feedbackContextTurn");
     expect(widget).toContain("feedbackNoContext");
+    expect(widget).toContain("copy.feedbackDescriptionUnbound");
+    expect(widget).toContain("feedback-widget-count");
+  });
+
+  it("animates the panel open and respects reduced motion", () => {
+    const css = source("src/app/ui/components/FeedbackWidget.css");
+    expect(css).toContain(".feedback-widget-panel.is-open");
+    expect(css).toContain("transition: opacity 180ms ease");
+    expect(css).toContain("@media (prefers-reduced-motion: reduce)");
   });
 
   it("mounts the widget on both the console shell and the admin console", () => {

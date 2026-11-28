@@ -81,69 +81,77 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
 
   return (
     <div className="feedback-widget">
-      {open ? (
-        <section className="feedback-widget-panel" aria-label={copy.feedbackTitle}>
-          <div className="feedback-widget-heading">
-            <Typography.Text strong>{copy.feedbackTitle}</Typography.Text>
-            <button
-              type="button"
-              className="feedback-widget-close"
-              aria-label={copy.feedbackClose}
-              title={copy.feedbackClose}
-              onClick={() => { setOpen(false); setSubmitted(false); setError(""); }}
-            >
-              ×
-            </button>
-          </div>
-          <p className="feedback-widget-description">{copy.feedbackDescription}</p>
-          {conversationId ? (
-            <div className="feedback-widget-context">
-              <div>
-                <span className="feedback-widget-context-label">{copy.feedbackContextConversation}</span>
-                <Typography.Text code title={conversationId}>{conversationId.slice(0, 8)}</Typography.Text>
-                {context?.title ? <span className="feedback-widget-context-title">{context.title}</span> : null}
-              </div>
-              <div>
-                <span className="feedback-widget-context-label">{copy.feedbackContextTurn}</span>
-                {loadingContext ? (
-                  <Typography.Text type="secondary">{copy.feedbackContextLoading}</Typography.Text>
-                ) : context?.turnId ? (
-                  <Typography.Text code title={context.turnId}>{context.turnId.slice(0, 8)}</Typography.Text>
-                ) : (
-                  <Typography.Text type="secondary">{copy.none}</Typography.Text>
-                )}
-              </div>
+      <section
+        className={`feedback-widget-panel${open ? " is-open" : ""}`}
+        aria-label={copy.feedbackTitle}
+        aria-hidden={!open}
+      >
+        <div className="feedback-widget-heading">
+          <span className="feedback-widget-heading-icon"><TbRobot aria-hidden="true" /></span>
+          <Typography.Text strong>{copy.feedbackTitle}</Typography.Text>
+          <button
+            type="button"
+            className="feedback-widget-close"
+            aria-label={copy.feedbackClose}
+            title={copy.feedbackClose}
+            onClick={() => { setOpen(false); setSubmitted(false); setError(""); }}
+          >
+            ×
+          </button>
+        </div>
+        <p className="feedback-widget-description">
+          {conversationId ? copy.feedbackDescription : copy.feedbackDescriptionUnbound}
+        </p>
+        {conversationId ? (
+          <div className="feedback-widget-context">
+            <div className="feedback-widget-context-row">
+              <span className="feedback-widget-context-label">{copy.feedbackContextConversation}</span>
+              <Typography.Text code title={conversationId}>{conversationId.slice(0, 8)}</Typography.Text>
+              <span className="feedback-widget-context-title" title={context?.title ?? ""}>
+                {context?.title ?? ""}
+              </span>
             </div>
-          ) : (
-            <p className="feedback-widget-context-empty">{copy.feedbackNoContext}</p>
-          )}
-          <Input.TextArea
-            className="feedback-widget-input"
-            aria-label={copy.feedbackContentLabel}
-            placeholder={copy.feedbackContentPlaceholder}
-            value={text}
-            maxLength={2000}
-            autoSize={{ minRows: 3, maxRows: 8 }}
-            onChange={(event) => { setText(event.target.value); setSubmitted(false); }}
-          />
-          {error ? <div className="feedback-widget-error">{error}</div> : null}
-          {submitted ? <div className="feedback-widget-success">{copy.feedbackSubmitted}</div> : null}
-          <div className="feedback-widget-actions">
-            <Button size="small" onClick={() => { setOpen(false); setSubmitted(false); }}>
-              {copy.feedbackCancel}
-            </Button>
-            <Button
-              size="small"
-              type="primary"
-              loading={busy}
-              disabled={!text.trim()}
-              onClick={() => void submit()}
-            >
-              {busy ? copy.feedbackSubmitting : copy.feedbackSubmit}
-            </Button>
+            <div className="feedback-widget-context-row">
+              <span className="feedback-widget-context-label">{copy.feedbackContextTurn}</span>
+              {loadingContext ? (
+                <Typography.Text type="secondary">{copy.feedbackContextLoading}</Typography.Text>
+              ) : context?.turnId ? (
+                <Typography.Text code title={context.turnId}>{context.turnId.slice(0, 8)}</Typography.Text>
+              ) : (
+                <Typography.Text type="secondary">{copy.none}</Typography.Text>
+              )}
+            </div>
           </div>
-        </section>
-      ) : null}
+        ) : (
+          <p className="feedback-widget-context-empty">{copy.feedbackNoContext}</p>
+        )}
+        <Input.TextArea
+          className="feedback-widget-input"
+          aria-label={copy.feedbackContentLabel}
+          placeholder={copy.feedbackContentPlaceholder}
+          value={text}
+          maxLength={2000}
+          autoSize={{ minRows: 3, maxRows: 8 }}
+          onChange={(event) => { setText(event.target.value); setSubmitted(false); }}
+        />
+        {error ? <div className="feedback-widget-error">{error}</div> : null}
+        {submitted ? <div className="feedback-widget-success">{copy.feedbackSubmitted}</div> : null}
+        <div className="feedback-widget-actions">
+          <span className="feedback-widget-count">{text.length}/2000</span>
+          <Button size="small" onClick={() => { setOpen(false); setSubmitted(false); }}>
+            {copy.feedbackCancel}
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            loading={busy}
+            disabled={!text.trim()}
+            onClick={() => void submit()}
+          >
+            {busy ? copy.feedbackSubmitting : copy.feedbackSubmit}
+          </Button>
+        </div>
+      </section>
       <button
         type="button"
         className={`feedback-widget-button${open ? " is-open" : ""}`}
