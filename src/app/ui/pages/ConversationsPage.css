@@ -301,9 +301,14 @@
   z-index: 2;
 }
 
-/* 只给内容区铺不透明底色，避免下方回答从半透明气泡里透出来。 */
-.conversations-layout .conversation-chat .conversation-transcript .ant-bubble.conversation-sticky-user-bubble .ant-bubble-content {
-  background: var(--bg-subtle);
+/* 在气泡背后垫一层与页面同色的遮罩挡住下方文字；气泡本身保持原有颜色不变。 */
+.conversation-transcript .ant-bubble.conversation-sticky-user-bubble::before {
+  position: absolute;
+  z-index: -1;
+  inset: -8px -6px;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  content: "";
 }
 
 .conversation-turn-nav {

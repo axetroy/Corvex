@@ -10,8 +10,10 @@ describe("sticky user bubble", () => {
     expect(block).toContain("top: 0");
     expect(block).not.toContain("width:");
     expect(css).not.toContain("display: contents");
-    expect(css).toContain("conversation-sticky-user-bubble .ant-bubble-content {");
-    expect(css).toContain("background: var(--bg-subtle)");
+    expect(css).toContain("conversation-sticky-user-bubble::before");
+    expect(css).toContain("z-index: -1");
+    expect(css).toContain("background: var(--bg-panel)");
+    expect(css).not.toContain("conversation-sticky-user-bubble .ant-bubble-content {");
     expect(css).not.toContain("conversation-pinned-question");
     const page = readFileSync("src/app/ui/pages/ConversationsPage.tsx", "utf8");
     expect(page).not.toContain("conversation-pinned-question");
