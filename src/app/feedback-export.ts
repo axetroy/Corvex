@@ -8,6 +8,8 @@ const maxExportBytes = 8 << 20;
 const initialFieldBudget = 32 << 10;
 /** 单段列表最多保留的条目数。 */
 const maxSectionEntries = 500;
+/** 轨迹字段在 Issue 里的展示上限；LLM 原始请求另含整段 Session，不写入 Issue。 */
+const maxTraceFieldChars = 2000;
 
 export interface FeedbackExport {
   filename: string;
@@ -81,6 +83,7 @@ export function buildFeedbackExport(
     lines.push("\n## 会话记录\n");
     if (turns.items.length === 0) lines.push("（暂无轮次）\n");
     turns.items.forEach((turn, index) => {
+      const traceBudget = Math.min(budget, maxTraceFieldChars);
       lines.push(`\n### 第 ${index + 1} 轮 · ${turn.turnId}\n`);
       lines.push(bullet("状态", turn.status));
       lines.push(bullet("时间", `${turn.createdAt} → ${turn.updatedAt}`));
@@ -102,10 +105,15 @@ export function buildFeedbackExport(
         lines.push("\n**轨迹**\n");
         for (const entry of turnTrace) {
           lines.push(`- [${entry.kind}] ${entry.name} · ${entry.status}${entry.durationMs === null ? "" : ` · ${entry.durationMs}ms`}${entry.round === null ? "" : ` · 第 ${entry.round} 轮`}\n`);
-          if (entry.input) lines.push(`  - 输入：${clip(entry.input, budget).replace(/\n/g, " ")}\n`);
-          if (entry.output) lines.push(`  - 输出：${clip(entry.output, budget).replace(/\n/g, " ")}\n`);
-          if (entry.errorDetail) lines.push(`  - 错误：${clip(entry.errorDetail, budget).replace(/\n/g, " ")}\n`);
-          if (entry.rawContent) lines.push(`  - 原始内容：${clip(entry.rawContent, budget).replace(/\n/g, " ")}\n`);
+          // LLM 轨迹的 rawContent/input 是整段模型请求（含系统提示词与历史），
+          // 体积可达数 MiB 且对定位 BUG 无增益；Issue 只保留用量等结构化信息。
+          if (entry.kind === "llm") {
+            lines.push(`  - Token：输入 ${entry.inputTokens ?? 0} / 输出 ${entry.outputTokens ?? 0}\n`);
+          } else {
+            if (entry.input) lines.push(`  - 输入：${clip(entry.input, traceBudget).replace(/\n/g, " ")}\n`);
+            if (entry.output) lines.push(`  - 输出：${clip(entry.output, traceBudget).replace(/\n/g, " ")}\n`);
+            if (entry.errorDetail) lines.push(`  - 错误：${clip(entry.errorDetail, traceBudget).replace(/\n/g, " ")}\n`);
+          }
         }
       }
 
@@ -114,9 +122,9 @@ export function buildFeedbackExport(
         lines.push("\n**执行步骤**\n");
         for (const entry of turnEvents) {
           lines.push(`- ${entry.step} · ${entry.status}${entry.durationMs === null ? "" : ` · ${entry.durationMs}ms`}\n`);
-          if (entry.input) lines.push(`  - 输入：${clip(entry.input, budget).replace(/\n/g, " ")}\n`);
-          if (entry.output) lines.push(`  - 输出：${clip(entry.output, budget).replace(/\n/g, " ")}\n`);
-          if (entry.errorDetail) lines.push(`  - 错误：${clip(entry.errorDetail, budget).replace(/\n/g, " ")}\n`);
+          if (entry.input) lines.push(`  - 输入：${clip(entry.input, traceBudget).replace(/\n/g, " ")}\n`);
+          if (entry.output) lines.push(`  - 输出：${clip(entry.output, traceBudget).replace(/\n/g, " ")}\n`);
+          if (entry.errorDetail) lines.push(`  - 错误：${clip(entry.errorDetail, traceBudget).replace(/\n/g, " ")}\n`);
         }
       }
     });

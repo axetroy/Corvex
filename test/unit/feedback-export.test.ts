@@ -52,6 +52,9 @@ describe("feedback issue export", () => {
     expect(text).not.toContain("/Users/alice/private");
     expect(text).not.toContain("/home/bob/.ssh/id_rsa");
     expect(text).toContain("[REDACTED]");
+    // LLM 轨迹的原始请求含整段 Session 与系统提示词，不应污染 Issue。
+    expect(text).not.toContain("原始内容");
+    expect(text).not.toContain("contextMode");
   });
 
   it("returns undefined when the linked conversation is gone", async () => {
