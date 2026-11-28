@@ -85,6 +85,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     () => segments.filter((segment) => segment.kind === "tool" && segment.call.name === "run_command"),
     [segments],
   );
+  const interjectionCount = segments.filter((segment) => segment.kind === "interjection").length;
   const filterText = commandFilter.trim().toLowerCase();
   const hiddenExecCount = filterText
     ? execSegments.filter((segment) => segment.kind === "tool" &&
@@ -106,6 +107,9 @@ export const ConversationTimeline = memo(function ConversationTimeline({
       <summary className="conversation-process-summary">
         {active ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
         {copy.conversationProcessTemplate.replace("{count}", String(segments.length))}
+        {interjectionCount > 0 ? (
+          <span className="conversation-process-interjection-badge">{copy.conversationInterjection}</span>
+        ) : null}
       </summary>
       <div className="conversation-process-body">
         {execSegments.length >= 2 ? (

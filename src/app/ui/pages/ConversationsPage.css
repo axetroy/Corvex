@@ -669,6 +669,17 @@
   content: "▾";
 }
 
+/* 过程块收起时仍能看到本轮有插话，避免插话被折叠藏住。 */
+.conversation-process-interjection-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--primary-soft);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 /* 执行中不响应收起点击：过程必须持续可见。 */
 .conversation-process.is-active > .conversation-process-summary {
   cursor: default;

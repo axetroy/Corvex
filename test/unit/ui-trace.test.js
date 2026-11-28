@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -248,6 +249,13 @@ describe("operations UI trace reconstruction", () => {
     expect(layout.segments[0].offset).toBe(0);
     expect(layout.segments[0].duration).toBe(3_000);
     expect(layout.width).toBe(320);
+  });
+
+  it("marks interjections on the collapsed process summary", () => {
+    const source = readFileSync("src/app/ui/components/ConversationTimeline.tsx", "utf8");
+    expect(source).toContain('segment.kind === "interjection").length');
+    expect(source).toContain("conversation-process-interjection-badge");
+    expect(source).toContain("copy.conversationInterjection");
   });
 
 });
