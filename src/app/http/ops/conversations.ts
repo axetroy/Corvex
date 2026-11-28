@@ -149,9 +149,61 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     sendJson(reply, 200, ctx.store.listConversations(limit, offset, archived, user.id));
   });
 
-  app.post("/api/ops/conversations", async (request, reply) => {
+  /** 创建并启动一轮对话；派生时先在镜像里复制检查点，再按正常流程启动首轮。 */
+  const createAndStartConversation = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    input: {
+      projectId: number;
+      targetBranch: string;
+      message: string;
+      mode?: string;
+      responseLanguage?: "en" | "zh-CN";
+      draftUploadIds: string[];
+      baseSha?: string;
+      fork?: { source: Conversation; sha: string };
+    },
+  ): Promise<{ conversationId: string; turnId: string } | undefined> => {
     const user = requireUser(request, reply);
-    if (!user) return;
+    if (!user) return undefined;
+    if (!ensureModelSelected(ctx, reply, user.id)) return undefined;
+    try {
+      const gitlab = ctx.gitlabForRequest(request);
+      const project = await gitlab.getProject(input.projectId);
+      const headSha = (await gitlab.getBranch(input.projectId, input.targetBranch)).commit.id;
+      const created = ctx.store.createConversation({
+        ownerUserId: user.id,
+        projectId: input.projectId,
+        projectName: project.path_with_namespace ?? project.name ?? String(input.projectId),
+        targetBranch: input.targetBranch,
+        headSha,
+        ...(input.baseSha ? { baseSha: input.baseSha } : {}),
+        actorId: 0,
+        request: input.message,
+        ...(input.mode ? { mode: input.mode as Conversation["mode"] } : {}),
+      });
+      if (input.fork) {
+        await ctx.conversations.forkCheckpoint(input.fork.source, created.conversationId, input.fork.sha);
+      }
+      const uploadIds = await claimDraftUploads(ctx, input.draftUploadIds, user.id, created.conversationId);
+      if (uploadIds.length > 0) ctx.store.attachUploadsToTurn(created.turnId, uploadIds);
+      const titleLanguage = input.responseLanguage ?? ctx.config.agent.responseLanguage;
+      const title = await callAsyncHook(ctx.hooks.conversationStart, {
+        conversationId: created.conversationId,
+        turnId: created.turnId,
+        request: resolveCommandRequest(input.message, (name) => ctx.skills.getCached(name)).titleRequest,
+        language: titleLanguage,
+      });
+      if (title) ctx.store.saveConversationTitle(created.conversationId, title);
+      ctx.startConversationTurn(created.turnId, gitlab, input.responseLanguage);
+      return created;
+    } catch (error) {
+      sendGitLabReadError(reply, error);
+      return undefined;
+    }
+  };
+
+  app.post("/api/ops/conversations", async (request, reply) => {
     const body = readJsonObject(request, reply);
     if (!body) return;
     const projectId = positiveInteger(body.projectId);
@@ -169,7 +221,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
         return;
       }
       for (const id of body.draftUploadIds as string[]) {
-        if (!ctx.store.getDraftUpload(id, user.id)) {
+        if (!ctx.store.getDraftUpload(id, requireUser(request, reply)!.id)) {
           sendJson(reply, 404, { error: `draft upload ${id} not found` });
           return;
         }
@@ -185,44 +237,10 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       sendJson(reply, 400, { error: "invalid conversation request" });
       return;
     }
-    if (!ensureModelSelected(ctx, reply, user.id)) return;
-    try {
-      const gitlab = ctx.gitlabForRequest(request);
-      const project = await gitlab.getProject(projectId);
-      const headSha = (await gitlab.getBranch(projectId, targetBranch)).commit.id;
-      const created = ctx.store.createConversation({
-        ownerUserId: user.id,
-        projectId,
-        projectName: project.path_with_namespace ?? project.name ?? String(projectId),
-        targetBranch,
-        headSha,
-        actorId: 0,
-        request: message,
-        ...(mode ? { mode } : {}),
-      });
-      // 会话与首轮已存在，此时才能把草稿附件认领进来并绑定到首轮。
-      const uploadIds = await claimDraftUploads(
-        ctx, draftUploadIds, user.id, created.conversationId,
-      );
-      if (uploadIds.length > 0) {
-        ctx.store.attachUploadsToTurn(created.turnId, uploadIds);
-      }
-      const titleLanguage = responseLanguage ?? ctx.config.agent.responseLanguage;
-      const title = await callAsyncHook(ctx.hooks.conversationStart, {
-        conversationId: created.conversationId,
-        turnId: created.turnId,
-        request: resolveCommandRequest(
-          message,
-          (name) => ctx.skills.getCached(name),
-        ).titleRequest,
-        language: titleLanguage,
-      });
-      if (title) ctx.store.saveConversationTitle(created.conversationId, title);
-      ctx.startConversationTurn(created.turnId, gitlab, responseLanguage);
-      sendJson(reply, 202, created);
-    } catch (error) {
-      sendGitLabReadError(reply, error);
-    }
+    const created = await createAndStartConversation(request, reply, {
+      projectId, targetBranch, message, mode, responseLanguage, draftUploadIds,
+    });
+    if (created) sendJson(reply, 202, created);
   });
 
   // 归档/取消归档：只改列表可见性，详情与轨迹依旧可读。
@@ -825,6 +843,90 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       return;
     }
     sendJson(reply, 200, turn);
+  });
+
+  // 轮次检查点：每轮结束时的会话提交，供还原与派生定位。
+  app.get("/api/ops/conversations/:id/turns/:turnId/checkpoint", async (request, reply) => {
+    const params = request.params as { id: string; turnId: string };
+    const conversationId = idParam(params.id);
+    const turnId = idParam(params.turnId);
+    if (!conversationId || !turnId) {
+      invalidTurnId(reply);
+      return;
+    }
+    const conversation = ownedConversation(ctx, request, reply, conversationId);
+    if (!conversation || !ctx.store.getConversationTurn(conversationId, turnId)) return;
+    const checkpoint = await ctx.conversations.getTurnCheckpoint(conversation, turnId);
+    if (!checkpoint) {
+      sendJson(reply, 404, { error: "this turn has no saved checkpoint" });
+      return;
+    }
+    sendJson(reply, 200, checkpoint);
+  });
+
+  // 还原到检查点：丢弃当前未发布改动，必须显式确认且不能有活动轮次。
+  app.post("/api/ops/conversations/:id/turns/:turnId/restore", async (request, reply) => {
+    const params = request.params as { id: string; turnId: string };
+    const conversationId = idParam(params.id);
+    const turnId = idParam(params.turnId);
+    if (!conversationId || !turnId) {
+      invalidTurnId(reply);
+      return;
+    }
+    const conversation = ownedConversation(ctx, request, reply, conversationId);
+    if (!conversation || !ctx.store.getConversationTurn(conversationId, turnId)) return;
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    if (body.confirm !== true) {
+      sendJson(reply, 400, { error: "confirm is required" });
+      return;
+    }
+    try {
+      const checkpoint = await ctx.conversations.restoreCheckpoint(conversation, turnId);
+      sendJson(reply, 200, { conversationId, turnId, ...checkpoint });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "restore failed";
+      sendJson(reply, message.includes("active") ? 409 : 400, { error: message });
+    }
+  });
+
+  // 从检查点派生：新会话以该轮提交为起点，原会话不变。
+  app.post("/api/ops/conversations/:id/turns/:turnId/fork", async (request, reply) => {
+    const params = request.params as { id: string; turnId: string };
+    const conversationId = idParam(params.id);
+    const turnId = idParam(params.turnId);
+    if (!conversationId || !turnId) {
+      invalidTurnId(reply);
+      return;
+    }
+    const conversation = ownedConversation(ctx, request, reply, conversationId);
+    if (!conversation || !ctx.store.getConversationTurn(conversationId, turnId)) return;
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const message = typeof body.message === "string" ? body.message : "";
+    const responseLanguage = body.responseLanguage === "zh-CN" || body.responseLanguage === "en"
+      ? body.responseLanguage
+      : undefined;
+    if (!message.trim() || message.length > 20_000) {
+      sendJson(reply, 400, { error: "message is required" });
+      return;
+    }
+    const checkpoint = await ctx.conversations.getTurnCheckpoint(conversation, turnId);
+    if (!checkpoint) {
+      sendJson(reply, 404, { error: "this turn has no saved checkpoint" });
+      return;
+    }
+    const created = await createAndStartConversation(request, reply, {
+      projectId: conversation.projectId,
+      targetBranch: conversation.targetBranch,
+      message,
+      mode: conversation.mode,
+      responseLanguage,
+      draftUploadIds: [],
+      baseSha: checkpoint.parentSha,
+      fork: { source: conversation, sha: checkpoint.sha },
+    });
+    if (created) sendJson(reply, 202, created);
   });
 
   // 停止一条正在运行的命令（不取消整轮）。reason 固定为用户手动停止，模型据此决定下一步。
