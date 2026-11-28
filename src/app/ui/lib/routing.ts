@@ -13,6 +13,11 @@ export function adminPath(section: string): string {
   return `/admin/${section}`;
 }
 
+/** 个人设置页地址；带 tab 时直接打开对应分区。 */
+export function settingsPath(tab = ""): string {
+  return tab ? `/settings?tab=${encodeURIComponent(tab)}` : "/settings";
+}
+
 /** 页面种类，供侧栏选中态、主区域布局与“未知路由回对话页”守卫使用。 */
 export type PageKind = "conversations" | "settings" | "scheduled" | "unknown";
 

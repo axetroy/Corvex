@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { adminPath, conversationsPath, pageKindOf } from "../../src/app/ui/lib/routing";
+import { adminPath, conversationsPath, pageKindOf, settingsPath } from "../../src/app/ui/lib/routing";
 
 describe("operations UI routing paths", () => {
   it("builds hash-router paths without a hash prefix", () => {
     expect(conversationsPath()).toBe("/conversations");
     expect(conversationsPath("conversation 1")).toBe("/conversations/conversation%201");
     expect(adminPath("users")).toBe("/admin/users");
+    expect(settingsPath()).toBe("/settings");
+    expect(settingsPath("model")).toBe("/settings?tab=model");
   });
 
   it("classifies the scheduled-tasks page as a known page so the guard does not redirect it", () => {

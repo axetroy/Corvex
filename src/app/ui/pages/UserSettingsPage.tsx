@@ -1,4 +1,5 @@
 import { Segmented, Switch, Tabs, Typography } from "antd";
+import { useSearchParams } from "react-router-dom";
 import type { Copy, LocaleMode } from "../lib/i18n.js";
 import type { ThemeMode } from "../lib/theme.js";
 import { PageHeading, Panel } from "../components/common.js";
@@ -28,12 +29,16 @@ export function UserSettingsPage({
   stickyQuestion,
   onStickyQuestionChange,
 }: Props) {
+  // 输入框的「管理模型」入口会带 ?tab=model 跳过来，直接落在对应分区。
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const defaultTab = requestedTab === "model" || requestedTab === "skills" ? requestedTab : "preferences";
   return (
     <div className="user-settings-page">
       <PageHeading title={copy.userSettingsTitle} description={copy.userSettingsDescription} />
       <Tabs
         className="settings-tabs"
-        defaultActiveKey="preferences"
+        defaultActiveKey={defaultTab}
         items={[
           {
             key: "preferences",

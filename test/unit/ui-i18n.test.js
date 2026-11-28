@@ -42,6 +42,8 @@ describe("operations UI locale", () => {
     // 文件浏览只从当前 worktree 读取，不再有 local/gitlab 来源徽标。
     expect(en.filePanelReadOnlyMessage).toBe("Cannot edit in read-only editor");
     expect(zhCN.filePanelReadOnlyMessage).toBe("无法在只读编辑器中编辑");
+    expect(en.composerModelManage).toBe("Manage models");
+    expect(zhCN.composerModelManage).toBe("管理模型");
     expect(en.scrollToBottom).toBe("Scroll to latest");
     expect(zhCN.authRequired).toBe("需要认证，正在跳转到登录…");
     expect(en.cancelTurn).toBe("Stop");

@@ -19,6 +19,20 @@ describe("user-facing settings entry points", () => {
     expect(app).toContain("onThemeChange={changeTheme}");
   });
 
+  it("opens the model tab directly from the composer model picker", () => {
+    const picker = source("src/app/ui/components/ComposerModelPicker.tsx");
+    expect(picker).toContain("useNavigate");
+    expect(picker).toContain('settingsPath("model")');
+    expect(picker).toContain("dropdownRender");
+    expect(picker).toContain("composerModelManage");
+    // 没有模型时也要能打开下拉，否则到不了管理入口。
+    expect(picker).not.toContain("disabled={disabled || switching || !hasModels}");
+    const page = source("src/app/ui/pages/UserSettingsPage.tsx");
+    expect(page).toContain("useSearchParams");
+    expect(page).toContain('searchParams.get("tab")');
+    expect(page).toContain("defaultActiveKey={defaultTab}");
+  });
+
   it("syncs language and theme with the server after login", () => {
     const app = source("src/app/ui/App.tsx");
     expect(app).toContain('fetch("/api/ops/me/preferences", { cache: "no-store" })');

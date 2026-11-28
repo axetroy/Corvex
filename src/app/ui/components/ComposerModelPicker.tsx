@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Select, Tag, Tooltip, Typography } from "antd";
+import { useNavigate } from "react-router-dom";
 import { fetchJson, sendJson } from "../lib/api.js";
+import { settingsPath } from "../lib/routing.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import type { ModelProviderDetails } from "../lib/types.js";
@@ -28,6 +30,7 @@ interface Props {
  * 切换成功后同步更新本地列表，失败时重新读取目录以还原真实状态。
  */
 export function ComposerModelPicker({ copy, disabled }: Props) {
+  const navigate = useNavigate();
   const [providers, setProviders] = useState<ModelProviderDetails[]>([]);
   const [thinkingLevel, setThinkingLevel] = useState<string>(defaultThinkingLevel);
   const [reasoningEnabled, setReasoningEnabled] = useState(true);
@@ -151,9 +154,21 @@ export function ComposerModelPicker({ copy, disabled }: Props) {
         placeholder={copy.composerModelEmpty}
         options={selectGroups}
         loading={loading || switching}
-        disabled={disabled || switching || !hasModels}
+        disabled={disabled || switching}
         labelRender={() => activeLabel}
         onChange={(value) => void switchModel(value)}
+        classNames={{ popup: { root: "composer-model-popup" } }}
+        dropdownRender={(menu) => (
+          <>
+            {menu}
+            {/* 没配模型时下拉也要能打开，否则用户到不了配置入口。 */}
+            <div className="composer-model-manage">
+              <button type="button" onClick={() => navigate(settingsPath("model"))}>
+                {copy.composerModelManage}
+              </button>
+            </div>
+          </>
+        )}
       />
       <Tooltip title={reasoningEnabled ? copy.composerThinkingHint : copy.composerThinkingDisabled}>
         <span className="conversation-composer-model-label">{copy.composerThinking}</span>
