@@ -144,9 +144,11 @@ export function AdminFeedbackPage({ copy, locale }: Props) {
       render: (_value, item) => (
         <div className="admin-feedback-actions">
           <Button size="small" onClick={() => openHandle(item)}>{copy.adminFeedbackHandle}</Button>
-          <Button size="small" type="link" onClick={() => void exportConversation(item)}>
-            {copy.adminFeedbackExport}
-          </Button>
+          {item.conversationId ? (
+            <Button size="small" type="link" onClick={() => void exportConversation(item)}>
+              {copy.adminFeedbackExport}
+            </Button>
+          ) : null}
         </div>
       ),
     },

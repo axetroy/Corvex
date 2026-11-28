@@ -6,20 +6,29 @@ function source(path: string): string {
 }
 
 describe("feedback UI", () => {
-  it("exposes a bug report action in the conversation list with a CSP-safe modal", () => {
-    const nav = source("src/app/ui/components/ConversationNavList.tsx");
-    expect(nav).toContain('key: "feedback"');
-    expect(nav).toContain("Modal.useModal()");
-    expect(nav).toContain("modalContextHolder");
-    expect(nav).toContain("/feedback`, { content }, copy, \"POST\"");
-    expect(nav).toContain("conversation-feedback-input");
+  it("renders a global robot button and binds the current conversation when present", () => {
+    const widget = source("src/app/ui/components/FeedbackWidget.tsx");
+    expect(widget).toContain("TbRobot");
+    expect(widget).toContain("feedback-widget-button");
+    expect(widget).toContain('aria-expanded={open}');
+    expect(widget).toContain("fetchJson<ConversationDetail>");
+    expect(widget).toContain('? `/api/ops/conversations/${encodeURIComponent(conversationId)}/feedback`');
+    expect(widget).toContain(': "/api/ops/feedback"');
+    expect(widget).toContain("feedbackContextTurn");
+    expect(widget).toContain("feedbackNoContext");
   });
 
-  it("wires an admin feedback page into the console navigation", () => {
-    const consoleSource = source("src/app/ui/pages/AdminConsole.tsx");
-    expect(consoleSource).toContain('route === "admin/feedback"');
-    expect(consoleSource).toContain('adminPath("feedback")');
-    expect(consoleSource).toContain("<AdminFeedbackPage");
+  it("mounts the widget on both the console shell and the admin console", () => {
+    const app = source("src/app/ui/App.tsx");
+    expect(app).toContain('import { FeedbackWidget } from "./components/FeedbackWidget.js";');
+    expect(app).toContain("<FeedbackWidget copy={copy} />");
+    expect(app).toContain("<FeedbackWidget copy={copy} conversationId={routeId || undefined} />");
+  });
+
+  it("no longer keeps the report in the conversation context menu", () => {
+    const nav = source("src/app/ui/components/ConversationNavList.tsx");
+    expect(nav).not.toContain('key: "feedback"');
+    expect(nav).not.toContain("sendJson");
   });
 
   it("lists, handles and exports feedback from the admin page", () => {
@@ -39,9 +48,9 @@ describe("feedback UI", () => {
   });
 
   it("uses only theme variables for new feedback styles", () => {
-    const css = source("src/app/ui/pages/AdminFeedbackPage.css");
+    const css = source("src/app/ui/components/FeedbackWidget.css");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-    expect(css).toContain("var(--text-secondary)");
-    expect(css).toContain("var(--border-soft)");
+    expect(css).toContain("var(--bg-panel)");
+    expect(css).toContain("var(--primary)");
   });
 });

@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { AppStore } from "../../src/store.js";
 
@@ -37,6 +41,39 @@ describe("conversation feedback store", () => {
     expect(store!.listConversationFeedback(10, 0, "resolved").total).toBe(0);
     expect(store!.listConversationFeedback(10, 0, "in_progress").items[0]?.id).toBe(feedback.id);
     expect(store!.updateConversationFeedback("missing", { status: "resolved" })).toBeUndefined();
+  });
+
+  it("migrates a legacy feedback table so unbound reports can be stored", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "corvex-feedback-migration-"));
+    const path = join(directory, "state.db");
+    const initial = await AppStore.open(path);
+    initial.close();
+    const raw = new DatabaseSync(path);
+    raw.exec(`
+      DROP INDEX IF EXISTS conversation_feedback_order_idx;
+      DROP INDEX IF EXISTS conversation_feedback_status_idx;
+      CREATE TABLE conversation_feedback_old (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      INSERT INTO conversation_feedback_old SELECT * FROM conversation_feedback;
+      DROP TABLE conversation_feedback;
+      ALTER TABLE conversation_feedback_old RENAME TO conversation_feedback;
+      CREATE INDEX conversation_feedback_order_idx ON conversation_feedback(created_at DESC,id DESC);
+      CREATE INDEX conversation_feedback_status_idx ON conversation_feedback(status,created_at DESC,id DESC);
+      DELETE FROM runtime_settings WHERE key='schema:unbound-feedback';
+    `);
+    raw.close();
+    const migrated = await AppStore.open(path);
+    const feedback = migrated.createConversationFeedback({
+      conversationId: "", turnId: "", userId: "user-1", username: "alice", content: "unbound",
+    });
+    expect(feedback.conversationId).toBe("");
+    expect(migrated.listConversationFeedback(10, 0).total).toBe(1);
+    migrated.close();
+    await rm(directory, { recursive: true, force: true });
   });
 
   it("removes feedback together with the conversation", async () => {

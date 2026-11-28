@@ -242,23 +242,6 @@
   margin: 6px 10px 10px;
 }
 
-.conversation-feedback-notice {
-  margin: 8px 10px 0;
-  color: var(--success);
-  font-size: 12px;
-}
-
-.conversation-feedback-hint {
-  margin: 0 0 12px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.conversation-feedback-input {
-  width: 100%;
-}
-
 @media (max-width: 640px) {
   .conversation-sidebar-heading {
     padding: 0 14px;

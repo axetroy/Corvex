@@ -23,6 +23,7 @@ import {
   SidebarExpandIcon,
 } from "./components/icons.js";
 import { ConversationNavList } from "./components/ConversationNavList.js";
+import { FeedbackWidget } from "./components/FeedbackWidget.js";
 import { fetchJson } from "./lib/api.js";
 import { formatDate } from "./lib/format.js";
 import { en, resolveLocale, resolveLocaleMode, zhCN } from "./lib/i18n.js";
@@ -288,16 +289,19 @@ export function App() {
   if (route.startsWith("admin")) {
     return (
       <ConfigProvider locale={locale === "zh-CN" ? zhCNLocale : enUSLocale} csp={cspNonce ? { nonce: cspNonce } : undefined} theme={theme}>
-        <AdminConsole
-          copy={copy}
-          locale={locale}
-          route={route}
-          themeMode={themeMode}
-          resolvedTheme={resolvedTheme}
-          onThemeChange={changeTheme}
-          onUpdated={handleUpdated}
-          onRefresh={refresh}
-        />
+        <>
+          <AdminConsole
+            copy={copy}
+            locale={locale}
+            route={route}
+            themeMode={themeMode}
+            resolvedTheme={resolvedTheme}
+            onThemeChange={changeTheme}
+            onUpdated={handleUpdated}
+            onRefresh={refresh}
+          />
+          <FeedbackWidget copy={copy} />
+        </>
       </ConfigProvider>
     );
   }
@@ -468,6 +472,7 @@ export function App() {
             </Suspense>
           </ErrorBoundary>
         </main>
+        <FeedbackWidget copy={copy} conversationId={routeId || undefined} />
       </div>
     </ConfigProvider>
   );

@@ -287,6 +287,23 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     });
   });
 
+  // 非会话页反馈：管理员仍可在同一列表中处理，只是没有会话/轮次绑定。
+  app.post("/api/ops/feedback", async (request, reply) => {
+    const user = requireUser(request, reply);
+    if (!user) return;
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const content = typeof body.content === "string" ? body.content.trim() : "";
+    if (!content || content.length > 2_000) {
+      sendJson(reply, 400, { error: "content must be between 1 and 2000 characters" });
+      return;
+    }
+    const feedback = ctx.store.createConversationFeedback({
+      conversationId: "", turnId: "", userId: user.id, username: user.username, content,
+    });
+    sendJson(reply, 201, { feedback });
+  });
+
   // 用户从会话列表反馈 BUG：固定记录提交时的会话与轮次，不修改任何会话内容。
   app.post("/api/ops/conversations/:id/feedback", async (request, reply) => {
     const conversationId = idParam((request.params as { id: string }).id);

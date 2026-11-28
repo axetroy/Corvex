@@ -54,7 +54,7 @@ After setup, sign in with **GitLab OAuth2**. Corvex stores each user's encrypted
 ## 4. Start a conversation
 
 The console opens on **Conversations**. Use the repository and branch pickers to start one: search projects by full path, then pick a branch. The server resolves and pins that branch's head SHA when a message is queued; conversations and their turns are stored in SQLite and one turn per conversation can run at a time.
-Use the conversation list's right-click menu to **Report a bug**: the report records the conversation ID and its current turn. Administrators review reports at `#/admin/feedback`, update their handling status and export the linked conversation — including every turn, its trajectory and execution records — as a redacted JSON file for offline analysis.
+Click the robot button in the bottom-right corner to **Report a bug** from any page. On a conversation page it records the conversation ID and current turn; elsewhere it is submitted unbound. Administrators review reports at `#/admin/feedback`, update their handling status and export the linked conversation — including every turn, its trajectory and execution records — as a redacted JSON file for offline analysis.
 
 The workspace fills the viewport and offers several views:
 

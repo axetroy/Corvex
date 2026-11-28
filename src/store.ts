@@ -3287,6 +3287,41 @@ export class AppStore {
     this.db.exec(`DROP TABLE ${legacy}`);
   }
 
+  /** 旧版反馈表带会话外键，无法保存不绑定会话的反馈；一次性重建为无外键表。 */
+  private migrateFeedbackTable(): void {
+    const marker = this.db
+      .prepare("SELECT value FROM runtime_settings WHERE key='schema:unbound-feedback'")
+      .get() as { value: string } | undefined;
+    if (marker) return;
+    const foreignKeys = this.db.prepare("PRAGMA foreign_key_list(conversation_feedback)").all() as Array<{
+      table: string;
+      from: string;
+    }>;
+    if (foreignKeys.some((key) => key.table === "conversations" && key.from === "conversation_id")) {
+      this.db.exec(`
+        DROP INDEX IF EXISTS conversation_feedback_order_idx;
+        DROP INDEX IF EXISTS conversation_feedback_status_idx;
+        CREATE TABLE conversation_feedback_rebuilt (
+          id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL DEFAULT '',
+          turn_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
+          content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        INSERT INTO conversation_feedback_rebuilt
+          (id,conversation_id,turn_id,user_id,username,content,status,note,created_at,updated_at)
+          SELECT id,conversation_id,turn_id,user_id,username,content,status,note,created_at,updated_at FROM conversation_feedback;
+        DROP TABLE conversation_feedback;
+        ALTER TABLE conversation_feedback_rebuilt RENAME TO conversation_feedback;
+        CREATE INDEX conversation_feedback_order_idx ON conversation_feedback(created_at DESC,id DESC);
+        CREATE INDEX conversation_feedback_status_idx ON conversation_feedback(status,created_at DESC,id DESC);
+      `);
+    }
+    const now = new Date().toISOString();
+    this.db
+      .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
+      .run("schema:unbound-feedback", now, now, "migration");
+  }
+
   private migrate(): void {
     this.migrateLegacyConversationSchema();
     this.db.exec(`
@@ -3354,9 +3389,10 @@ export class AppStore {
         size_bytes INTEGER NOT NULL, storage_path TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS conversation_uploads_order_idx ON conversation_uploads(conversation_id,created_at);
-      -- 用户反馈固定记录提交时的会话与轮次；会话删除时反馈一并清理。
+      -- 用户反馈固定记录提交时的会话与轮次；空会话 ID 表示不绑定会话的全局反馈。
+      -- 不用外键：全局反馈没有会话可引用；会话删除/裁剪由显式 DELETE 清理。
       CREATE TABLE IF NOT EXISTS conversation_feedback (
-        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL DEFAULT '',
         turn_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
         content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -3466,6 +3502,7 @@ export class AppStore {
     // 旧版「模型列表」把供应商与模型混在一张表，升级时拆成供应商 + 模型。
     this.migrateLegacyModelProfiles();
     this.migrateLegacyTraceTable();
+    this.migrateFeedbackTable();
     const traceColumns = this.db.prepare("PRAGMA table_info(conversation_trace)").all() as { name: string }[];
     const existingTraceColumns = new Set(traceColumns.map((column) => column.name));
     const traceAdditions: Record<string, string> = {

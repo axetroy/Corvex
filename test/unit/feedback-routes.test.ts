@@ -66,6 +66,18 @@ describe("feedback HTTP routes", () => {
     expect(store.listConversationFeedback(10, 0).total).toBe(1);
   });
 
+  it("accepts unbound feedback from pages without a conversation", async () => {
+    await setup();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/ops/feedback",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ content: "设置页报错" }),
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().feedback).toMatchObject({ conversationId: "", turnId: "", userId: "user-1" });
+  });
+
   it("rejects invalid content and a turn from another conversation", async () => {
     await setup();
     const { conversationId } = createConversation();
