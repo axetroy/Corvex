@@ -224,6 +224,25 @@ export interface Conversation extends ConversationSummary {
   messages: ConversationMessage[];
 }
 
+/** 会话反馈的处理状态：待处理 → 处理中 → 已解决。 */
+export type ConversationFeedbackStatus = "pending" | "in_progress" | "resolved";
+
+/** 用户从会话列表提交的 BUG 反馈，固定记录提交时的会话与轮次。 */
+export interface ConversationFeedback {
+  id: string;
+  conversationId: string;
+  turnId: string;
+  userId: string;
+  /** 提交时的用户名快照，避免管理员列表依赖用户表变更。 */
+  username: string;
+  content: string;
+  status: ConversationFeedbackStatus;
+  /** 管理员的处理备注。 */
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** 供 Agent 回查当前会话历史的轮次摘要；序号按轮次创建顺序从 1 开始。 */
 export interface AgentTurnSummary {
   index: number;

@@ -22,6 +22,8 @@ import {
   isModelTaskType,
   normalizeConversationTitle,
   type Conversation,
+  type ConversationFeedback,
+  type ConversationFeedbackStatus,
   type ConversationFollowUp,
   type ConversationMessage,
   type ConversationMessageAttachment,
@@ -963,6 +965,9 @@ export class AppStore {
           .prepare(`DELETE FROM conversation_uploads WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
+          .prepare(`DELETE FROM conversation_feedback WHERE conversation_id IN (${placeholders})`)
+          .run(...ids);
+        this.db
           .prepare(`DELETE FROM conversation_messages WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
@@ -1128,6 +1133,93 @@ export class AppStore {
         ...message,
         toolCalls: message.turnId ? toolCallsByTurn.get(message.turnId) ?? [] : [],
       })),
+    };
+  }
+
+  /** 记录一条会话反馈；会话与轮次必须已存在，由路由层校验归属。 */
+  createConversationFeedback(input: {
+    conversationId: string;
+    turnId: string;
+    userId: string;
+    username: string;
+    content: string;
+  }): ConversationFeedback {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.db.prepare(
+      `INSERT INTO conversation_feedback
+       (id,conversation_id,turn_id,user_id,username,content,status,note,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      id, input.conversationId, input.turnId, input.userId, input.username,
+      input.content, "pending", "", now, now,
+    );
+    return this.getConversationFeedback(id)!;
+  }
+
+  getConversationFeedback(id: string): ConversationFeedback | undefined {
+    const row = this.db.prepare("SELECT * FROM conversation_feedback WHERE id=?").get(id) as Record<string, unknown> | undefined;
+    return row ? this.readConversationFeedbackRow(row) : undefined;
+  }
+
+  /** 管理员分页列出反馈，最新在前；可按状态过滤。 */
+  listConversationFeedback(
+    limit: number,
+    offset: number,
+    status?: ConversationFeedbackStatus,
+  ): { items: ConversationFeedback[]; total: number } {
+    const where = status ? " WHERE status=?" : "";
+    const args = status ? [status] : [];
+    const total = numberColumn(
+      this.db.prepare(`SELECT COUNT(*) AS count FROM conversation_feedback${where}`).get(...args) as Record<string, unknown>,
+      "count",
+    );
+    const items = (this.db.prepare(
+      `SELECT * FROM conversation_feedback${where} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,
+    ).all(...args, limit, offset) as Record<string, unknown>[]).map((row) => this.readConversationFeedbackRow(row));
+    return { items, total };
+  }
+
+  /** 更新处理状态与备注；至少带一个字段。 */
+  updateConversationFeedback(
+    id: string,
+    patch: { status?: ConversationFeedbackStatus; note?: string },
+  ): ConversationFeedback | undefined {
+    const sets: string[] = [];
+    const values: Array<string> = [];
+    if (patch.status !== undefined) {
+      sets.push("status=?");
+      values.push(patch.status);
+    }
+    if (patch.note !== undefined) {
+      sets.push("note=?");
+      values.push(patch.note);
+    }
+    if (sets.length === 0) return this.getConversationFeedback(id);
+    sets.push("updated_at=?");
+    values.push(new Date().toISOString(), id);
+    const changes = this.db.prepare(
+      `UPDATE conversation_feedback SET ${sets.join(",")} WHERE id=?`,
+    ).run(...values).changes;
+    return changes === 1 ? this.getConversationFeedback(id) : undefined;
+  }
+
+  private readConversationFeedbackRow(row: Record<string, unknown>): ConversationFeedback {
+    const rawStatus = stringColumn(row, "status");
+    const status: ConversationFeedbackStatus = rawStatus === "in_progress" || rawStatus === "resolved"
+      ? rawStatus
+      : "pending";
+    return {
+      id: stringColumn(row, "id"),
+      conversationId: stringColumn(row, "conversation_id"),
+      turnId: stringColumn(row, "turn_id"),
+      userId: stringColumn(row, "user_id"),
+      username: stringColumn(row, "username"),
+      content: stringColumn(row, "content"),
+      status,
+      note: stringColumn(row, "note"),
+      createdAt: stringColumn(row, "created_at"),
+      updatedAt: stringColumn(row, "updated_at"),
     };
   }
 
@@ -2280,6 +2372,7 @@ export class AppStore {
       this.db.prepare("DELETE FROM conversation_messages WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_followups WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_uploads WHERE conversation_id=?").run(conversationId);
+      this.db.prepare("DELETE FROM conversation_feedback WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_context_snapshots WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_sessions WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_plans WHERE conversation_id=?").run(conversationId);
@@ -3261,6 +3354,15 @@ export class AppStore {
         size_bytes INTEGER NOT NULL, storage_path TEXT NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS conversation_uploads_order_idx ON conversation_uploads(conversation_id,created_at);
+      -- 用户反馈固定记录提交时的会话与轮次；会话删除时反馈一并清理。
+      CREATE TABLE IF NOT EXISTS conversation_feedback (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS conversation_feedback_order_idx ON conversation_feedback(created_at DESC,id DESC);
+      CREATE INDEX IF NOT EXISTS conversation_feedback_status_idx ON conversation_feedback(status,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS scheduled_tasks (
         id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL,
         conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
