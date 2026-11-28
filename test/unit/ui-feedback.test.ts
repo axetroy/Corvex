@@ -20,6 +20,15 @@ describe("feedback UI", () => {
     expect(widget).toContain("feedback-widget-count");
   });
 
+  it("keeps IDs and long titles on one line", () => {
+    const widget = source("src/app/ui/components/FeedbackWidget.tsx");
+    expect(widget).toContain('className="feedback-widget-id"');
+    const css = source("src/app/ui/components/FeedbackWidget.css");
+    expect(css).toContain("overflow-x: hidden");
+    expect(css).toContain(".feedback-widget-id {");
+    expect(css).toContain("white-space: nowrap");
+  });
+
   it("animates the panel open and respects reduced motion", () => {
     const css = source("src/app/ui/components/FeedbackWidget.css");
     expect(css).toContain(".feedback-widget-panel.is-open");

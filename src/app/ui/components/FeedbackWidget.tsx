@@ -106,7 +106,9 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
           <div className="feedback-widget-context">
             <div className="feedback-widget-context-row">
               <span className="feedback-widget-context-label">{copy.feedbackContextConversation}</span>
-              <Typography.Text code title={conversationId}>{conversationId.slice(0, 8)}</Typography.Text>
+              <Typography.Text className="feedback-widget-id" code title={conversationId}>
+                {conversationId.slice(0, 8)}
+              </Typography.Text>
               <span className="feedback-widget-context-title" title={context?.title ?? ""}>
                 {context?.title ?? ""}
               </span>
@@ -116,7 +118,9 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
               {loadingContext ? (
                 <Typography.Text type="secondary">{copy.feedbackContextLoading}</Typography.Text>
               ) : context?.turnId ? (
-                <Typography.Text code title={context.turnId}>{context.turnId.slice(0, 8)}</Typography.Text>
+                <Typography.Text className="feedback-widget-id" code title={context.turnId}>
+                  {context.turnId.slice(0, 8)}
+                </Typography.Text>
               ) : (
                 <Typography.Text type="secondary">{copy.none}</Typography.Text>
               )}

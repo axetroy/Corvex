@@ -53,6 +53,7 @@
   width: min(380px, calc(100vw - 40px));
   max-height: min(72vh, 640px);
   padding: 14px 16px 12px;
+  overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -130,8 +131,17 @@
 }
 
 .feedback-widget-context-label {
-  flex: 0 0 68px;
+  flex: 0 0 60px;
   color: var(--text-muted);
+}
+
+.feedback-widget-id {
+  display: inline-block;
+  flex: 0 0 88px;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .feedback-widget-context-title {
