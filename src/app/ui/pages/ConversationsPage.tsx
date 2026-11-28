@@ -54,6 +54,8 @@ interface Props {
   copy: Copy;
   locale: Locale;
   refreshToken: number;
+  /** 用户偏好：滚动长回答时是否吸顶当前提问。 */
+  stickyQuestion?: boolean;
   onUpdated: (value: string) => void;
   onRefresh: () => void;
   onConversationChange: (conversationId: string) => void;
@@ -314,7 +316,10 @@ function MessageContent({
   );
 }
 
-export function ConversationsPage({ conversationId, copy, locale, refreshToken, onUpdated, onRefresh, onConversationChange }: Props) {
+export function ConversationsPage({
+  conversationId, copy, locale, refreshToken, stickyQuestion = true,
+  onUpdated, onRefresh, onConversationChange,
+}: Props) {
   const [selectedConversationId, setSelectedConversationId] = useState(conversationId);
   const selectedConversationIdRef = useRef(conversationId);
   const [conversation, setConversation] = useState<ConversationDetail>();
@@ -1366,7 +1371,7 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
         showSuggestions={message.id === lastMessageId}
       />,
       // 只让当前轮次对应的用户气泡吸顶：多个同时 sticky 会互相重叠成一团。
-      ...(message.role === "user" && message.id === activeTurnNavId
+      ...(stickyQuestion && message.role === "user" && message.id === activeTurnNavId
         ? { classNames: { root: "conversation-sticky-user-bubble" } }
         : {}),
       // 首 token 前的等待提示由 MessageContent 自己渲染，避免与 Bubble 的 loading 重复。

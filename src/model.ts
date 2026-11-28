@@ -231,6 +231,8 @@ export type UserThemeMode = "system" | "light" | "dark";
 export interface UserPreferences {
   localeMode: UserLocaleMode;
   themeMode: UserThemeMode;
+  /** 滚动长回答时是否把当前用户提问吸顶。 */
+  stickyQuestion: boolean;
 }
 
 /** 会话反馈的处理状态：待处理 → 处理中 → 已解决。 */

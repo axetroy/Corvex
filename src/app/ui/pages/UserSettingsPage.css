@@ -33,3 +33,11 @@
   color: var(--text-secondary);
   font-size: 13px;
 }
+
+.user-preferences-control {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}

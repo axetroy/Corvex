@@ -115,10 +115,11 @@ export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus>();
   const [navigationCollapsed, setNavigationCollapsed] = useState<boolean>(() => readNavigationCollapsed());
   const [themeMode, setThemeMode] = useState<ThemeMode>(readThemeMode);
+  const [stickyQuestion, setStickyQuestion] = useState(true);
   const [systemDark, setSystemDark] = useState<boolean>(prefersDark);
   const resolvedTheme = resolveTheme(themeMode, systemDark);
   // 偏好以服务端为准；本地 localStorage 仅作为未登录时的缓存与快速首屏。
-  const preferencesRef = useRef({ localeMode, themeMode });
+  const preferencesRef = useRef({ localeMode, themeMode, stickyQuestion: true });
   const preferencesTouchedRef = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -153,11 +154,13 @@ export function App() {
         if (!active || !preferences || preferencesTouchedRef.current) return;
         const nextLocale = resolveLocaleMode(preferences.localeMode, "");
         const nextTheme = resolveThemeMode(preferences.themeMode);
-        preferencesRef.current = { localeMode: nextLocale, themeMode: nextTheme };
+        const nextSticky = preferences.stickyQuestion !== false;
+        preferencesRef.current = { localeMode: nextLocale, themeMode: nextTheme, stickyQuestion: nextSticky };
         saveLocaleMode(nextLocale);
         saveThemeMode(nextTheme);
         setLocaleMode(nextLocale);
         setThemeMode(nextTheme);
+        setStickyQuestion(nextSticky);
       })
       .catch((error: unknown) => window.console.warn("load user preferences failed", error));
     return () => { active = false; };
@@ -257,7 +260,11 @@ export function App() {
     });
   }, []);
 
-  const persistServerPreferences = useCallback((patch: { localeMode?: LocaleMode; themeMode?: ThemeMode }) => {
+  const persistServerPreferences = useCallback((patch: {
+    localeMode?: LocaleMode;
+    themeMode?: ThemeMode;
+    stickyQuestion?: boolean;
+  }) => {
     const merged = { ...preferencesRef.current, ...patch };
     preferencesRef.current = merged;
     saveLocaleMode(merged.localeMode);
@@ -281,6 +288,12 @@ export function App() {
     preferencesTouchedRef.current = true;
     setThemeMode(value);
     persistServerPreferences({ themeMode: value });
+  }, [persistServerPreferences]);
+
+  const changeStickyQuestion = useCallback((value: boolean) => {
+    preferencesTouchedRef.current = true;
+    setStickyQuestion(value);
+    persistServerPreferences({ stickyQuestion: value });
   }, [persistServerPreferences]);
 
   const languageOptions = [
@@ -496,6 +509,8 @@ export function App() {
                     themeMode={themeMode}
                     onLocaleChange={changeLocale}
                     onThemeChange={changeTheme}
+                    stickyQuestion={stickyQuestion}
+                    onStickyQuestionChange={changeStickyQuestion}
                   />
                 } />
                 <Route path="/scheduled-tasks" element={
@@ -513,6 +528,7 @@ export function App() {
                       copy={copy}
                       locale={locale}
                       refreshToken={refreshToken}
+                      stickyQuestion={stickyQuestion}
                       onUpdated={handleUpdated}
                       onRefresh={refresh}
                       onConversationChange={updateConversationRoute}
@@ -526,6 +542,7 @@ export function App() {
                       copy={copy}
                       locale={locale}
                       refreshToken={refreshToken}
+                      stickyQuestion={stickyQuestion}
                       onUpdated={handleUpdated}
                       onRefresh={refresh}
                       onConversationChange={updateConversationRoute}

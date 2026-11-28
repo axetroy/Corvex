@@ -37,26 +37,26 @@ describe("server-side user preferences", () => {
 
   it("stores preferences per user and returns safe defaults", async () => {
     await setup();
-    expect(store!.getUserPreferences(user!.id)).toEqual({ localeMode: "system", themeMode: "system" });
-    expect(store!.setUserPreferences(user!.id, { localeMode: "zh-CN", themeMode: "dark" })).toBe(true);
-    expect(store!.getUserPreferences(user!.id)).toEqual({ localeMode: "zh-CN", themeMode: "dark" });
-    expect(store!.setUserPreferences("missing", { localeMode: "en", themeMode: "light" })).toBe(false);
+    expect(store!.getUserPreferences(user!.id)).toEqual({ localeMode: "system", themeMode: "system", stickyQuestion: true });
+    expect(store!.setUserPreferences(user!.id, { localeMode: "zh-CN", themeMode: "dark", stickyQuestion: false })).toBe(true);
+    expect(store!.getUserPreferences(user!.id)).toEqual({ localeMode: "zh-CN", themeMode: "dark", stickyQuestion: false });
+    expect(store!.setUserPreferences("missing", { localeMode: "en", themeMode: "light", stickyQuestion: true })).toBe(false);
   });
 
   it("reads and updates preferences through the personal API", async () => {
     await setup();
     const initial = await app!.inject({ method: "GET", url: "/api/ops/me/preferences" });
     expect(initial.statusCode).toBe(200);
-    expect(initial.json()).toEqual({ localeMode: "system", themeMode: "system" });
+    expect(initial.json()).toEqual({ localeMode: "system", themeMode: "system", stickyQuestion: true });
 
     const updated = await app!.inject({
       method: "PUT",
       url: "/api/ops/me/preferences",
       headers: { "content-type": "application/json" },
-      payload: JSON.stringify({ localeMode: "en", themeMode: "light" }),
+      payload: JSON.stringify({ localeMode: "en", themeMode: "light", stickyQuestion: false }),
     });
     expect(updated.statusCode).toBe(200);
-    expect(updated.json()).toEqual({ localeMode: "en", themeMode: "light" });
+    expect(updated.json()).toEqual({ localeMode: "en", themeMode: "light", stickyQuestion: false });
 
     const invalid = await app!.inject({
       method: "PUT",

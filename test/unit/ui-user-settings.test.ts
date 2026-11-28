@@ -29,7 +29,7 @@ describe("user-facing settings entry points", () => {
 
   it("splits personal settings into preferences, model and skill tabs", () => {
     const page = source("src/app/ui/pages/UserSettingsPage.tsx");
-    expect(page).toContain('import { Segmented, Tabs } from "antd";');
+    expect(page).toContain('import { Segmented, Switch, Tabs, Typography } from "antd";');
     expect(page).toContain('key: "model"');
     expect(page).toContain('key: "skills"');
     expect(page).toContain('key: "preferences"');
@@ -48,5 +48,19 @@ describe("user-facing settings entry points", () => {
     expect(block).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     const pageCss = source("src/app/ui/pages/UserSettingsPage.css");
     expect(pageCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+});
+
+describe("sticky question preference", () => {
+  it("exposes a switch and applies it to the user bubble", () => {
+    const settings = readFileSync("src/app/ui/pages/UserSettingsPage.tsx", "utf8");
+    expect(settings).toContain("userPrefStickyQuestion");
+    expect(settings).toContain("<Switch");
+    expect(settings).toContain("onStickyQuestionChange");
+    const page = readFileSync("src/app/ui/pages/ConversationsPage.tsx", "utf8");
+    expect(page).toContain("stickyQuestion && message.role === \"user\"");
+    const app = readFileSync("src/app/ui/App.tsx", "utf8");
+    expect(app).toContain("changeStickyQuestion");
+    expect(app).toContain("stickyQuestion={stickyQuestion}");
   });
 });

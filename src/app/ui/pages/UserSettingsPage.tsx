@@ -1,4 +1,4 @@
-import { Segmented, Tabs } from "antd";
+import { Segmented, Switch, Tabs, Typography } from "antd";
 import type { Copy, LocaleMode } from "../lib/i18n.js";
 import type { ThemeMode } from "../lib/theme.js";
 import { PageHeading, Panel } from "../components/common.js";
@@ -13,6 +13,8 @@ interface Props {
   themeMode: ThemeMode;
   onLocaleChange: (value: string) => void;
   onThemeChange: (value: ThemeMode) => void;
+  stickyQuestion: boolean;
+  onStickyQuestionChange: (value: boolean) => void;
 }
 
 /** 用户个人设置：偏好、模型与个人技能分区呈现，不影响系统全局配置。 */
@@ -23,6 +25,8 @@ export function UserSettingsPage({
   themeMode,
   onLocaleChange,
   onThemeChange,
+  stickyQuestion,
+  onStickyQuestionChange,
 }: Props) {
   return (
     <div className="user-settings-page">
@@ -59,6 +63,17 @@ export function UserSettingsPage({
                       { value: "dark", label: copy.themeDark },
                     ]}
                   />
+                </div>
+                <div className="user-preferences-field">
+                  <span className="user-preferences-label">{copy.userPrefStickyQuestion}</span>
+                  <div className="user-preferences-control">
+                    <Switch
+                      checked={stickyQuestion}
+                      onChange={onStickyQuestionChange}
+                      aria-label={copy.userPrefStickyQuestion}
+                    />
+                    <Typography.Text type="secondary">{copy.userPrefStickyQuestionHint}</Typography.Text>
+                  </div>
                 </div>
               </Panel>
             ),

@@ -28,9 +28,12 @@ export function registerUserPreferencesRoutes(app: FastifyInstance, ctx: OpsCont
       sendJson(reply, 400, { error: "invalid preferences" });
       return;
     }
+    const current = ctx.store.getUserPreferences(user.id);
+    const stickyQuestion = typeof body.stickyQuestion === "boolean" ? body.stickyQuestion : current.stickyQuestion;
     ctx.store.setUserPreferences(user.id, {
       localeMode: localeMode as UserLocaleMode,
       themeMode: themeMode as UserThemeMode,
+      stickyQuestion,
     });
     sendJson(reply, 200, ctx.store.getUserPreferences(user.id));
   });
