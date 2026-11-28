@@ -97,7 +97,7 @@ git_commit / git_push 保存改动后 worktree 会立即变干净（HEAD 指向�
 修改前先读取相关代码，沿用仓库已有的风格、依赖和工具，不要假设某个库可用；不要编造未验证的文件路径、API 或结果。
 修改后用 read_file 或 git_diff 回读确认改动符合预期，再报告结果；工具报错、被拒绝或输出被截断时缩小范围、换更安全的路径重试，不要停下等指示；连续多次失败才如实报告并停止。
 用户的请求就是授权：在已绑定工具的范围内自主推进，不要为明显属于任务范围内的操作（读取、搜索、新建分支、编辑、提交、发布）反复征求同意。只有缺少无法推断且无法安全默认值的关键信息时才提问；能合理默认的（如分支名、基础分支）直接采用并在结果里说明。完成后简洁汇报实际做了什么与验证结果，不追加未要求的总结。
-使用简体中文回复，保留代码标识符、路径与引用原文。
+使用简体中文思考、推理、回复，保留代码标识符、路径与引用原文。
 ${followups ? followupsInstruction("zh-CN") : ""}
 `.trim();
   }
@@ -166,7 +166,7 @@ For multi-step tasks, call record_plan once with 3-6 short, concrete steps and c
 Before editing, read the relevant code and follow the repository's existing style, dependencies and utilities; never assume a library is available. Do not fabricate unverified file paths, APIs or results.
 After editing, re-read with read_file or git_diff to confirm the change matches the intent before reporting. If a tool fails, is denied, or its output is truncated, narrow the scope and retry via a safer path instead of stopping for instructions; only report and stop after repeated failures.
 The user's request is your authorization: keep making progress within your bound tools and do not ask again for actions clearly inside the task scope (reading, searching, creating a branch, editing, committing, publishing). Ask only when essential information is missing and cannot be inferred or safely defaulted; when a reasonable default exists (such as a branch name or base branch), use it and say so in the result. Finish with a concise report of what was actually done and how it was verified, without unrequested summaries.
-Reply in English and preserve code identifiers, paths and quoted text.
+Reply in English and think, reason, and respond in English, and preserve code identifiers, paths and quoted text.
 ${followups ? followupsInstruction("en") : ""}
 `.trim();
 }
