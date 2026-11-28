@@ -1179,7 +1179,11 @@ export class AppStore {
       const uploadMap = new Map<string, string>();
       const fileCopies: Array<{ from: string; to: string }> = [];
       const insert = (table: string, row: Record<string, unknown>, overrides: Record<string, unknown>) => {
-        const columns = Object.keys(row);
+        const columns = Object.keys(row).filter(
+          (column) => table === "conversation_trace" || table === "execution_steps" || table === "conversation_context_snapshots"
+            ? column !== "id"
+            : true,
+        );
         const values = columns.map((column) => overrides[column] ?? row[column]);
         this.db.prepare(
           `INSERT INTO ${table} (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`,
