@@ -35,9 +35,38 @@ function fakeAdapter(): GitToolAdapter {
 function collect(adapter: GitToolAdapter): RegisteredTool[] {
   const registered: RegisteredTool[] = [];
   const pi = { registerTool: (tool: RegisteredTool) => registered.push(tool) } as unknown as ExtensionAPI;
-  createGitExtension(adapter)(pi);
+  createGitExtension(adapter, { allowGitWrites: true })(pi);
   return registered;
 }
+
+describe("git write consent gate", () => {
+  async function toolWithConsent(allow: boolean) {
+    const adapter = fakeAdapter();
+    const registered: RegisteredTool[] = [];
+    const pi = { registerTool: (tool: RegisteredTool) => registered.push(tool) } as unknown as ExtensionAPI;
+    createGitExtension(adapter, { allowGitWrites: allow })(pi);
+    return { adapter, tool: (name: string) => registered.find((item) => item.name === name)! };
+  }
+
+  it("refuses commit, publish and branch push without explicit user consent", async () => {
+    const { adapter, tool } = await toolWithConsent(false);
+    const commit = await tool("git_commit").execute("1", { message: "auto" });
+    expect(commit.content[0]!.text).toContain("did not explicitly ask");
+    expect(adapter.commit).not.toHaveBeenCalled();
+    const publish = await tool("git_publish").execute("2", { branch: "feature/test" });
+    expect(publish.content[0]!.text).toContain("did not explicitly ask");
+    expect(adapter.publish).not.toHaveBeenCalled();
+    const push = await tool("git_push_branch").execute("3", { sha: "a".repeat(40), branch: "feature/test" });
+    expect(push.content[0]!.text).toContain("did not explicitly ask");
+    expect(adapter.pushBranch).not.toHaveBeenCalled();
+  });
+
+  it("allows the same tools when consent is granted", async () => {
+    const { adapter, tool } = await toolWithConsent(true);
+    await tool("git_commit").execute("1", { message: "explicit" });
+    expect(adapter.commit).toHaveBeenCalledWith("explicit");
+  });
+});
 
 describe("consolidated Git tools", () => {
   it("registers inspect, workspace and change tools", () => {

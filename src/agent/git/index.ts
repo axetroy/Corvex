@@ -7,10 +7,13 @@ import type { GitToolAdapter } from "./common.js";
 export type { GitToolAdapter } from "./common.js";
 
 /** 把 Git 工具集一次性注册到 Pi 会话：检查、worktree 操作与变更写入。 */
-export function createGitExtension(git: GitToolAdapter): (pi: ExtensionAPI) => void {
+export function createGitExtension(
+  git: GitToolAdapter,
+  options: { allowGitWrites?: boolean; deniedMessage?: string } = {},
+): (pi: ExtensionAPI) => void {
   return (pi) => {
     createGitInspectExtension(git)(pi);
     createGitWorkspaceExtension(git)(pi);
-    createGitChangesExtension(git)(pi);
+    createGitChangesExtension(git, options)(pi);
   };
 }

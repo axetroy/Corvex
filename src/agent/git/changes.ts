@@ -3,16 +3,24 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { branchNameParam, gitResult, iidSha, rebaseTargetParam, text, type GitToolAdapter } from "./common.js";
 
 /** 变更写入：提交、写入会话 ref（push）与回滚，全部限定在当前对话。 */
-export function createGitChangesExtension(git: GitToolAdapter): (pi: ExtensionAPI) => void {
+export function createGitChangesExtension(
+  git: GitToolAdapter,
+  options: { allowGitWrites?: boolean; deniedMessage?: string } = {},
+): (pi: ExtensionAPI) => void {
+  const refused = () => text({
+    allowed: false,
+    reason: options.deniedMessage ??
+      "The user did not explicitly ask to commit or push in this turn. Do not commit or push until they do; continue with local edits and inspection instead.",
+  });
   return (pi) => {
     pi.registerTool({
       name: "git_commit",
       label: "Commit worktree changes",
       executionMode: "sequential",
-      description: "Commit the current worktree changes with a message. Inspect git_status and git_diff first. Commits are saved to this conversation's ref in the local mirror, not to the checked-out GitLab branch; a repeated commit with the same message usually means there is nothing new to save.",
+      description: "Commit the current worktree changes with a message. Only available when the user's current message explicitly asks to commit; otherwise the call is refused. Inspect git_status and git_diff first. Commits are saved to this conversation's ref in the local mirror, not to the checked-out GitLab branch; a repeated commit with the same message usually means there is nothing new to save.",
       promptSnippet: "git_commit: Commit worktree changes to the conversation ref; do not repeat a commit with the same message.",
       parameters: Type.Object({ message: Type.String({ minLength: 1, maxLength: 2_000 }) }),
-      execute: async (_id, params) => text(
+      execute: async (_id, params) => !options.allowGitWrites ? refused() : text(
         (await git.commit(params.message)) ?? {
           committed: false,
           reason: "the worktree is clean, so there are no new changes to commit. Do not call git_commit again with the same message; if git_status still shows differences after switching branches, rebase or merge the conversation ref instead.",
@@ -32,22 +40,22 @@ export function createGitChangesExtension(git: GitToolAdapter): (pi: ExtensionAP
       name: "git_push_branch",
       label: "Push commit to GitLab branch",
       executionMode: "sequential",
-      description: "Fast-forward a commit from this project's local mirror to a named GitLab branch so merge requests can see the changes. Never force-push. Uses the signed-in user's GitLab token. The branch must be a valid name and the push is rejected if it would rewrite the remote branch. A successful push to this conversation's target branch advances the sync baseline: later commits in this turn are based on the published commit, and already-published changes stop appearing as local changes.",
+      description: "Fast-forward a commit from this project's local mirror to a named GitLab branch so merge requests can see the changes. Only available when the user's current message explicitly asks to push or publish; otherwise the call is refused. Never force-push. Uses the signed-in user's GitLab token. The branch must be a valid name and the push is rejected if it would rewrite the remote branch. A successful push to this conversation's target branch advances the sync baseline: later commits in this turn are based on the published commit, and already-published changes stop appearing as local changes.",
       promptSnippet: "git_push_branch: Explicitly publish a commit to a GitLab branch (fast-forward only); use git_push first to save the commit in the mirror, then create or update the MR.",
       parameters: Type.Object({ sha: iidSha, branch: branchNameParam }),
-      execute: async (_id, params) => gitResult(git.pushBranch(params.sha, params.branch)),
+      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.pushBranch(params.sha, params.branch)),
     });
     pi.registerTool({
       name: "git_publish",
       label: "Publish changes to a GitLab branch",
       executionMode: "sequential",
-      description: "Save the current worktree changes and fast-forward them to a GitLab branch in one step, so a merge request can show a real diff. Prefer this over git_commit + git_push_branch: it returns the exact commit SHA and never requires you to remember or guess one. No force push is ever performed. A successful push to this conversation's target branch advances the sync baseline, so you can safely commit and publish again in the same turn without rebasing.",
+      description: "Save the current worktree changes and fast-forward them to a GitLab branch in one step, so a merge request can show a real diff. Only available when the user's current message explicitly asks to commit, push or publish; otherwise the call is refused. Prefer this over git_commit + git_push_branch: it returns the exact commit SHA and never requires you to remember or guess one. No force push is ever performed. A successful push to this conversation's target branch advances the sync baseline, so you can safely commit and publish again in the same turn without rebasing.",
       promptSnippet: "git_publish: Commit current changes and push them to a named GitLab branch in one call; use for MR updates.",
       parameters: Type.Object({
         branch: branchNameParam,
         message: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000 })),
       }),
-      execute: async (_id, params) => gitResult(git.publish(params.branch, params.message)),
+      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.publish(params.branch, params.message)),
     });
     pi.registerTool({
       name: "git_rebase",

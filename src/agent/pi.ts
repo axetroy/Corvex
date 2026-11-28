@@ -386,6 +386,9 @@ export interface ModelRequest {
   actorId?: number;
   /** 绑定当前会话 worktree 的 Git 工具集；只在对话轮次中提供。 */
   gitTools?: GitToolAdapter;
+  /** 当前用户消息是否明确要求提交/推送；未授权时 git_commit/git_publish 等直接拒绝。 */
+  allowGitWrites?: boolean;
+  deniedGitWriteMessage?: string;
   /** 当前会话历史的只读查询能力；只在对话轮次中提供。 */
   turnTools?: TurnToolAdapter;
   /** 当前会话可见的技能命令目录；只在启用执行环境的对话轮次中提供。 */
@@ -1018,7 +1021,10 @@ export class PiAgent {
           ? [createFsWriteExtension(request.fs)]
           : []),
         ...(request.taskType === "conversation" && request.gitTools
-          ? [createGitExtension(request.gitTools)]
+          ? [createGitExtension(request.gitTools, {
+            allowGitWrites: request.allowGitWrites === true,
+            deniedMessage: request.deniedGitWriteMessage,
+          })]
           : []),
         ...(request.conversationMode === "gitlab" && gitlab && request.conversationProjectId
           ? [createGitLabExtension({
