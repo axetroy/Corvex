@@ -53,6 +53,8 @@ import { createContextInspectExtension } from "./context-inspect.js";
 import type { ContextSnapshot } from "./context-snapshot.js";
 import { createFsReadExtension } from "./fs/index.js";
 import { assignSkillLabels, type ReadRoot } from "./fs/virtual-path.js";
+import { createImageViewExtension } from "./image-view.js";
+import { imageUploadMaxBytes } from "../upload-constants.js";
 import { getToolBudgetWarningPrompt } from "./prompts.js";
 import {
   createToolResultBudgetExtension,
@@ -935,6 +937,10 @@ export class PiAgent {
             ? (path) => this.git!.getWorkspaceDiff(workspace, path, signal)
             : undefined,
         ),
+        // 图片按需查看：只读根已覆盖全会话附件，视觉模型才注册该工具。
+        ...(config.agent.visionEnabled
+          ? [createImageViewExtension({ roots: readRoots, maxBytes: imageUploadMaxBytes, signal })]
+          : []),
         ...(toolAccess.webFetch
           ? [
               createWebReadExtension(config.agent.webBlockedHosts, signal),

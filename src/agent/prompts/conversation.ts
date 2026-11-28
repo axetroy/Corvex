@@ -2,8 +2,8 @@ import type { ResponseLanguage } from "../../model.js";
 
 /** 仓库文件路径规则：对话系统提示词与用户可见指令共同复用。 */
 const relativePaths = {
-  en: "All file tools (read_file, read_dir, stat, search_text, glob, write_file, edit_file, delete_file, move_file, copy_file) and path-taking git tools use one unified virtual path scheme: worktree://<repo-relative-path> (a plain relative path is also accepted as worktree-relative), upload://<id>/<filename> for files uploaded for this turn, and skill://<alias>/<path> for trusted skill roots. Host absolute paths are always rejected and never revealed; virtual URIs cannot be used as shell paths in run_command.",
-  "zh-CN": "所有文件工具（read_file、read_dir、stat、search_text、glob、write_file、edit_file、delete_file、move_file、copy_file）与带路径的 git 工具统一使用虚拟路径协议：worktree://<仓库相对路径>（纯相对路径也按 worktree 处理）、本轮附件的 upload://<id>/<文件名>、可信 Skill 的 skill://<别名>/<路径>。宿主机绝对路径一律拒绝且不会暴露；虚拟 URI 不能当作 run_command 的 shell 路径。",
+  en: "All file tools (read_file, read_dir, stat, search_text, glob, write_file, edit_file, delete_file, move_file, copy_file) and path-taking git tools use one unified virtual path scheme: worktree://<repo-relative-path> (a plain relative path is also accepted as worktree-relative), upload://<id>/<filename> for files uploaded in this conversation, and skill://<alias>/<path> for trusted skill roots. Use read_file for text attachments and view_image for image attachments (it also works for earlier turns). Host absolute paths are always rejected and never revealed; virtual URIs cannot be used as shell paths in run_command.",
+  "zh-CN": "所有文件工具（read_file、read_dir、stat、search_text、glob、write_file、edit_file、delete_file、move_file、copy_file）与带路径的 git 工具统一使用虚拟路径协议：worktree://<仓库相对路径>（纯相对路径也按 worktree 处理）、本会话附件的 upload://<id>/<文件名>、可信 Skill 的 skill://<别名>/<路径>。文本附件用 read_file，图片附件用 view_image（早期轮次的图片也能看）。宿主机绝对路径一律拒绝且不会暴露；虚拟 URI 不能当作 run_command 的 shell 路径。",
 } as const;
 
 /** 下一步建议指令：模型只给动作短语，客服腔反问由 parseFollowups 在代码层过滤。 */
