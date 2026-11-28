@@ -14,6 +14,7 @@ const backendCopyKeys: Record<SearchBackendId, keyof Copy> = {
   tavily: "searchBackendTavily",
   exa: "searchBackendExa",
   you: "searchBackendYou",
+  tinyfish: "searchBackendTinyfish",
   wikipedia: "searchBackendWikipedia",
   hackernews: "searchBackendHackerNews",
   duckduckgo: "searchBackendDuckduckgo",
@@ -30,15 +31,17 @@ interface Draft {
   tavilyKey: string;
   exaKey: string;
   youKey: string;
+  tinyfishKey: string;
   searxngUrl: string;
 }
 
 /** 有可选 key 的后端；在列表行内直接编辑。 */
-const keyedBackends = new Set<SearchBackendId>(["tavily", "exa", "you"]);
+const keyedBackends = new Set<SearchBackendId>(["tavily", "exa", "you", "tinyfish"]);
 const backendKeyHintKeys: Partial<Record<SearchBackendId, keyof Copy>> = {
   tavily: "settingsTavilyApiKeyHint",
   exa: "settingsExaApiKeyHint",
   you: "settingsYouApiKeyHint",
+  tinyfish: "settingsTinyfishApiKeyHint",
 };
 
 function draftFrom(settings: Record<string, unknown>): Draft {
@@ -58,6 +61,7 @@ function draftFrom(settings: Record<string, unknown>): Draft {
     tavilyKey: typeof settings.tavily_api_key === "string" ? settings.tavily_api_key : "",
     exaKey: typeof settings.exa_api_key === "string" ? settings.exa_api_key : "",
     youKey: typeof settings.you_api_key === "string" ? settings.you_api_key : "",
+    tinyfishKey: typeof settings.tinyfish_api_key === "string" ? settings.tinyfish_api_key : "",
     searxngUrl: typeof settings.searxng_base_url === "string" ? settings.searxng_base_url : "",
   };
 }
@@ -148,7 +152,8 @@ export function SearchSettingsPage({ copy, onUpdated }: { copy: Copy; onUpdated:
     const hint = backendKeyHintKeys[id];
     if (!hint) return null;
     const label = id === "tavily" ? copy.settingsTavilyApiKey
-      : id === "exa" ? copy.settingsExaApiKey : copy.settingsYouApiKey;
+      : id === "exa" ? copy.settingsExaApiKey
+        : id === "you" ? copy.settingsYouApiKey : copy.settingsTinyfishApiKey;
     return (
       <>
         <div className="search-setting-hint">{copy[hint] as string}</div>
@@ -158,6 +163,7 @@ export function SearchSettingsPage({ copy, onUpdated }: { copy: Copy; onUpdated:
             if (id === "tavily") patch({ tavilyKey: event.target.value });
             else if (id === "exa") patch({ exaKey: event.target.value });
             else if (id === "you") patch({ youKey: event.target.value });
+            else if (id === "tinyfish") patch({ tinyfishKey: event.target.value });
           }}
           placeholder={label as string}
           autoComplete="new-password"
@@ -170,6 +176,7 @@ export function SearchSettingsPage({ copy, onUpdated }: { copy: Copy; onUpdated:
     if (id === "tavily") return draft?.tavilyKey ?? "";
     if (id === "exa") return draft?.exaKey ?? "";
     if (id === "you") return draft?.youKey ?? "";
+    if (id === "tinyfish") return draft?.tinyfishKey ?? "";
     return "";
   }
 
@@ -192,6 +199,7 @@ export function SearchSettingsPage({ copy, onUpdated }: { copy: Copy; onUpdated:
           tavily_api_key: draft.tavilyKey,
           exa_api_key: draft.exaKey,
           you_api_key: draft.youKey,
+          tinyfish_api_key: draft.tinyfishKey,
           searxng_base_url: draft.searxngUrl,
         },
       }, copy, "POST");

@@ -87,6 +87,7 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   { key: "tavily_api_key", section: "agent", field: "tavilyApiKey", type: "string", maxLength: 200, allowEmpty: true },
   { key: "exa_api_key", section: "agent", field: "exaApiKey", type: "string", maxLength: 200, allowEmpty: true },
   { key: "you_api_key", section: "agent", field: "youApiKey", type: "string", maxLength: 200, allowEmpty: true },
+  { key: "tinyfish_api_key", section: "agent", field: "tinyfishApiKey", type: "string", maxLength: 200, allowEmpty: true },
   { key: "git_tool_call_limit", section: "agent", field: "gitToolCallLimit", type: "number", min: 0, max: 200 },
   // 子模块白名单与专用 token：默认只允许配置 GitLab 同源，第三方必须显式放行。
   { key: "agent_submodule_allowed_hosts", section: "agent", field: "submoduleAllowedHosts", type: "list", item: "path" },
@@ -135,6 +136,7 @@ export const secretRuntimeSettingKeys = new Set([
   "tavily_api_key",
   "exa_api_key",
   "you_api_key",
+  "tinyfish_api_key",
 ]);
 
 /** 运行时设置值；列表项统一以字符串数组回显，写入时按定义转换。 */

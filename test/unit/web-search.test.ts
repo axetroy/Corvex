@@ -170,6 +170,47 @@ describe("keyless web search", () => {
     expect(result.backend).toBe("you");
   });
 
+  it("uses TinyFish TinySearch with X-API-Key when configured", async () => {
+    const recorderMock = recorder({
+      results: [{
+        position: 1, site_name: "docs.example.org", title: "Tiny result",
+        snippet: "Ranked snippet", url: "https://docs.example.org/tiny",
+      }],
+    });
+    const health = new SearchHealth();
+    const result = await searchWeb("tiny fish", 3, {
+      backends: ["tinyfish"],
+      apiKeys: { tinyfish: "tf-test" },
+      health,
+      dependencies: recorderMock.dependencies,
+    });
+    const url = new URL(recorderMock.calls[0]?.url ?? "");
+    expect(url.origin + url.pathname).toBe("https://api.search.tinyfish.ai/");
+    expect(url.searchParams.get("query")).toBe("tiny fish");
+    const headers = recorderMock.calls[0]?.init.headers as Record<string, string>;
+    expect(headers["X-API-Key"]).toBe("tf-test");
+    expect(result.backend).toBe("tinyfish");
+    expect(result.results).toEqual([
+      { title: "Tiny result", url: "https://docs.example.org/tiny", snippet: "Ranked snippet" },
+    ]);
+    expect(health.snapshot(["tinyfish"])[0]).toMatchObject({ id: "tinyfish", successes: 1, failures: 0 });
+  });
+
+  it("skips TinyFish without an API key instead of calling the network", async () => {
+    const recorderMock = recorder({ results: [] });
+    const result = await searchWeb("tiny fish", 3, {
+      backends: ["tinyfish"],
+      dependencies: recorderMock.dependencies,
+    });
+    expect(recorderMock.request).not.toHaveBeenCalled();
+    expect(result.backend).toBe("none");
+  });
+
+  it("gives TinyFish a usable health baseline", () => {
+    const healthy = { successes: 5, failures: 0, latencyMs: 100, cooldownUntil: 0 };
+    expect(backendScore("tinyfish", healthy)).toBeGreaterThan(backendScore("wikipedia", healthy));
+  });
+
   it("validates the query length before calling the network", async () => {
     const recorderMock = recorder({ results: [] });
     await expect(searchWeb("", 5, { dependencies: recorderMock.dependencies })).rejects.toThrow("between 1 and 500");

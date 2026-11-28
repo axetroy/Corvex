@@ -5,6 +5,7 @@ const qualityWeight: Record<SearchBackendId, number> = {
   tavily: 1,
   exa: 0.95,
   you: 0.9,
+  tinyfish: 0.92,
   searxng: 0.85,
   wikipedia: 0.7,
   hackernews: 0.65,

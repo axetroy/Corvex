@@ -234,6 +234,7 @@ export const settingGroups: readonly SettingGroup[] = [
       { key: "tavily_api_key", kind: "string", secret: true, allowEmpty: true, maxLength: 200, labelKey: "settingsTavilyApiKey", hintKey: "settingsTavilyApiKeyHint" },
       { key: "exa_api_key", kind: "string", secret: true, allowEmpty: true, maxLength: 200, labelKey: "settingsExaApiKey", hintKey: "settingsExaApiKeyHint" },
       { key: "you_api_key", kind: "string", secret: true, allowEmpty: true, maxLength: 200, labelKey: "settingsYouApiKey", hintKey: "settingsYouApiKeyHint" },
+      { key: "tinyfish_api_key", kind: "string", secret: true, allowEmpty: true, maxLength: 200, labelKey: "settingsTinyfishApiKey", hintKey: "settingsTinyfishApiKeyHint" },
       { key: "searxng_base_url", kind: "string", allowEmpty: true, maxLength: 500, labelKey: "settingsSearxngBaseUrl", hintKey: "settingsSearxngBaseUrlHint" },
     ],
   },

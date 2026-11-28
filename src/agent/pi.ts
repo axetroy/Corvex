@@ -961,6 +961,7 @@ export class PiAgent {
                   tavily: config.agent.tavilyApiKey,
                   exa: config.agent.exaApiKey,
                   you: config.agent.youApiKey,
+                  tinyfish: config.agent.tinyfishApiKey,
                 },
                 health: request.searchHealth,
               },
