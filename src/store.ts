@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   backup as sqliteBackup,
@@ -1152,6 +1152,134 @@ export class AppStore {
       removedMessages: removed.removedMessages,
       removedUploads: removed.removedUploads,
     };
+  }
+
+  /**
+   * 从另一会话复制截至某一轮的历史到新会话：轮次、消息、轨迹、执行步骤、
+   * 上下文快照、附件与完整 Pi 会话条目。新会话拥有独立 ID 与独立的附件文件。
+   */
+  async forkConversationState(
+    sourceId: string,
+    targetId: string,
+    untilTurnId: string,
+    storageRoot: string,
+  ): Promise<{ copiedTurns: number; copiedUploads: number }> {
+    const copies = this.transaction(() => {
+      const source = this.db.prepare("SELECT title,summary,summary_message_id FROM conversations WHERE id=?")
+        .get(sourceId) as { title: string; summary: string; summary_message_id: string } | undefined;
+      const target = this.db.prepare("SELECT id FROM conversations WHERE id=?").get(targetId);
+      if (!source || !target) throw new Error("fork source or target conversation not found");
+      const cutoff = this.db.prepare(
+        "SELECT rowid,message_id FROM conversation_turns WHERE id=? AND conversation_id=?",
+      ).get(untilTurnId, sourceId) as { rowid: number; message_id: string | null } | undefined;
+      if (!cutoff) throw new Error("conversation turn not found");
+
+      const turnMap = new Map<string, string>();
+      const messageMap = new Map<string, string>();
+      const uploadMap = new Map<string, string>();
+      const fileCopies: Array<{ from: string; to: string }> = [];
+      const insert = (table: string, row: Record<string, unknown>, overrides: Record<string, unknown>) => {
+        const columns = Object.keys(row);
+        const values = columns.map((column) => overrides[column] ?? row[column]);
+        this.db.prepare(
+          `INSERT INTO ${table} (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`,
+        ).run(...(values as never[]));
+      };
+
+      const sourceTurns = this.db.prepare(
+        "SELECT * FROM conversation_turns WHERE conversation_id=? AND rowid<=?",
+      ).all(sourceId, cutoff.rowid) as Record<string, unknown>[];
+      for (const row of sourceTurns) {
+        const newId = randomUUID();
+        turnMap.set(String(row.id), newId);
+        insert("conversation_turns", row, { id: newId, conversation_id: targetId });
+      }
+
+      const sourceMessages = cutoff.message_id
+        ? this.db.prepare(
+            "SELECT * FROM conversation_messages WHERE conversation_id=? AND rowid<=(SELECT rowid FROM conversation_messages WHERE id=?)",
+          ).all(sourceId, cutoff.message_id) as Record<string, unknown>[]
+        : this.db.prepare(
+            "SELECT * FROM conversation_messages WHERE conversation_id=? AND created_at<=(SELECT created_at FROM conversation_turns WHERE id=?)",
+          ).all(sourceId, untilTurnId) as Record<string, unknown>[];
+      for (const row of sourceMessages) {
+        const newId = randomUUID();
+        messageMap.set(String(row.id), newId);
+        insert("conversation_messages", row, {
+          id: newId,
+          conversation_id: targetId,
+          ...(row.turn_id && turnMap.has(String(row.turn_id)) ? { turn_id: turnMap.get(String(row.turn_id)) } : {}),
+        });
+      }
+      for (const [oldId, newId] of turnMap) {
+        const original = sourceTurns.find((row) => row.id === oldId)!;
+        const messageId = messageMap.get(String(original.message_id ?? ""));
+        const userMessageId = messageMap.get(String(original.user_message_id ?? ""));
+        if (!messageId && !userMessageId) continue;
+        this.db.prepare("UPDATE conversation_turns SET message_id=?,user_message_id=? WHERE id=?")
+          .run(messageId ?? null, userMessageId ?? null, newId);
+      }
+
+      for (const table of ["conversation_trace", "execution_steps", "conversation_context_snapshots"] as const) {
+        const rows = this.db.prepare(
+          `SELECT * FROM ${table} WHERE turn_id IN (${[...turnMap.keys()].map(() => "?").join(",") || "NULL"})`,
+        ).all(...turnMap.keys()) as Record<string, unknown>[];
+        for (const row of rows) {
+          insert(table, row, {
+            ...(table === "conversation_context_snapshots" ? { conversation_id: targetId } : {}),
+            ...(row.turn_id && turnMap.has(String(row.turn_id)) ? { turn_id: turnMap.get(String(row.turn_id)) } : {}),
+          });
+        }
+      }
+
+      const uploadIds = new Set<string>();
+      for (const row of sourceTurns) for (const id of parseStoredIds(row.upload_ids as string | undefined)) uploadIds.add(id);
+      for (const row of sourceMessages) {
+        for (const item of parseStoredIds(row.upload_snapshot as string | undefined)) uploadIds.add(item);
+      }
+      if (uploadIds.size) {
+        const uploads = this.db.prepare(
+          `SELECT * FROM conversation_uploads WHERE id IN (${[...uploadIds].map(() => "?").join(",")})`,
+        ).all(...uploadIds) as Record<string, unknown>[];
+        for (const row of uploads) {
+          const newId = randomUUID();
+          uploadMap.set(String(row.id), newId);
+          const oldPath = String(row.storage_path);
+          const newPath = oldPath.replace(`/${sourceId}/`, `/${targetId}/`);
+          insert("conversation_uploads", row, {
+            id: newId, conversation_id: targetId, storage_path: newPath,
+          });
+          fileCopies.push({ from: resolve(storageRoot, oldPath), to: resolve(storageRoot, newPath) });
+        }
+      }
+      const remapIds = (value: string | undefined) => JSON.stringify(
+        parseStoredIds(value).map((id) => uploadMap.get(id) ?? id),
+      );
+      for (const [oldId, newId] of turnMap) {
+        const original = sourceTurns.find((row) => row.id === oldId)!;
+        this.db.prepare("UPDATE conversation_turns SET upload_ids=? WHERE id=?")
+          .run(remapIds(original.upload_ids as string | undefined), newId);
+      }
+      for (const [oldId, newId] of messageMap) {
+        const original = sourceMessages.find((row) => row.id === oldId)!;
+        this.db.prepare("UPDATE conversation_messages SET upload_snapshot=? WHERE id=?")
+          .run(remapIds(original.upload_snapshot as string | undefined), newId);
+      }
+
+      const session = this.db.prepare("SELECT entries FROM conversation_sessions WHERE conversation_id=?")
+        .get(sourceId) as { entries: string } | undefined;
+      if (session) this.saveConversationSessionEntries(targetId, session.entries);
+      this.db.prepare("UPDATE conversations SET title=?,summary=?,summary_message_id=? WHERE id=?")
+        .run(source.title, source.summary, source.summary_message_id, targetId);
+
+      return { fileCopies, copiedTurns: turnMap.size, copiedUploads: uploadMap.size };
+    });
+
+    for (const file of copies.fileCopies) {
+      await mkdir(dirname(file.to), { recursive: true });
+      await copyFile(file.from, file.to).catch(() => undefined);
+    }
+    return { copiedTurns: copies.copiedTurns, copiedUploads: copies.copiedUploads };
   }
 
   /** 全部会话 ID，用于清理镜像里已无对应会话的改动 ref。 */

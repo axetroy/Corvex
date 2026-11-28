@@ -1411,3 +1411,36 @@ describe("restore conversation to a turn", () => {
     opened.close();
   });
 });
+
+describe("fork conversation state", () => {
+  it("copies history up to a turn into a new conversation with new IDs", async () => {
+    const opened = await AppStore.open(":memory:");
+    const source = opened.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    opened.claimConversationTurn(source.turnId);
+    opened.finishConversationTurn(source.turnId, "first answer");
+    const second = opened.addConversationMessage(source.conversationId, {
+      projectId: 7, targetBranch: "main", headSha: "a".repeat(40), actorId: 0, request: "second",
+    });
+    opened.claimConversationTurn(second.turnId);
+    opened.finishConversationTurn(second.turnId, "second answer");
+
+    const target = opened.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "fork message",
+    });
+    const copied = await opened.forkConversationState(
+      source.conversationId, target.conversationId, source.turnId, "/tmp/corvex-fork-state-test",
+    );
+    expect(copied.copiedTurns).toBe(1);
+    const targetTurns = opened.getConversationTurns(target.conversationId)?.turns ?? [];
+    expect(targetTurns).toHaveLength(2);
+    expect(targetTurns.some((turn) => turn.turnId === source.turnId)).toBe(false);
+    const targetMessages = opened.getConversation(target.conversationId)?.messages ?? [];
+    expect(targetMessages.some((message) => message.content === "second")).toBe(false);
+    expect(targetMessages.some((message) => message.content === "first answer")).toBe(true);
+    opened.close();
+  });
+});

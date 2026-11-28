@@ -47,6 +47,7 @@ describe("conversation checkpoint routes", () => {
       config: {
         agent: { uploadMaxPerMessage: 10, responseLanguage: "en", model: "test" },
         gitlab: { baseUrl: "https://gitlab.example.com" },
+        storage: { root: "/tmp/corvex-fork-test" },
       },
       skills: { getCached: () => undefined },
       hooks: createCorvexHooks(),

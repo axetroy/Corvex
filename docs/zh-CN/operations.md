@@ -65,7 +65,7 @@ Compose 端口映射使用普通 HTTP；请在可信反向代理或负载均衡�
 | `GET /api/ops/conversations/<id>/turns`、`GET /api/ops/conversations/<id>/turns/<turnId>` | 读取整段对话合并后的时间线，或单轮的轨迹与执行记录（校验归属）。 |
 | `GET /api/ops/conversations/<id>/turns/<turnId>/checkpoint` | 读取该轮保存的检查点（提交 SHA、父提交与变更路径）。 |
 | `POST /api/ops/conversations/<id>/turns/<turnId>/restore` | 把会话还原到那一刻：移动本地改动 ref，并截断其后的轮次、消息、轨迹与附件记录（需 `confirm: true`，活动轮次时拒绝）。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/fork` | 从该检查点派生新对话，原对话不受影响。 |
+| `POST /api/ops/conversations/<id>/turns/<turnId>/fork` | 从该检查点派生新对话，把截至该检查点的轮次、消息、轨迹与附件复制到新会话；原对话不受影响。 |
 | `GET /api/ops/conversations/<id>/turns/<turnId>/stream` | SSE：运行中轮次的累计助手正文（`text`）、思考（`thinking`）、工具执行（`tool`）、上下文变化（`context`）与最终 `done`。 |
 | `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` | 请求取消排队或运行中的轮次。 |
 | `GET /api/ops/conversations/<id>/stats` | 整段对话的用量与耗时汇总，含逐轮明细。 |
