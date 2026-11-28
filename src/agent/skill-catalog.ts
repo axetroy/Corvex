@@ -14,8 +14,10 @@ export interface SkillCatalogEntry {
 }
 
 /** 单条描述与整个目录的硬上限，避免技能数量增长线性挤占 system prompt。 */
-export const maxSkillDescriptionChars = 512;
-export const maxSkillCatalogChars = 8_000;
+export const maxSkillDescriptionChars = 180;
+/** 目录过大时先压缩每条描述，而不是整段丢弃；模型仍能按描述判断要不要读正文。 */
+export const maxCompactDescriptionChars = 96;
+export const maxSkillCatalogChars = 16_000;
 export const maxSkillCatalogEntries = 40;
 
 function escapeXml(value: string): string {
@@ -42,38 +44,56 @@ export function buildSkillCatalogSection(entries: readonly SkillCatalogEntry[], 
         "Resolve relative paths inside a skill against its baseDir URI before reading them.",
         "<available_skills>",
       ];
-  const ordered = [...entries].sort((left, right) => left.name.localeCompare(right.name));
-  const describe = (value: string): string => {
+  // 全局技能优先：个人技能很多时，先保证管理员提供的通用能力保留描述。
+  const ordered = [...entries].sort((left, right) => {
+    const leftGlobal = left.description.startsWith("[global]") ? 0 : 1;
+    const rightGlobal = right.description.startsWith("[global]") ? 0 : 1;
+    return leftGlobal - rightGlobal || left.name.localeCompare(right.name);
+  });
+  const describe = (value: string, limit: number): string => {
     const flat = value.replace(/\s+/g, " ").trim();
-    return flat.length > maxSkillDescriptionChars ? `${flat.slice(0, maxSkillDescriptionChars - 1)}…` : flat;
+    return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
   };
-  const render = (withDescription: boolean): string[] => {
+  const render = (descriptionLimit: number | undefined, entryLimit: number): { lines: string[]; count: number } => {
     const output: string[] = [];
-    for (const entry of ordered.slice(0, withDescription ? ordered.length : maxSkillCatalogEntries)) {
+    const shown = ordered.slice(0, entryLimit);
+    for (const entry of shown) {
       output.push(
         "  <skill>",
         `    <name>${escapeXml(entry.name)}</name>`,
-        ...(withDescription
-          ? [`    <description>${escapeXml(describe(entry.allowedTools ? `${entry.description} [declared tools: ${entry.allowedTools}]` : entry.description))}</description>`]
-          : []),
+        ...(descriptionLimit === undefined
+          ? []
+          : [`    <description>${escapeXml(describe(entry.allowedTools ? `${entry.description} [declared tools: ${entry.allowedTools}]` : entry.description, descriptionLimit))}</description>`]),
         `    <location>${escapeXml(entry.location)}</location>`,
         `    <baseDir>${escapeXml(entry.baseDir)}</baseDir>`,
         "  </skill>",
       );
     }
-    return output;
+    return { lines: output, count: shown.length };
   };
-  const full = render(true);
-  const trimmed = full.join("\n").length <= maxSkillCatalogChars ? full : render(false);
+  const catalogLimit = Math.min(ordered.length, maxSkillCatalogEntries);
+  const full = render(maxSkillDescriptionChars, ordered.length);
+  const compact = full.lines.join("\n").length <= maxSkillCatalogChars
+    ? full
+    : render(maxCompactDescriptionChars, catalogLimit);
+  const trimmed = compact.lines.join("\n").length <= maxSkillCatalogChars
+    ? compact
+    : render(undefined, catalogLimit);
   if (trimmed !== full) {
-    lines.unshift(language === "zh-CN"
-      ? "技能过多，已省略描述；按名称判断相关性后用 read_file 读取正文。"
-      : "Too many skills to list descriptions; choose by name and read the body with read_file.");
-    if (ordered.length > maxSkillCatalogEntries) {
-      lines.push(`<!-- ${ordered.length - maxSkillCatalogEntries} more skills omitted -->`);
+    if (trimmed === compact) {
+      lines.unshift(language === "zh-CN"
+        ? "技能较多，描述已压缩为摘要；按描述判断相关性后用 read_file 读取正文。"
+        : "Many skills: descriptions are shortened; use the summary to decide what to read with read_file.");
+    } else {
+      lines.unshift(language === "zh-CN"
+        ? "技能过多，已省略描述；按名称判断相关性后用 read_file 读取正文。"
+        : "Too many skills to list descriptions; choose by name and read the body with read_file.");
+    }
+    if (ordered.length > trimmed.count) {
+      lines.push(`<!-- ${ordered.length - trimmed.count} more skills omitted -->`);
     }
   }
-  lines.push(...trimmed, "</available_skills>");
+  lines.push(...trimmed.lines, "</available_skills>");
   return lines.join("\n");
 }
 

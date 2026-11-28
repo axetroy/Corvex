@@ -43,7 +43,7 @@ describe("managed skill catalog", () => {
     expect(section).toContain("Use read_file");
   });
 
-  it("caps single descriptions and falls back to names when the catalog grows too large", () => {
+  it("shortens descriptions instead of dropping them all when the catalog is large", () => {
     const many = Array.from({ length: 60 }, (_, index) => ({
       name: `skill-${String(index).padStart(2, "0")}`,
       description: "x".repeat(2_000),
@@ -51,12 +51,36 @@ describe("managed skill catalog", () => {
       baseDir: `skill://managed/skill-${index}`,
     }));
     const section = buildSkillCatalogSection(many, "en");
-    expect(section.length).toBeLessThanOrEqual(8_000 + 600);
-    expect(section).toContain("Too many skills to list descriptions");
-    expect(section).not.toContain("<description>");
+    expect(section.length).toBeLessThanOrEqual(16_000 + 600);
+    expect(section).toContain("descriptions are shortened");
+    expect(section).toContain("<description>");
+    expect(section).not.toContain("x".repeat(600));
+    expect(section).toContain("20 more skills omitted");
     const one = buildSkillCatalogSection([many[0]!], "en");
     expect(one).toContain("<description>");
     expect(one).not.toContain("x".repeat(600));
+  });
+
+  it("keeps useful descriptions for a realistic set of global and personal skills", () => {
+    const realistic = [
+      ...Array.from({ length: 9 }, (_, index) => ({
+        name: `global-${String(index).padStart(2, "0")}`,
+        description: `[global] ${"Useful global skill. ".repeat(14)}`,
+        location: `skill://skills/global-${index}/SKILL.md`,
+        baseDir: `skill://skills/global-${index}`,
+      })),
+      ...Array.from({ length: 9 }, (_, index) => ({
+        name: index === 0 ? "github-cdn-redirect" : `personal-${String(index).padStart(2, "0")}`,
+        description: `[personal] ${index === 0 ? "Redirect GitHub file reads to jsDelivr CDN URLs." : "A personal skill. ".repeat(14)}`,
+        location: `skill://user/github-cdn-redirect/SKILL.md`,
+        baseDir: `skill://user/github-cdn-redirect`,
+      })),
+    ];
+    const section = buildSkillCatalogSection(realistic, "en");
+    expect(section).toContain("<description>");
+    expect(section).not.toContain("descriptions are shortened");
+    expect(section).toContain("Redirect GitHub file reads to jsDelivr CDN URLs");
+    expect(section.indexOf("[global]")).toBeLessThan(section.indexOf("[personal]"));
   });
 
   it("returns an empty section when there are no model-invocable skills", () => {
