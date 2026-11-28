@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ComponentRef } from "react";
 import { Button, Input, Typography } from "antd";
 import { TbRobot } from "react-icons/tb";
 import { fetchJson, sendJson } from "../lib/api.js";
@@ -15,6 +16,7 @@ interface Props {
 
 interface FeedbackContext {
   turnId: string;
+  round: number;
   title: string;
 }
 
@@ -30,6 +32,7 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
+  const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null);
 
   useEffect(() => {
     if (!open || !conversationId) {
@@ -41,10 +44,9 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
     fetchJson<ConversationDetail>(`/api/ops/conversations/${encodeURIComponent(conversationId)}`, copy)
       .then((detail) => {
         if (!active) return;
-        const lastTurn = [...(detail.messages ?? [])]
-          .reverse()
-          .find((message) => message.role === "assistant" && message.turnId);
-        setContext({ turnId: lastTurn?.turnId ?? "", title: detail.title ?? "" });
+        const turns = (detail.messages ?? []).filter((message) => message.role === "assistant" && message.turnId);
+        const lastTurn = turns.at(-1);
+        setContext({ turnId: lastTurn?.turnId ?? "", round: turns.length, title: detail.title ?? "" });
       })
       .catch((cause: unknown) => {
         if (active) setError(errorMessage(cause));
@@ -54,6 +56,12 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
       });
     return () => { active = false; };
   }, [open, conversationId, copy]);
+
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
 
   async function submit(): Promise<void> {
     const content = text.trim();
@@ -118,9 +126,16 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
               {loadingContext ? (
                 <Typography.Text type="secondary">{copy.feedbackContextLoading}</Typography.Text>
               ) : context?.turnId ? (
-                <Typography.Text className="feedback-widget-id" code title={context.turnId}>
-                  {context.turnId.slice(0, 8)}
-                </Typography.Text>
+                <>
+                  <Typography.Text className="feedback-widget-id" code title={context.turnId}>
+                    {context.turnId.slice(0, 8)}
+                  </Typography.Text>
+                  {context.round > 0 ? (
+                    <span className="feedback-widget-round">
+                      {copy.feedbackRoundTemplate.replace("{round}", String(context.round))}
+                    </span>
+                  ) : null}
+                </>
               ) : (
                 <Typography.Text type="secondary">{copy.none}</Typography.Text>
               )}
@@ -130,6 +145,7 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
           <p className="feedback-widget-context-empty">{copy.feedbackNoContext}</p>
         )}
         <Input.TextArea
+          ref={inputRef}
           className="feedback-widget-input"
           aria-label={copy.feedbackContentLabel}
           placeholder={copy.feedbackContentPlaceholder}

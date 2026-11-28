@@ -148,6 +148,11 @@
   white-space: nowrap;
 }
 
+.feedback-widget-round {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .feedback-widget-context-title {
   flex: 1 1 auto;
   min-width: 0;

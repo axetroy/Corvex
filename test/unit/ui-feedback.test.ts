@@ -18,6 +18,9 @@ describe("feedback UI", () => {
     expect(widget).toContain("feedbackNoContext");
     expect(widget).toContain("copy.feedbackDescriptionUnbound");
     expect(widget).toContain("feedback-widget-count");
+    expect(widget).toContain("feedbackRoundTemplate");
+    expect(widget).toContain("ref={inputRef}");
+    expect(widget).toContain("inputRef.current?.focus()");
   });
 
   it("keeps IDs and long titles on one line", () => {
