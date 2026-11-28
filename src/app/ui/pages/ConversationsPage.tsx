@@ -1346,6 +1346,10 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
         onSuggestion={(text) => applySuggestion(text)}
         showSuggestions={message.id === lastMessageId}
       />,
+      // 只让当前轮次对应的用户气泡吸顶：多个同时 sticky 会互相重叠成一团。
+      ...(message.role === "user" && message.id === activeTurnNavId
+        ? { classNames: { root: "conversation-sticky-user-bubble" } }
+        : {}),
       // 首 token 前的等待提示由 MessageContent 自己渲染，避免与 Bubble 的 loading 重复。
       loading: false,
       status: message.status === "failed" ? "error" : message.status === "completed" ? "success" : undefined,

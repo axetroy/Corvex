@@ -294,11 +294,14 @@
   padding-bottom: 210px;
 }
 
-/* 用户气泡吸顶：读长回答时始终能看到这条回答对应的提问。 */
-.conversation-transcript .ant-bubble.ant-bubble-end {
+/* 只让当前轮次的用户气泡吸顶：读长回答时能看到对应的提问，且不会多个叠在一起。 */
+.conversation-transcript .ant-bubble.conversation-sticky-user-bubble {
   position: sticky;
   top: 8px;
   z-index: 2;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  box-shadow: 0 4px 16px var(--border-soft);
 }
 
 .conversation-turn-nav {
