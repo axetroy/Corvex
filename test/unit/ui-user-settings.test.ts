@@ -15,13 +15,19 @@ describe("user-facing settings entry points", () => {
     expect(app).not.toContain('{ key: "settings", icon: <SettingsIcon />');
     expect(app).not.toContain('{ key: "scheduled", icon: <ScheduleIcon />');
     expect(app).toContain("{ key: \"logout\", icon: <LogoutIcon />");
+    expect(app).toContain("onLocaleChange={changeLocale}");
+    expect(app).toContain("onThemeChange={changeTheme}");
   });
 
-  it("splits personal settings into model and skill tabs", () => {
+  it("splits personal settings into preferences, model and skill tabs", () => {
     const page = source("src/app/ui/pages/UserSettingsPage.tsx");
-    expect(page).toContain('import { Tabs } from "antd";');
+    expect(page).toContain('import { Segmented, Tabs } from "antd";');
     expect(page).toContain('key: "model"');
     expect(page).toContain('key: "skills"');
+    expect(page).toContain('key: "preferences"');
+    expect(page).toContain("<Segmented");
+    expect(page).toContain("onLocaleChange(value as LocaleMode)");
+    expect(page).toContain("onThemeChange(value as ThemeMode)");
     expect(page).toContain('<ModelManager copy={copy} scope="user"');
     expect(page).toContain('<SkillManager copy={copy} scope="personal" />');
   });

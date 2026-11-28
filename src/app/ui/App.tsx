@@ -449,7 +449,16 @@ export function App() {
           <ErrorBoundary key={pageKind === "conversations" ? "conversations" : route} copy={copy}>
             <Suspense fallback={<Loading>{copy.loading}</Loading>}>
               <Routes>
-                <Route path="/settings" element={<UserSettingsPage copy={copy} onChanged={refresh} />} />
+                <Route path="/settings" element={
+                  <UserSettingsPage
+                    copy={copy}
+                    onChanged={refresh}
+                    localeMode={localeMode}
+                    themeMode={themeMode}
+                    onLocaleChange={changeLocale}
+                    onThemeChange={changeTheme}
+                  />
+                } />
                 <Route path="/scheduled-tasks" element={
                   <ScheduledTasksPage
                     copy={copy}
