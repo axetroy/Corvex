@@ -32,9 +32,13 @@ export function ConversationCheckpointMarker({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // 切换轮次时才清空；定时刷新必须保留已有检查点，否则弹窗会被卸载而自动关闭。
+  useEffect(() => {
+    setCheckpoint(undefined);
+  }, [conversationId, turnId]);
+
   useEffect(() => {
     let active = true;
-    setCheckpoint(undefined);
     fetchJson<Checkpoint>(
       `/api/ops/conversations/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(turnId)}/checkpoint`,
       copy,

@@ -22,6 +22,8 @@ describe("conversation checkpoint marker", () => {
     expect(marker).toContain("/restore`");
     expect(marker).toContain("/fork`");
     expect(marker).toContain("onConversationChange?.(created.conversationId)");
+    expect(marker).toContain("}, [conversationId, turnId]);");
+    expect(marker).toContain("定时刷新必须保留已有检查点");
   });
 
   it("sits between turns and reveals actions on hover", () => {
