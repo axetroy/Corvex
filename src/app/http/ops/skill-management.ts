@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { errorMessage } from "../../../errors.js";
 import { readJsonObject, sendJson } from "../respond.js";
 import { parseSkillDocument, validateSkillDocument } from "../../../agent/skills.js";
-import { skillImportLimits } from "../../../agent/skill-import.js";
-import { fetchSourceArchive, type SkillSourceChannel } from "../../../agent/skill-sources.js";
-import type { SkillImportPreviewInput, SkillStore } from "../../../agent/skill-store.js";
+import { readSkillFilesFromArchive, skillImportLimits } from "../../../agent/skill-import.js";
+import { fetchSourceArchive, type SkillSourceChannel, type SkillSourceInput } from "../../../agent/skill-sources.js";
+import { computeSkillHash, type SkillImportPreviewInput, type SkillLockEntry, type SkillStore } from "../../../agent/skill-store.js";
 import type { GitLabClient } from "../../../gitlab/client.js";
 
 /** 管理员维护全局技能；登录用户维护自己的技能。两者共用同一套路由实现。 */
@@ -26,6 +27,36 @@ function parseSkillDocumentBody(body: Record<string, unknown>): { document: stri
   } catch (error) {
     return { error: error instanceof Error ? error.message : "invalid SKILL.md" };
   }
+}
+
+/** 只有记录了远程来源的技能可以回源更新；system/manual/upload 一律跳过。 */
+export function updatableSkillSource(entry: SkillLockEntry): SkillSourceInput | undefined {
+  const value = entry.sourceValue || entry.sourceUrl || "";
+  if (!value) return undefined;
+  const ref = entry.ref ?? entry.commit;
+  if (entry.source === "github") return { channel: "github", value, ...(ref ? { ref } : {}) };
+  if (entry.source === "gitlab") return { channel: "gitlab", value, ...(ref ? { ref } : {}) };
+  if (entry.source === "url") return { channel: "url", value };
+  return undefined;
+}
+
+export function skillFolderFromPath(skillPath?: string): string {
+  const slash = skillPath?.lastIndexOf("/") ?? -1;
+  return slash > 0 ? skillPath!.slice(0, slash) : ".";
+}
+
+/** 有界并发：检查更新时避免几十个技能同时打远程下载。 */
+async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      results[index] = await run(items[index]!);
+    }
+  }));
+  return results;
 }
 
 /** 注册在某个带前缀的 Fastify 实例上；路由均为 /skills、/skills/import/preview、/skills/import、/skills/verify。 */
@@ -162,11 +193,86 @@ export function registerSkillManagementRoutes(app: FastifyInstance, options: Ski
     }
   });
 
+  // 只读检查：按锁里的来源重新下载并比对目录哈希，不写盘、不加文件锁。
+  app.post("/skills/update/check", async (request, reply) => {
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const ids = Array.isArray(body.ids)
+      ? new Set(body.ids.filter((id): id is string => typeof id === "string"))
+      : undefined;
+    const store = options.storeForRequest(request);
+    const entries = (await store.listLockEntries()).filter(({ name }) => !ids || ids.has(name));
+    const items = await mapLimited(entries, 4, async ({ name, entry }) => {
+      const source = updatableSkillSource(entry);
+      const base = {
+        id: name,
+        name,
+        skillPath: entry.skillPath ?? "",
+        localStatus: (await store.get(name))?.status ?? "missing",
+      };
+      if (!source) {
+        return {
+          ...base, updatable: false, reason: entry.source, remoteChanged: false,
+        };
+      }
+      try {
+        const fetched = await fetchSourceArchive(source, {
+          gitlab: options.gitlabForRequest(request),
+          gitlabBaseUrl: options.gitlabBaseUrl,
+        });
+        const files = await readSkillFilesFromArchive(fetched.archive, skillFolderFromPath(entry.skillPath));
+        const remoteHash = computeSkillHash(files);
+        return {
+          ...base, updatable: true, remoteChanged: remoteHash !== entry.computedHash, remoteHash,
+        };
+      } catch (cause) {
+        return {
+          ...base, updatable: true, remoteChanged: false, error: errorMessage(cause),
+        };
+      }
+    });
+    sendJson(reply, 200, { items });
+  });
+
+  // 准备更新：来源只能由服务端从锁文件派生，返回现有预览 token 走既有导入确认流程。
+  app.post("/skills/update/prepare", async (request, reply) => {
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const id = String(body.id ?? "");
+    const store = options.storeForRequest(request);
+    const entry = await store.getLockEntry(id);
+    const source = entry && updatableSkillSource(entry);
+    if (!entry || !source) {
+      sendJson(reply, 400, { error: "skill has no reproducible remote source" });
+      return;
+    }
+    try {
+      const fetched = await fetchSourceArchive(source, {
+        gitlab: options.gitlabForRequest(request),
+        gitlabBaseUrl: options.gitlabBaseUrl,
+      });
+      const preview = await store.createImportPreview({
+        archive: fetched.archive,
+        source: entry.source as "url" | "github" | "gitlab",
+        sourceValue: entry.sourceValue || entry.sourceUrl,
+        ...(fetched.sourceUrl ? { sourceUrl: fetched.sourceUrl } : {}),
+        ...(fetched.commit ? { commit: fetched.commit } : {}),
+        ...(source.ref ? { ref: source.ref } : {}),
+      });
+      sendJson(reply, 200, preview);
+    } catch (cause) {
+      sendJson(reply, 400, { error: errorMessage(cause) });
+    }
+  });
+
   // 按锁文件校验磁盘状态；frozen 模式拒绝任何无法恢复的差异。
   app.post("/skills/verify", async (request, reply) => {
-    const frozen = (request.body as { frozen?: unknown } | undefined)?.frozen === true;
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const checkOnly = body.checkOnly === true;
+    const frozen = !checkOnly && body.frozen === true;
     try {
-      const items = await options.storeForRequest(request).verifyAndRestore(frozen);
+      const items = await options.storeForRequest(request).verifyAndRestore(frozen, checkOnly);
       sendJson(reply, 200, { items });
     } catch (cause) {
       sendJson(reply, 409, { error: cause instanceof Error ? cause.message : "skill verification failed" });

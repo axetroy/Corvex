@@ -359,6 +359,17 @@ export class SkillStore {
     }
   }
 
+  /** 读取锁文件条目供「检查更新」使用；只读，不修改磁盘，也不含任何凭据。 */
+  async listLockEntries(): Promise<Array<{ name: string; entry: SkillLockEntry }>> {
+    const lock = await this.readLock();
+    return Object.entries(lock.skills).map(([name, entry]) => ({ name, entry }));
+  }
+
+  async getLockEntry(name: string): Promise<SkillLockEntry | undefined> {
+    const lock = await this.readLock();
+    return lock.skills[name];
+  }
+
   private async writeLock(lock: SkillLockFile): Promise<void> {
     await atomicWrite(this.lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   }
@@ -768,10 +779,13 @@ export class SkillStore {
   }
 
   /**
-   * 校验锁与磁盘是否一致，必要时从本地 ZIP 恢复。frozen 为 true 时任何无法恢复的条目都报错，
-   * 对应 npx skills 的 --frozen-lockfile 语义。
+   * 校验锁与磁盘是否一致；checkOnly 时只报告差异不写盘，
+   * 否则从本地 ZIP 恢复。frozen 为 true 时任何无法恢复的条目都报错。
    */
-  async verifyAndRestore(frozen = false): Promise<Array<{ name: string; status: SkillStatus; restored: boolean; error?: string }>> {
+  async verifyAndRestore(
+    frozen = false,
+    checkOnly = false,
+  ): Promise<Array<{ name: string; status: SkillStatus; restored: boolean; error?: string }>> {
     return this.withLock(async () => {
       const lock = await this.readLock();
       const report: Array<{ name: string; status: SkillStatus; restored: boolean; error?: string }> = [];
@@ -782,6 +796,10 @@ export class SkillStore {
           continue;
         }
         const status: SkillStatus = hash === undefined ? "missing" : "modified";
+        if (checkOnly) {
+          report.push({ name, status, restored: false });
+          continue;
+        }
         if (!entry.archive) {
           const error = "no local archive to restore this skill";
           if (frozen) throw new Error(`${name}: ${error}`);

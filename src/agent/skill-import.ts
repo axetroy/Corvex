@@ -184,6 +184,68 @@ function unpackSkillArchive(
   });
 }
 
+/**
+ * 读取 ZIP 中某个技能目录下的全部文件（路径相对该目录），用于与锁文件哈希比对。
+ * 不落盘、不执行任何内容；安全路径与体积上限沿用导入规则。
+ */
+export async function readSkillFilesFromArchive(
+  archive: Buffer,
+  folder: string,
+): Promise<Array<{ path: string; content: Buffer }>> {
+  if (archive.byteLength > skillImportLimits.maxArchiveBytes) {
+    throw new Error(`archive exceeds the ${skillImportLimits.maxArchiveBytes} byte limit`);
+  }
+  const root = folder === "." ? "" : `${folder.replace(/\/+$/, "")}/`;
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(archive, { lazyEntries: true, strictFileNames: true }, (error, zip) => {
+      if (error || !zip) {
+        reject(error ?? new Error("invalid ZIP archive"));
+        return;
+      }
+      const files: Array<{ path: string; content: Buffer }> = [];
+      let entriesSeen = 0;
+      let bytesSeen = 0;
+      let done = false;
+      const finish = (cause?: Error) => {
+        if (done) return;
+        done = true;
+        zip.close();
+        if (cause) reject(cause);
+        else resolve(files);
+      };
+      zip.on("error", finish);
+      zip.on("end", () => finish());
+      zip.on("entry", async (entry) => {
+        if (done) return;
+        entriesSeen += 1;
+        if (entriesSeen > skillImportLimits.maxFiles) {
+          finish(new Error(`archive contains more than ${skillImportLimits.maxFiles} files`));
+          return;
+        }
+        bytesSeen += entry.uncompressedSize;
+        if (bytesSeen > skillImportLimits.maxExtractedBytes) {
+          finish(new Error(`archive expands beyond ${skillImportLimits.maxExtractedBytes} bytes`));
+          return;
+        }
+        const path = safeEntryPath(entry.fileName);
+        if (!path || entry.fileName.endsWith("/") || !path.startsWith(root)) {
+          zip.readEntry();
+          return;
+        }
+        try {
+          const content = await readEntry(zip, entry, skillImportLimits.maxExtractedBytes);
+          files.push({ path: path.slice(root.length), content });
+        } catch (cause) {
+          finish(cause instanceof Error ? cause : new Error("cannot read archive entry"));
+          return;
+        }
+        zip.readEntry();
+      });
+      zip.readEntry();
+    });
+  });
+}
+
 /** 只解析不落盘，供导入预览与现有调用方使用。 */
 export function discoverSkillsFromZip(archive: Buffer, pathPrefix?: string): Promise<SkillImportResult> {
   return unpackSkillArchive(archive, pathPrefix);

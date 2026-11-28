@@ -5,6 +5,7 @@ import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import type { ConversationSkill } from "../lib/types.js";
 import { SkillImportDialog } from "./SkillImportDialog.js";
+import "./SkillManager.css";
 
 // Monaco 体积很大，只在打开编辑弹窗时加载。
 const SkillEditor = lazy(() => import("./SkillEditor.js").then((module) => ({ default: module.SkillEditor })));
@@ -23,6 +24,17 @@ Instructions for the model. Use $ARGUMENTS for the user's text.
 `;
 
 type Diagnostic = { level: string; skill: string; message: string };
+type UpdateCheck = {
+  id: string;
+  name: string;
+  skillPath: string;
+  localStatus: string;
+  updatable: boolean;
+  reason?: string;
+  remoteChanged: boolean;
+  remoteHash?: string;
+  error?: string;
+};
 
 /** 全局技能由管理员维护，个人技能由登录用户自己维护；两者共用同一套组件与 API 形状。 */
 export function SkillManager({ copy, scope }: { copy: Copy; scope: "global" | "personal" }) {
@@ -36,6 +48,10 @@ export function SkillManager({ copy, scope }: { copy: Copy; scope: "global" | "p
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [updates, setUpdates] = useState<UpdateCheck[] | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [updatingId, setUpdatingId] = useState("");
   const [modal, modalContextHolder] = Modal.useModal();
 
   useEffect(() => {
@@ -98,20 +114,69 @@ export function SkillManager({ copy, scope }: { copy: Copy; scope: "global" | "p
     });
   }
 
-  async function verifyLock(frozen: boolean) {
+  async function checkConsistency() {
     setError("");
     try {
-      const result = await sendJson<{ items: Array<{ restored: boolean }> }>(
-        `${base}/verify`, { frozen }, copy, "POST",
+      const result = await sendJson<{ items: Array<{ status: string }> }>(
+        `${base}/verify`, { checkOnly: true }, copy, "POST",
       );
-      const restored = result.items.filter((item) => item.restored).length;
-      setNotice(copy.skillVerifyResult
-        .replace("{restored}", String(restored))
+      const consistent = result.items.filter((item) => item.status === "tracked").length;
+      setNotice(copy.skillCheckResult
+        .replace("{consistent}", String(consistent))
         .replace("{total}", String(result.items.length))
-        .replace("{issues}", String(result.items.length - restored)));
+        .replace("{issues}", String(result.items.length - consistent)));
     } catch (cause) {
       setError(errorMessage(cause));
     }
+  }
+
+  async function checkUpdates() {
+    setError("");
+    setChecking(true);
+    try {
+      const result = await sendJson<{ items: UpdateCheck[] }>(`${base}/update/check`, {}, copy, "POST");
+      setUpdates(result.items ?? []);
+      setUpdateOpen(true);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function applyUpdate(item: UpdateCheck): Promise<void> {
+    setUpdatingId(item.id);
+    setError("");
+    try {
+      const preview = await sendJson<{
+        token: string;
+        skills: Array<{ name: string; sourcePath: string }>;
+      }>(`${base}/update/prepare`, { id: item.id }, copy, "POST");
+      const selected = (preview.skills.find((skill) => skill.sourcePath === item.skillPath) ??
+        preview.skills.find((skill) => skill.name === item.name))?.sourcePath;
+      if (!selected) throw new Error(copy.skillUpdateNoCandidate);
+      await sendJson(`${base}/import`, { token: preview.token, selected: [selected], overwrite: true }, copy, "POST");
+      setNotice(copy.skillUpdateSuccess.replace("{name}", item.name));
+      setUpdates((current) => current?.map((entry) => entry.id === item.id
+        ? { ...entry, remoteChanged: false }
+        : entry) ?? null);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setUpdatingId("");
+    }
+  }
+
+  function requestUpdate(item: UpdateCheck): void {
+    if (item.localStatus === "modified") {
+      modal.confirm({
+        title: copy.skillUpdateLocalModifiedTitle,
+        content: copy.skillUpdateLocalModified,
+        onOk: () => void applyUpdate(item),
+      });
+      return;
+    }
+    void applyUpdate(item);
   }
 
   function statusLabel(status: string): string {
@@ -194,8 +259,8 @@ export function SkillManager({ copy, scope }: { copy: Copy; scope: "global" | "p
       <Space>
         <Button type="primary" onClick={openCreate}>{copy.skillManagerAdd}</Button>
         <Button onClick={() => setImportOpen(true)}>{copy.skillManagerImport}</Button>
-        <Button onClick={() => void verifyLock(false)}>{copy.skillVerify}</Button>
-        <Button onClick={() => void verifyLock(true)}>{copy.skillVerifyFrozen}</Button>
+        <Button onClick={() => void checkConsistency()}>{copy.skillCheckConsistency}</Button>
+        <Button onClick={() => void checkUpdates()} loading={checking}>{copy.skillUpdateCheck}</Button>
       </Space>
       <Table
         rowKey="id"
@@ -214,6 +279,46 @@ export function SkillManager({ copy, scope }: { copy: Copy; scope: "global" | "p
         onClose={() => setImportOpen(false)}
         onImported={() => setNotice(copy.skillManagerSaved)}
       />
+      <Modal
+        open={updateOpen}
+        title={copy.skillUpdateTitle}
+        onCancel={() => setUpdateOpen(false)}
+        footer={null}
+        width={640}
+      >
+        {!updates || updates.length === 0 ? (
+          <Typography.Text type="secondary">{copy.skillUpdateEmpty}</Typography.Text>
+        ) : (
+          <div className="skill-update-list">
+            {updates.map((item) => (
+              <div className="skill-update-row" key={item.id}>
+                <div className="skill-update-row-main">
+                  <Typography.Text strong>{item.name}</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {!item.updatable
+                      ? `${copy.skillUpdateUnavailable}: ${item.reason ?? ""}`
+                      : item.error
+                        ? item.error
+                        : item.remoteChanged
+                          ? copy.skillUpdateChanged
+                          : copy.skillUpdateUnchanged}
+                  </Typography.Text>
+                </div>
+                {item.updatable && item.remoteChanged && !item.error ? (
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={updatingId === item.id}
+                    onClick={() => requestUpdate(item)}
+                  >
+                    {copy.skillUpdateApply}
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
       <Modal
         open={modalOpen}
         title={editing ? copy.skillManagerEdit : copy.skillManagerAdd}

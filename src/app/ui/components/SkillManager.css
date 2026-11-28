@@ -1,0 +1,31 @@
+/* 技能更新弹窗：一行一个技能，状态与操作保持在同一行。 */
+.skill-update-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+}
+
+.skill-update-row-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.skill-update-row-main .ant-typography {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
