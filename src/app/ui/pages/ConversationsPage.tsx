@@ -40,6 +40,7 @@ import { ExecutionHistoryTab } from "../components/ExecutionHistoryTab.js";
 import { applyExecDelta, createExecDisplay, replayExecsFromProcess, commandFromToolInput, type ExecDisplay } from "../components/execDisplay.js";
 import { ConversationGitGraph } from "../components/ConversationGitGraph.js";
 import { ConversationGitChanges } from "../components/ConversationGitChanges.js";
+import { ConversationCheckpointMarker } from "../components/ConversationCheckpointMarker.js";
 import { ConversationTurnNav } from "../components/ConversationTurnNav.js";
 import { ScheduledTaskCardView } from "../components/ScheduledTaskCardView.js";
 import { ImagePreview } from "../components/ImagePreview.js";
@@ -145,6 +146,9 @@ function MessageContent({
   cards,
   locale,
   onPreviewAttachment,
+  checkpointRefreshToken,
+  onConversationChange,
+  onChanged,
 }: {
   message: ConversationMessage;
   copy: Copy;
@@ -162,6 +166,9 @@ function MessageContent({
   execs?: ReadonlyMap<string, ExecDisplay>;
   /** 只有最新一轮的回答才展示建议；用户发起下一轮后旧建议过期。 */
   showSuggestions?: boolean;
+  checkpointRefreshToken?: number;
+  onConversationChange?: (conversationId: string) => void;
+  onChanged?: () => void;
 }) {
   const [messageExpanded, setMessageExpanded] = useState(false);
   const codeComponentsProps = useMemo(() => ({
@@ -224,6 +231,16 @@ function MessageContent({
   const settled = message.status === "completed" || message.status === "failed";
   return (
     <div className={`conversation-message-markdown${streaming && message.content ? " is-streaming" : ""}`}>
+      {message.turnId && conversationId && !streaming ? (
+        <ConversationCheckpointMarker
+          conversationId={conversationId}
+          turnId={message.turnId}
+          copy={copy}
+          refreshToken={checkpointRefreshToken}
+          onConversationChange={onConversationChange}
+          onChanged={onChanged}
+        />
+      ) : null}
       {/* 先按发生顺序展示每次思考与工具调用，再展示最终回答。 */}
       <ConversationTimeline
         segments={timeline}
@@ -1345,6 +1362,9 @@ export function ConversationsPage({ conversationId, copy, locale, refreshToken, 
         conversationId={selectedConversationId}
         onSuggestion={(text) => applySuggestion(text)}
         showSuggestions={message.id === lastMessageId}
+        checkpointRefreshToken={refreshToken}
+        onConversationChange={onConversationChange}
+        onChanged={() => setPollToken((value) => value + 1)}
       />,
       // 只让当前轮次对应的用户气泡吸顶：多个同时 sticky 会互相重叠成一团。
       ...(message.role === "user" && message.id === activeTurnNavId

@@ -1,0 +1,62 @@
+/* VSCode 风格的检查点标记：细线 + 圆点，操作贴在同一行。 */
+.conversation-checkpoint-marker {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.conversation-checkpoint-line {
+  height: 1px;
+  flex: 1 1 40px;
+  background: var(--border-soft);
+}
+
+.conversation-checkpoint-line.is-tail {
+  flex: 0 1 48px;
+}
+
+.conversation-checkpoint-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.conversation-checkpoint-label {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.conversation-checkpoint-action {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  place-items: center;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.conversation-checkpoint-action:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.conversation-checkpoint-action:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.conversation-checkpoint-error {
+  flex: 0 0 auto;
+}

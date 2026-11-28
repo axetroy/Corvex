@@ -64,6 +64,9 @@ Expose the console through HTTPS and keep the GitLab API, database volume, and m
 | `DELETE /api/ops/conversations/<id>` | Delete a conversation and its turns, messages and process records; rejected while a turn is running. |
 | `GET /api/ops/conversations/<id>/turns` | Read all turns: trajectory and execution records merged into one ordered timeline. |
 | `GET /api/ops/conversations/<id>/turns/<turnId>` | Read one turn's trajectory, execution records and lifecycle transitions; the turn must belong to that conversation. |
+| `GET /api/ops/conversations/<id>/turns/<turnId>/checkpoint` | Read the turn's saved checkpoint (commit SHA, parent SHA and changed paths). |
+| `POST /api/ops/conversations/<id>/turns/<turnId>/restore` | Restore the conversation's local changes ref to that checkpoint (`confirm: true` required, rejected while a turn is active). |
+| `POST /api/ops/conversations/<id>/turns/<turnId>/fork` | Start a new conversation from that checkpoint; the source conversation is unchanged. |
 | `GET /api/ops/conversations/<id>/turns/<turnId>/stream` | SSE stream of the running turn's assistant text (`text`), thinking (`thinking`), tool executions (`tool`) and context notices (`context`), ending with `done`. |
 | `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` | Request cancellation of a queued or running turn. |
 | `GET /api/ops/conversations/<id>/stats` | Aggregate usage and timing for the whole conversation, plus a per-turn breakdown. |
