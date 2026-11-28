@@ -21,6 +21,7 @@ import { buildStaleConflictNote, type StaleConflictDetail } from "./stale-confli
 import { buildConversationPrompt, chunkForSummary, estimateConservativeTokens, resolveHistoryBudgetTokens, trimHistory } from "../agent/budget.js";
 import { buildToolEvidence } from "../agent/tool-evidence.js";
 import { buildUploadContext } from "./upload.js";
+import { isContinuationRequest } from "./conversation-continuation.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims } from "../agent/claim-verification.js";
 import { parseFollowups } from "../agent/followups.js";
@@ -1314,7 +1315,7 @@ export class ConversationRunner {
       }
       // 「继续」是很强的歧义指令：历史里可能有多条相似任务。显式指向最近一轮未完成的消息。
       let continueNote = "";
-      if (/^(继续|接着|继续吧|继续上次|继续任务|continue|go on|please continue)[。！!?.,\s]*$/i.test(turn.request.trim())) {
+      if (isContinuationRequest(turn.request)) {
         const zh = this.config.agent.responseLanguage === "zh-CN";
         const previous = this.store.previousIncompleteTurn(turn.conversationId, turn.turnId);
         if (previous) {
