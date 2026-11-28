@@ -26,6 +26,7 @@ import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension } from "./tool-catalog.js";
 import { createDateTimeExtension } from "./datetime-tool.js";
+import { timeoutAfter } from "./timeout.js";
 import { createSkillInstallExtension, type SkillInstallToolOptions } from "./skill-install-tool.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { readProjectGuidance } from "./project-guidance.js";
@@ -521,10 +522,11 @@ export class PiAgent {
 
     let response: ModelResponse;
     let reasoningRetried = false;
+    const sessionTimer = timeoutAfter(this.config.agent.sessionTimeout, "agent session");
     try {
       const sessionSignal = signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(this.config.agent.sessionTimeout)])
-        : AbortSignal.timeout(this.config.agent.sessionTimeout);
+        ? AbortSignal.any([signal, sessionTimer.signal])
+        : sessionTimer.signal;
       try {
         response = await this.runSession(request, workingDirectory, sessionSignal, trace);
       } catch (error) {
@@ -621,6 +623,8 @@ export class PiAgent {
       throw new Error(`Pi agent run failed: ${errorMessage(error)}`, {
         cause: error,
       });
+    } finally {
+      sessionTimer.dispose();
     }
     if (budgetDay) {
       try {
@@ -739,7 +743,7 @@ export class PiAgent {
       responseHeadersMs?: number;
     } | undefined;
     const requestOptions = (options: StreamOptions | undefined) => {
-      const timeoutSignal = AbortSignal.timeout(requestTimeout);
+      const timeoutSignal = timeoutAfter(requestTimeout, "model request").signal;
       const requestStartedAtMono = performance.now();
       const requestStartedAt = new Date().toISOString();
       const requestTiming: {

@@ -1,6 +1,7 @@
 import { fetchWebResponse, createPinnedRequest, defaultDependencies, validateWebUrl } from "./web-read.js";
 import { discoverSkillsFromZip, skillImportLimits, type SkillImportResult } from "./skill-import.js";
 import type { GitLabClient } from "../gitlab/client.js";
+import type { WebFetchDependencies } from "./web-read.js";
 
 export type SkillSourceChannel = "url" | "github" | "gitlab";
 
@@ -17,9 +18,14 @@ export interface SkillSourceOptions {
   signal?: AbortSignal;
   gitlab?: GitLabClient;
   gitlabBaseUrl?: string;
+  /** 测试注入；生产走默认 DNS 与固定 IP 请求器。 */
+  dependencies?: WebFetchDependencies;
+  timeoutMs?: number;
 }
 
 const zipAccept = "application/zip,application/octet-stream;q=0.9,text/plain;q=0.8";
+/** 技能压缩包可达数 MiB，网页抓取默认的 10 秒对下载太短。 */
+const skillDownloadTimeoutMs = 120_000;
 
 function isZip(body: Buffer): boolean {
   return body.length >= 4 && body[0] === 0x50 && body[1] === 0x4b &&
@@ -29,14 +35,17 @@ function isZip(body: Buffer): boolean {
 /** 下载 ZIP 并发现其中的 SKILL.md。 */
 async function downloadArchive(urlValue: string, options: SkillSourceOptions): Promise<Buffer> {
   const url = validateWebUrl(urlValue, new Set());
+  const timeoutMs = options.timeoutMs ?? skillDownloadTimeoutMs;
+  const dependencies = options.dependencies ?? {
+    // 必须用真实 DNS 解析出 IP：SSRF 校验要求所有地址都是公网 IP，
+    // 把域名当地址返回会直接触发「does not resolve exclusively to public IP addresses」。
+    resolve: defaultDependencies.resolve,
+    request: createPinnedRequest(skillImportLimits.maxArchiveBytes, zipAccept, undefined, timeoutMs),
+  };
   const { response } = await fetchWebResponse(url.toString(), {
     signal: options.signal,
-    dependencies: {
-      // 必须用真实 DNS 解析出 IP：SSRF 校验要求所有地址都是公网 IP，
-      // 把域名当地址返回会直接触发「does not resolve exclusively to public IP addresses」。
-      resolve: defaultDependencies.resolve,
-      request: createPinnedRequest(skillImportLimits.maxArchiveBytes, zipAccept),
-    },
+    timeoutMs,
+    dependencies,
   });
   if (!isZip(response.body)) throw new Error("source did not return a ZIP archive");
   return response.body;

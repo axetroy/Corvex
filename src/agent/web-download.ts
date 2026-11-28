@@ -17,6 +17,8 @@ const maxDownloadBytes = 16 << 20;
 export const downloadRoot = ".corvex/downloads";
 /** 单次 session 最多下载的文件数。 */
 const maxDownloadsPerSession = 5;
+/** 下载最多 16 MiB，网页抓取的 10 秒超时不够。 */
+const downloadTimeoutMs = 120_000;
 /** 明确的可执行/安装器扩展名：下载本身不执行，但避免把可执行载荷带入 worktree。 */
 const deniedExtensions = new Set([
   ".exe", ".dll", ".so", ".dylib", ".bat", ".cmd", ".ps1", ".sh", ".bash", ".zsh",
@@ -53,11 +55,12 @@ export async function downloadWebFile(
   const blockedHosts = [...new Set((options.blockedHosts ?? []).map(normalizeWebHost).filter((host) => host !== undefined))];
   const dependencies: WebFetchDependencies = {
     resolve: options.dependencies?.resolve ?? defaultDependencies.resolve,
-    request: options.dependencies?.request ?? createPinnedRequest(maxDownloadBytes, "*/*"),
+    request: options.dependencies?.request ?? createPinnedRequest(maxDownloadBytes, "*/*", undefined, downloadTimeoutMs),
   };
   const { url, response } = await fetchWebResponse(urlValue, {
     signal: options.signal,
     blockedHosts,
+    timeoutMs: downloadTimeoutMs,
     dependencies,
   });
   if (response.body.byteLength > maxDownloadBytes) {

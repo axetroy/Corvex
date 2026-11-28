@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { errorMessage } from "../../errors.js";
+import { formatTimeout } from "../timeout.js";
 import type { ExecChunkCallback, ExecutionBackend, ExecutionRequest, ExecutionResult } from "./types.js";
 
 /** 本地后端：在 worktree 里执行自由命令，env 白名单，超时与输出上限。仅限开发，不是安全边界。 */
@@ -41,7 +42,7 @@ export class LocalExecutionBackend implements ExecutionBackend {
       child.stderr?.on("data", (chunk: Buffer) => append("stderr", chunk));
       let abortReason: string | undefined;
       const timer = setTimeout(() => {
-        abortReason = "timeout";
+        abortReason = `timeout after ${formatTimeout(request.timeoutMs)}`;
         kill(child);
       }, request.timeoutMs);
       const onSignal = () => {

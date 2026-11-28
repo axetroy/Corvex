@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { timeoutAfter } from "./timeout.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "../errors.js";
 import { normalizeWebHost, validateWebUrl } from "./web-read.js";
@@ -368,41 +369,45 @@ export function createWebSearchClient(options: WebSearchOptions = {}): WebSearch
         throw new Error(`web search query must be between 1 and ${maxQueryChars} characters`);
       }
       const limited = Math.min(Math.max(1, Math.trunc(count)), maxResultCount);
-      const timeout = AbortSignal.timeout(requestTimeoutMs);
-      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      const timeout = timeoutAfter(requestTimeoutMs, "web search");
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout.signal]) : timeout.signal;
       const blockedHosts = normalizeBlockedHosts(options.blockedHosts ?? []);
       const ordered = health.snapshot(unique).map((entry) => entry.id);
       const failures: string[] = [];
       let lastNotice = "";
-      for (const id of ordered) {
-        const started = Date.now();
-        try {
-          const raw = await implementations[id](trimmed, limited, options, signal);
-          const results = narrowResults(raw, limited, blockedHosts);
-          const latencyMs = Date.now() - started;
-          if (results.length === 0) {
-            health.failure(id, false, cooldownMs);
-            failures.push(`${id}: empty`);
-            continue;
-          }
-          health.success(id, latencyMs);
-          return { results, backend: id, source: id };
-        } catch (error) {
-          health.failure(id, errorMessage(error) === "RATE_LIMITED", cooldownMs);
-          const message = errorMessage(error);
-          if (message === "RATE_LIMITED") {
-            lastNotice = `${id} is rate-limited; try again later.`;
-          } else {
-            failures.push(`${id}: ${message}`);
+      try {
+        for (const id of ordered) {
+          const started = Date.now();
+          try {
+            const raw = await implementations[id](trimmed, limited, options, signal);
+            const results = narrowResults(raw, limited, blockedHosts);
+            const latencyMs = Date.now() - started;
+            if (results.length === 0) {
+              health.failure(id, false, cooldownMs);
+              failures.push(`${id}: empty`);
+              continue;
+            }
+            health.success(id, latencyMs);
+            return { results, backend: id, source: id };
+          } catch (error) {
+            health.failure(id, errorMessage(error) === "RATE_LIMITED", cooldownMs);
+            const message = errorMessage(error);
+            if (message === "RATE_LIMITED") {
+              lastNotice = `${id} is rate-limited; try again later.`;
+            } else {
+              failures.push(`${id}: ${message}`);
+            }
           }
         }
+        // 兜底源已经在链里；全部失败时返回可读提示，不抛错中断轮次。
+        return {
+          results: [],
+          backend: "none",
+          notice: lastNotice || `All web search backends failed (${failures.join("; ")}). Try web_fetch with a known URL.`,
+        };
+      } finally {
+        timeout.dispose();
       }
-      // 兜底源已经在链里；全部失败时返回可读提示，不抛错中断轮次。
-      return {
-        results: [],
-        backend: "none",
-        notice: lastNotice || `All web search backends failed (${failures.join("; ")}). Try web_fetch with a known URL.`,
-      };
     },
   };
 }

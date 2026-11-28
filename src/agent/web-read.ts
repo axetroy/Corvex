@@ -3,6 +3,7 @@ import { BlockList, isIP } from "node:net";
 import { request as httpsRequest } from "node:https";
 import { load } from "cheerio";
 import { Type } from "typebox";
+import { formatTimeout, timeoutAfter } from "./timeout.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 /** 单个网页响应允许读取的最大字节数。 */
@@ -15,8 +16,8 @@ const maxLinks = 20;
 const maxRedirects = 3;
 /** 单个 Agent session 最多抓取的网页数。 */
 const maxPagesPerSession = 10;
-/** 单次 HTTPS 请求的超时时间，单位为毫秒。 */
-const requestTimeoutMs = 10_000;
+/** 单次 HTTPS 请求的默认超时时间，单位为毫秒；大文件下载会单独放宽。 */
+export const webRequestTimeoutMs = 10_000;
 /** 始终禁止访问的本机、内部及保留用途主机名后缀。 */
 const blockedHostSuffixes = [".localhost", ".local", ".internal", ".test", ".invalid", ".example", ".home.arpa"];
 
@@ -73,6 +74,8 @@ export interface WebFetchOptions {
   signal?: AbortSignal;
   blockedHosts?: readonly string[];
   dependencies?: WebFetchDependencies;
+  /** 覆盖单次请求超时；压缩包下载可比网页抓取更久。 */
+  timeoutMs?: number;
 }
 
 export interface WebPageResult {
@@ -258,6 +261,7 @@ export function createPinnedRequest(
   maxBytes: number,
   accept = "text/html, application/xhtml+xml, application/json;q=0.9, text/plain;q=0.8, application/xml;q=0.8",
   auth?: { header: string; value: string },
+  timeoutMs = webRequestTimeoutMs,
 ): WebFetchDependencies["request"] {
   const limitMessage = `web page exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB response limit`;
   return function requestPinned(url, address, signal) {
@@ -324,7 +328,9 @@ export function createPinnedRequest(
         });
         response.once("error", reject);
       });
-      request.setTimeout(requestTimeoutMs, () => request.destroy(new Error("web page request timed out")));
+      request.setTimeout(timeoutMs, () => request.destroy(
+        new Error(`web request timed out after ${formatTimeout(timeoutMs)}`),
+      ));
       request.once("error", reject);
       request.end();
     });
@@ -357,33 +363,38 @@ export async function fetchWebResponse(
 ): Promise<{ url: URL; response: WebResponse }> {
   const blockedHosts = new Set((options.blockedHosts ?? []).map(normalizeWebHost).filter((host) => host !== undefined));
   const dependencies = options.dependencies ?? defaultDependencies;
-  const timeout = AbortSignal.timeout(requestTimeoutMs);
-  const requestSignal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const timeoutMs = options.timeoutMs ?? webRequestTimeoutMs;
+  const timeout = timeoutAfter(timeoutMs, "web request");
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, timeout.signal]) : timeout.signal;
   let current = validateWebUrl(value, blockedHosts);
 
-  for (let redirect = 0; redirect <= maxRedirects; redirect++) {
-    if (requestSignal.aborted) throw requestSignal.reason;
-    const hostname = normalizeRequestHost(current.hostname);
-    if (!hostname) throw new Error("web page URL hostname is invalid");
-    const addresses = await resolveBeforeAbort(dependencies.resolve(hostname), requestSignal);
-    const address = addresses[0];
-    if (!address || addresses.some(({ address: ip }) => !isPublicWebAddress(ip))) {
-      throw new Error("web page host does not resolve exclusively to public IP addresses");
+  try {
+    for (let redirect = 0; redirect <= maxRedirects; redirect++) {
+      if (requestSignal.aborted) throw requestSignal.reason;
+      const hostname = normalizeRequestHost(current.hostname);
+      if (!hostname) throw new Error("web page URL hostname is invalid");
+      const addresses = await resolveBeforeAbort(dependencies.resolve(hostname), requestSignal);
+      const address = addresses[0];
+      if (!address || addresses.some(({ address: ip }) => !isPublicWebAddress(ip))) {
+        throw new Error("web page host does not resolve exclusively to public IP addresses");
+      }
+      const response = await resolveBeforeAbort(dependencies.request(current, address, requestSignal), requestSignal);
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        if (!response.location) throw new Error("web page redirect did not include a location");
+        if (redirect === maxRedirects) throw new Error("web page exceeded the redirect limit");
+        current = validateWebUrl(new URL(response.location, current).toString(), blockedHosts);
+        continue;
+      }
+      if (response.status !== 200) throw new Error(`web page returned HTTP ${response.status}`);
+      if (response.contentEncoding && response.contentEncoding.toLowerCase() !== "identity") {
+        throw new Error("compressed web page responses are not supported");
+      }
+      return { url: current, response };
     }
-    const response = await resolveBeforeAbort(dependencies.request(current, address, requestSignal), requestSignal);
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      if (!response.location) throw new Error("web page redirect did not include a location");
-      if (redirect === maxRedirects) throw new Error("web page exceeded the redirect limit");
-      current = validateWebUrl(new URL(response.location, current).toString(), blockedHosts);
-      continue;
-    }
-    if (response.status !== 200) throw new Error(`web page returned HTTP ${response.status}`);
-    if (response.contentEncoding && response.contentEncoding.toLowerCase() !== "identity") {
-      throw new Error("compressed web page responses are not supported");
-    }
-    return { url: current, response };
+    throw new Error("web page exceeded the redirect limit");
+  } finally {
+    timeout.dispose();
   }
-  throw new Error("web page exceeded the redirect limit");
 }
 
 export async function fetchWebPage(

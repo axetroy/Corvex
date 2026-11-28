@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { ExecutionConfig } from "../../config/config.js";
 import { errorMessage } from "../../errors.js";
+import { formatTimeout } from "../timeout.js";
 import type { ExecChunkCallback, ExecutionBackend, ExecutionRequest, ExecutionResult } from "./types.js";
 
 /**
@@ -127,7 +128,7 @@ export class SandboxExecutionBackend implements ExecutionBackend {
         });
       };
       const timer = setTimeout(() => {
-        abortReason = "timeout";
+        abortReason = `timeout after ${formatTimeout(request.timeoutMs)}`;
         kill(child);
         cleanup();
       }, request.timeoutMs);

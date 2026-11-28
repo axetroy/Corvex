@@ -229,4 +229,15 @@ describe("web page access", () => {
       fetchWebPage("https://docs.corp.dev/", { dependencies: compressed }),
     ).rejects.toThrow("compressed web page responses are not supported");
   });
+
+  it("reports the configured timeout duration when a request hangs", async () => {
+    const hanging: WebFetchDependencies = {
+      resolve: vi.fn(async () => [publicAddress]),
+      request: vi.fn((_url, _address, signal) => new Promise<never>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      })),
+    };
+    await expect(fetchWebPage("https://example.com/slow", { dependencies: hanging, timeoutMs: 30 }))
+      .rejects.toThrow("web request timed out after 30ms");
+  });
 });
