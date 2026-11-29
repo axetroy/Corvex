@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createSkillCommandExtension, type SkillCommandToolOptions } from "../../src/agent/extensions/skill-command/index.js";
+import { createSkillCommandExtension, type SkillCommandToolOptions } from "../../src/agent/extensions/skill/command.js";
 import type { ConversationSkill, SkillCommand } from "../../src/model.js";
 import type { ExecutionBackend, ExecutionRequest } from "../../src/agent/execution/types.js";
 

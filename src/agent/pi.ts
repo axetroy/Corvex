@@ -29,7 +29,7 @@ import { createStreamBridgeExtension } from "./extensions/stream-bridge/index.js
 import { createTaskObserveExtension } from "./extensions/task-observe/index.js";
 import { createDateTimeExtension } from "./extensions/datetime/index.js";
 import { timeoutAfter } from "./timeout.js";
-import { createSkillInstallExtension, type SkillInstallToolOptions } from "./extensions/skill-install/index.js";
+import { buildSkillCatalogSection, createSkillExtension, type SkillCommandCatalog, type SkillInstallToolOptions } from "./extensions/skill/index.js";
 import { redactSensitiveText } from "../redact.js";
 import { readProjectGuidance } from "./project-guidance.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
@@ -38,8 +38,6 @@ import { createGoalExtension } from "./extensions/goal/index.js";
 import { createSubagentExtension, filterSubagentTools, maxSubagentDepth, type SubagentHooks } from "./extensions/subagent/index.js";
 import { createScheduledTaskExtension } from "./extensions/scheduled-task/index.js";
 import { createTurnToolsExtension, type TurnToolAdapter } from "./extensions/turn-tools/index.js";
-import { createSkillCommandExtension, type SkillCommandCatalog } from "./extensions/skill-command/index.js";
-import { buildSkillCatalogSection, createSkillCatalogExtension } from "./extensions/skill-catalog/index.js";
 import { createFsWriteExtension, type WorkspaceFs } from "./fs/index.js";
 import { createGitLabExtension } from "./extensions/gitlab/index.js";
 import { createGitExtension, type GitToolAdapter } from "./extensions/git/index.js";
@@ -904,6 +902,37 @@ export class PiAgent {
         console.warn("exec stream callback failed", { error: errorMessage(error) });
       }
     };
+    // 执行选项在扩展注册前构造，供 run_command 与技能命令共用同一后端/审计/流式链路。
+    const execOptions = executionBackend
+      ? {
+          backend: executionBackend,
+          cwd: repositoryRoot,
+          mirrorPath,
+          cachePath: cacheDir,
+          signal,
+          maxTimeoutMs: executionLimits.timeoutMs,
+          maxOutputBytes: executionLimits.maxOutputBytes,
+          ...(execution.backend === "local"
+            ? { detached: new DetachedJobStore(join(resolve(config.storage.root), "exec-jobs")) }
+            : {}),
+          onExecStart: (execId: string, stop: (reason: string) => void) => request.onExecStart?.(execId, stop),
+          onExecEnd: (execId: string) => request.onExecEnd?.(execId),
+          onExecDelta: emitExecStream,
+          onExecuted: (result: ExecutionResult) => {
+            // 审计：记录操作者/会话/轮次/命令前缀/后端/退出码，不记完整敏感命令。
+            if (this.store && request.actorId !== undefined) {
+              this.store.insertExecutionAudit(
+                request.actorId,
+                request.conversationId ?? "",
+                request.turnId ?? "",
+                previewCommand(result.command),
+                result.backend,
+                result.exitCode,
+              );
+            }
+          },
+        }
+      : undefined;
     const resourceLoader = new DefaultResourceLoader({
       cwd: agentDir,
       agentDir,
@@ -960,8 +989,14 @@ export class PiAgent {
         createToolCatalogExtension(noticeLanguage, request.toolCatalogHooks),
         // 当前日期以服务端时钟为准；noTools 会话会被 SDK 整体禁用，无需特殊分支。
         createDateTimeExtension(),
-        ...(managedSkillSection ? [createSkillCatalogExtension(managedSkillSection)] : []),
-        ...(request.skillInstall ? [createSkillInstallExtension(request.skillInstall)] : []),
+        // 技能能力统一扩展：目录、个人安装与固定命令按需注册，共用同一授权边界。
+        createSkillExtension({
+          ...(managedSkillSection ? { catalogSection: managedSkillSection } : {}),
+          ...(request.skillInstall ? { install: request.skillInstall } : {}),
+          ...(execOptions && request.skillCommandCatalog && request.skillCommandCatalog.available().length > 0
+            ? { command: { options: execOptions, catalog: request.skillCommandCatalog } }
+            : {}),
+        }),
         // 先于其它工具注册：在结果进入会话历史之前按窗口预算截断，避免单轮工具输出
         // 在 SDK 下一次压缩检查之前把窗口顶爆。
         createToolResultBudgetExtension(config.agent.contextWindow),
@@ -1004,46 +1039,7 @@ export class PiAgent {
               },
             )]
           : []),
-        ...(executionBackend
-          ? (() => {
-              const options = {
-                backend: executionBackend,
-                cwd: repositoryRoot,
-                mirrorPath,
-                cachePath: cacheDir,
-                signal,
-                maxTimeoutMs: executionLimits.timeoutMs,
-                maxOutputBytes: executionLimits.maxOutputBytes,
-                // 后台长命令只在本地后端提供；沙箱后端不脱离容器，保持原有超时 kill 语义。
-                ...(execution.backend === "local"
-                  ? { detached: new DetachedJobStore(join(resolve(config.storage.root), "exec-jobs")) }
-                  : {}),
-                onExecStart: (execId: string, stop: (reason: string) => void) => request.onExecStart?.(execId, stop),
-                onExecEnd: (execId: string) => request.onExecEnd?.(execId),
-                onExecDelta: emitExecStream,
-                onExecuted: (result: ExecutionResult) => {
-                  // 审计：记录操作者/会话/轮次/命令前缀/后端/退出码，不记完整敏感命令。
-                  if (this.store && request.actorId !== undefined) {
-                    this.store.insertExecutionAudit(
-                      request.actorId,
-                      request.conversationId ?? "",
-                      request.turnId ?? "",
-                      previewCommand(result.command),
-                      result.backend,
-                      result.exitCode,
-                    );
-                  }
-                },
-              };
-              return [
-                createExecutionExtension(options),
-                // 技能命令沿用同一后端与流式/审计链路；未提供目录时不注册工具。
-                ...(request.skillCommandCatalog && request.skillCommandCatalog.available().length > 0
-                  ? [createSkillCommandExtension({ ...options, catalog: request.skillCommandCatalog })]
-                  : []),
-              ];
-            })()
-          : []),
+        ...(execOptions ? [createExecutionExtension(execOptions)] : []),
         ...(request.taskType === "conversation"
           ? [createScheduledTaskExtension({
               ...(request.conversationId && this.store

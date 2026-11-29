@@ -6,7 +6,7 @@ import { createToolLoopState } from "../../../src/agent/tool-loop.js";
 import {
   createTaskObserveExtension,
   type TaskObserveOptions,
-} from "../../../src/agent/extensions/task-observe.js";
+} from "../../../src/agent/extensions/task-observe/index.js";
 
 type Handler = (event: Record<string, unknown>) => void;
 

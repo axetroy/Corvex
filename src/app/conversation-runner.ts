@@ -29,7 +29,7 @@ import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
 import { hasExplicitSkillInstallConsent } from "./skill-install-consent.js";
 import { installSkillFromSource } from "../agent/skill-install.js";
 import { fallbackTurnCheckpoint } from "./conversation-checkpoint.js";
-import { toSkillInstallRequest } from "../agent/extensions/skill-install/index.js";
+import { toSkillInstallRequest } from "../agent/extensions/skill/index.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims } from "../agent/claim-verification.js";
 import { parseFollowups } from "../agent/followups.js";

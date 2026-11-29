@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   createStreamBridgeExtension,
   type StreamBridgeOptions,
-} from "../../../src/agent/extensions/stream-bridge.js";
+} from "../../../src/agent/extensions/stream-bridge/index.js";
 
 type Handler = (event: Record<string, unknown>) => void;
 
