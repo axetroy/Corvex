@@ -87,7 +87,7 @@ When execution is enabled in **Settings → Execution**, conversations also get 
 
 ## Deferred features
 
-Webhook-driven task events (`review`, `chat`, `explain`, `fix`, `implement`) have been removed in full. They are recorded in [ROADMAP.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.md) as deferred work; the slash-command suggestions in the composer are turn-local instructions, not those event commands.
+Webhook-driven task events (`review`, `chat`, `explain`, `fix`, `implement`) have been removed in full. They are recorded in [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md) as deferred work; the slash-command suggestions in the composer are turn-local instructions, not those event commands.
 
 ## Next steps
 

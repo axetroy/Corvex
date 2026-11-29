@@ -6,7 +6,7 @@
 
 Corvex 是一个可自行部署的 GitLab 协作代理。用户在运维控制台创建绑定到某个仓库分支与固定 SHA 的持久对话，并在对话中让 Agent 查看仓库、分析 GitLab 资源、修改文件、操作本地 Git 以及按明确要求写入 GitLab。系统验证登录身份，把每轮对话持久化，并把轮次固定到服务端解析的分支头 SHA。
 
-Webhook 驱动的合并请求任务事件（review / chat / explain / fix / implement）已完整移除并记录在 [ROADMAP.md](ROADMAP.md)，当前阶段不实现。
+Webhook 驱动的合并请求任务事件（review / chat / explain / fix / implement）已完整移除并记录在 [ROADMAP.zh_CN.md](ROADMAP.zh_CN.md)，当前阶段不实现。
 
 ## 目标与非目标
 
@@ -164,7 +164,7 @@ React、React DOM、Vite、antd、`@ant-design/x`、`@ant-design/x-markdown`、`
 
 ## 迁移记录
 
-TypeScript 迁移已完成。Webhook 驱动的任务事件路径随后完整移除，延期设计见 [ROADMAP.md](ROADMAP.md)。当前单一运行时只保留对话执行路径。
+TypeScript 迁移已完成。Webhook 驱动的任务事件路径随后完整移除，延期设计见 [ROADMAP.zh_CN.md](ROADMAP.zh_CN.md)。当前单一运行时只保留对话执行路径。
 
 任何阶段都不得为简化而削弱授权或安全约束。存储层须能无数据丢失地打开既有 SQLite schema：旧的 `event_trace` 会在启动时迁移为 `conversation_trace`，只保留轮次归属的数据。
 

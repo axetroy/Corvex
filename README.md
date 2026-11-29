@@ -12,7 +12,7 @@ Corvex runs persistent conversations in the ops console. Each conversation is bo
 - Commands run through the conversation-bound `run_command` tool, or `run_skill_command` for fixed commands declared by a skill, when the execution environment is enabled; bundled skill files are never auto-executed.
 - Prometheus metrics and a storage cleanup console support operations.
 
-Webhook-driven task events (review, chat, explain, fix, Issue implementation) are not part of this stage; see [ROADMAP.md](ROADMAP.md) for the deferred design.
+Webhook-driven task events (review, chat, explain, fix, Issue implementation) are not part of this stage; see [ROADMAP.zh_CN.md](ROADMAP.zh_CN.md) for the deferred design.
 
 See the [getting started guide](https://axetroy.github.io/Corvex/guide), [configuration reference](https://axetroy.github.io/Corvex/configuration), [architecture](https://axetroy.github.io/Corvex/architecture), and [operations guide](https://axetroy.github.io/Corvex/operations) for setup and safety details.
 

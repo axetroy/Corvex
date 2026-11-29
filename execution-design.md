@@ -177,5 +177,5 @@ CORVEX_EXECUTION_SANDBOX_SOCKET=/var/run/docker.sock
 ## 11. 与其他设计的关系
 
 - `design.md`：本文是其"执行器需单独设计沙箱与授权"约束的展开；不改变单进程控制平面与窄工具集原则（`run_command` 是受控工具，不是开放 shell）。
-- `ROADMAP.md`：记录本设计的实施状态。
+- `ROADMAP.zh_CN.md`：记录本设计的实施状态。
 - `AGENTS.md`：记录实现指针，便于后续维护者找到本文。
