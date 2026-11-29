@@ -26,10 +26,13 @@ export interface GitToolAdapter {
   commit(message: string): Promise<{ sha: string; paths: string[] } | undefined>;
   /** 把当前改动写入项目镜像里的会话 ref；没有远端推送或强制更新。 */
   push(): Promise<{ ref: string; sha: string } | undefined>;
-  /** 把镜像中已有的提交快进推到 GitLab 具名分支；需要用户明确要求与写令牌。 */
-  pushBranch(sha: string, branch: string): Promise<{ branch: string; sha: string }>;
+  /**
+   * 把镜像中已有的提交快进推到 GitLab 具名分支；需要用户明确要求与写令牌。
+   * newBranch 用于 rebase 改写历史后发布到全新分支，原 branch 保持不动。
+   */
+  pushBranch(sha: string, branch: string, newBranch?: string): Promise<{ branch: string; sha: string }>;
   /** 一步保存当前改动并快进推送到 GitLab 分支，不需要在工具之间传递 SHA。 */
-  publish(branch: string, message?: string): Promise<{ branch: string; sha: string; committed: boolean }>;
+  publish(branch: string, message?: string, newBranch?: string): Promise<{ branch: string; sha: string; committed: boolean }>;
   revert(sha: string): Promise<{ sha: string; revertedSha: string }>;
   /** 变基到指定本地分支/完整提交；只接受已存在的目标，冲突时自动中止。 */
   rebase(onto: string): Promise<{ sha: string; onto: string }>;
@@ -49,6 +52,15 @@ export const branchNameParam = Type.String({
   maxLength: maxBranchNameLength,
   pattern: branchNamePatternSource,
 });
+/**
+ * 可选的新分支名：rebase 改写了已发布提交的 SHA 后，用它把结果发布到一个全新的分支，
+ * 原分支保持不变。绝不使用强推；新分支必须不存在。
+ */
+export const optionalNewBranchParam = Type.Optional(Type.String({
+  minLength: 1,
+  maxLength: maxBranchNameLength,
+  pattern: branchNamePatternSource,
+}));
 /** 变基目标：完整提交 SHA 或本地/远端跟踪分支名。 */
 export const rebaseTargetParam = Type.String({
   minLength: 1,

@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { branchNameParam, gitResult, iidSha, rebaseTargetParam, text, type GitToolAdapter } from "./common.js";
+import { branchNameParam, gitResult, iidSha, optionalNewBranchParam, rebaseTargetParam, text, type GitToolAdapter } from "./common.js";
 
 /** 变更写入：提交、写入会话 ref（push）与回滚，全部限定在当前对话。 */
 export function createGitChangesExtension(
@@ -40,22 +40,23 @@ export function createGitChangesExtension(
       name: "git_push_branch",
       label: "Push commit to GitLab branch",
       executionMode: "sequential",
-      description: "Fast-forward a commit from this project's local mirror to a named GitLab branch so merge requests can see the changes. Only available when the user's current message explicitly asks to push or publish; otherwise the call is refused. Never force-push. Uses the signed-in user's GitLab token. The branch must be a valid name and the push is rejected if it would rewrite the remote branch. A successful push to this conversation's target branch advances the sync baseline: later commits in this turn are based on the published commit, and already-published changes stop appearing as local changes.",
-      promptSnippet: "git_push_branch: Explicitly publish a commit to a GitLab branch (fast-forward only); use git_push first to save the commit in the mirror, then create or update the MR.",
-      parameters: Type.Object({ sha: iidSha, branch: branchNameParam }),
-      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.pushBranch(params.sha, params.branch)),
+      description: "Fast-forward a commit from this project's local mirror to a named GitLab branch so merge requests can see the changes. Only available when the user's current message explicitly asks to push or publish; otherwise the call is refused. Never force-push. Uses the signed-in user's GitLab token. The branch must be a valid name and the push is rejected if it would rewrite the remote branch. If a rebase rewrote an already-published branch, set newBranch to publish the result to a fresh branch instead; the original branch is left untouched and becomes the merge-request target. A successful push advances the sync baseline: later commits in this turn are based on the published commit.",
+      promptSnippet: "git_push_branch: Publish a commit to a GitLab branch (fast-forward only); after a rebase on a published branch, pass newBranch to publish to a fresh branch instead of force-pushing.",
+      parameters: Type.Object({ sha: iidSha, branch: branchNameParam, newBranch: optionalNewBranchParam }),
+      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.pushBranch(params.sha, params.branch, params.newBranch)),
     });
     pi.registerTool({
       name: "git_publish",
       label: "Publish changes to a GitLab branch",
       executionMode: "sequential",
-      description: "Save the current worktree changes and fast-forward them to a GitLab branch in one step, so a merge request can show a real diff. Only available when the user's current message explicitly asks to commit, push or publish; otherwise the call is refused. Prefer this over git_commit + git_push_branch: it returns the exact commit SHA and never requires you to remember or guess one. No force push is ever performed. A successful push to this conversation's target branch advances the sync baseline, so you can safely commit and publish again in the same turn without rebasing.",
-      promptSnippet: "git_publish: Commit current changes and push them to a named GitLab branch in one call; use for MR updates.",
+      description: "Save the current worktree changes and fast-forward them to a GitLab branch in one step, so a merge request can show a real diff. Only available when the user's current message explicitly asks to commit, push or publish; otherwise the call is refused. Prefer this over git_commit + git_push_branch: it returns the exact commit SHA and never requires you to remember or guess one. No force push is ever performed. If the branch was already published and a rebase rewrote its commits, set newBranch to publish the result to a fresh branch instead; the original branch is untouched and becomes the merge-request target. A successful push advances the sync baseline, so you can commit and publish again in the same turn without rebasing.",
+      promptSnippet: "git_publish: Commit and push to a GitLab branch in one call; after rebase on a published branch, pass newBranch to publish to a fresh branch without force-pushing.",
       parameters: Type.Object({
         branch: branchNameParam,
         message: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000 })),
+        newBranch: optionalNewBranchParam,
       }),
-      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.publish(params.branch, params.message)),
+      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.publish(params.branch, params.message, params.newBranch)),
     });
     pi.registerTool({
       name: "git_rebase",

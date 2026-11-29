@@ -460,18 +460,21 @@ export class ConversationRunner {
         const result = await this.repo.saveConversationChanges(workspace, conversationId, signal, undefined, turnId);
         return result ? { ref: `refs/conversations/${conversationId}`, sha: result.sha } : undefined;
       },
-      pushBranch: async (sha, branch) => {
+      pushBranch: async (sha, branch, newBranch) => {
         checkPublishBranch(branch);
-        const result = await this.repo.pushBranchToGitLab(workspace.projectId, sha, branch, signal, authToken());
-        await onPublished(result.sha, branch);
+        const result = await this.repo.pushBranchToGitLab(
+          workspace.projectId, sha, branch, signal, authToken(), newBranch,
+        );
+        // 发布到新分支时 MR 应从新分支指向原分支；基线跟随实际发布的分支。
+        await onPublished(result.sha, result.branch);
         return result;
       },
-      publish: async (branch, message) => {
+      publish: async (branch, message, newBranch) => {
         checkPublishBranch(branch);
         const result = await this.repo.publishToGitLabBranch(
-          workspace.projectId, conversationId, workspace, branch, message, signal, authToken(),
+          workspace.projectId, conversationId, workspace, branch, message, signal, authToken(), newBranch,
         );
-        await onPublished(result.sha, branch);
+        await onPublished(result.sha, result.branch);
         return result;
       },
       rebase: (onto) => this.repo.rebaseWorktree(workspace, onto, signal),

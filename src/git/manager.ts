@@ -1091,6 +1091,8 @@ export class GitManager {
     message?: string,
     signal?: AbortSignal,
     authToken?: string,
+    /** 把结果发布到新分支；原 branch 仍是 MR 目标，且不会被改写。 */
+    newBranch?: string,
   ): Promise<{ branch: string; sha: string; committed: boolean }> {
     const saved = await this.saveConversationChanges(workspace, conversationId, signal, message);
     let sha: string;
@@ -1115,7 +1117,7 @@ export class GitManager {
       sha = resolved.stdout.toString().trim();
       if (!shaPattern.test(sha)) throw new Error("conversation ref contains an invalid commit");
     }
-    const pushed = await this.pushBranchToGitLab(projectId, sha, branch, signal, authToken);
+    const pushed = await this.pushBranchToGitLab(projectId, sha, branch, signal, authToken, newBranch);
     return { ...pushed, committed: Boolean(saved) };
   }
 
@@ -1130,12 +1132,21 @@ export class GitManager {
     branch: string,
     signal?: AbortSignal,
     authToken?: string,
+    /**
+     * 发布到新分支而不是覆盖已有分支。rebase 改写了已发布提交的 SHA 后，
+     * 推回原分支必然非快进；新分支是无需强推的发布路径。原分支继续作为 MR 的目标。
+     */
+    newBranch?: string,
   ): Promise<{ branch: string; sha: string }> {
     if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("project ID must be positive");
     if (!shaPattern.test(sha)) throw new Error("pushed commit must be a full SHA");
     if (!isValidBranchName(branch)) {
       throw new Error("invalid GitLab branch name");
     }
+    if (newBranch !== undefined && !isValidBranchName(newBranch)) {
+      throw new Error("invalid new branch name");
+    }
+    const target = newBranch ?? branch;
     if (!authToken) throw new Error("the logged-in user's GitLab token is required");
     const mirror = join(this.mirrorRoot, `${projectId}.git`);
     if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
@@ -1166,15 +1177,19 @@ export class GitManager {
     // 推送前先刷新远端分支指针：否则远程一旦前进就必然非快进失败，而模型没有任何
     // 正规手段把 GitLab 的新提交拉进镜像，只能反复试错。
     await this.syncMirrorFromGitLab(projectId, signal, authToken);
-    const remoteRef = `refs/corvex/remote/${branch}`;
+    const remoteRef = `refs/corvex/remote/${target}`;
     const remoteTipResult = await this.run(
       mirror,
       ["--git-dir", mirror, "rev-parse", "--verify", "--quiet", `${remoteRef}^{commit}`],
       undefined, maxErrorOutput, signal,
-      { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+      { timeoutMs: 10_000, allowExitCodes: [0, 1, 128] },
     );
     if (remoteTipResult.exitCode === 0) {
       const remoteTip = remoteTipResult.stdout.toString().trim();
+      if (newBranch) {
+        // 新分支必须确实不存在，避免意外覆盖别人的分支。
+        throw new Error(`new branch ${target} already exists on GitLab; pick a different name`);
+      }
       const ancestor = await this.run(
         mirror,
         ["--git-dir", mirror, "merge-base", "--is-ancestor", remoteTip, sha],
@@ -1184,24 +1199,25 @@ export class GitManager {
       if (ancestor.exitCode !== 0) {
         throw new Error(
           `GitLab branch ${branch} has advanced to ${remoteTip.slice(0, 12)}. ` +
-          `Run git_pull to refresh the mirror, then rebase onto origin/${branch} and retry. Never force-push.`,
+          "The branch was rewritten by a rebase, so it can no longer be fast-forwarded. " +
+          `Publish the rebased result with newBranch to a fresh branch instead. Never force-push.`,
         );
       }
     }
 
     await this.run(
       mirror,
-      ["--git-dir", mirror, "push", "--porcelain", origin, `${sha}:refs/heads/${branch}`],
+      ["--git-dir", mirror, "push", "--porcelain", origin, `${sha}:refs/heads/${target}`],
       undefined, maxErrorOutput, signal,
       { authToken, timeoutMs: 60_000 },
     );
     await this.run(
       mirror,
-      ["--git-dir", mirror, "fetch", "--quiet", origin, `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+      ["--git-dir", mirror, "fetch", "--quiet", origin, `+refs/heads/${target}:refs/remotes/origin/${target}`],
       undefined, maxErrorOutput, signal,
       { authToken, timeoutMs: 60_000 },
     );
-    return { branch, sha };
+    return { branch: target, sha };
   }
 
   private async listConversationChangeEntries(signal?: AbortSignal): Promise<Array<{ projectId: number; conversationId: string; sha: string }>> {

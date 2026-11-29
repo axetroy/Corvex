@@ -73,6 +73,39 @@ describe("conversation turn terminal state", () => {
     expect(store.getConversationTurn(created.conversationId, created.turnId)?.status).toBe("queued");
   });
 
+  it("passes newBranch through publish so rebased work goes to a fresh branch", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-publish-new-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const publishToGitLabBranch = vi.fn(async () => ({ branch: "fresh", sha: "c".repeat(40), committed: true }));
+    const clearConversationChangesRef = vi.fn(async () => undefined);
+    const setConversationBaseSha = vi.fn();
+    const target = runner as unknown as {
+      repo: {
+        publishToGitLabBranch: typeof publishToGitLabBranch;
+        clearConversationChangesRef: typeof clearConversationChangesRef;
+      };
+      store: { setConversationBaseSha: typeof setConversationBaseSha };
+      gitTools: (...args: unknown[]) => {
+        publish: (branch: string, message?: string, newBranch?: string) => Promise<{ branch: string }>;
+      };
+    };
+    target.repo = { publishToGitLabBranch, clearConversationChangesRef } as never;
+    target.store = { setConversationBaseSha } as never;
+    const adapter = target.gitTools(
+      { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "fix/xss", {}, undefined, "rebase 后推送",
+    );
+
+    await expect(adapter.publish("fix/xss", undefined, "fresh")).resolves.toMatchObject({ branch: "fresh" });
+    expect(publishToGitLabBranch).toHaveBeenCalledTimes(1);
+    expect(publishToGitLabBranch.mock.calls[0]?.at(-1)).toBe("fresh");
+  });
+
   it("allows publishing to the conversation's bound branch without naming it in the message", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-turn-publish-bound-"));
     store = await AppStore.open(":memory:");
