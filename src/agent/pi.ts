@@ -33,6 +33,7 @@ import { readProjectGuidance } from "./project-guidance.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./plan.js";
 import { createGoalExtension } from "./goal.js";
+import { createSubagentExtension, filterSubagentTools, maxSubagentDepth, type SubagentHooks } from "./subagent.js";
 import { createScheduledTaskExtension } from "./schedule-tools.js";
 import { createTurnToolsExtension, type TurnToolAdapter } from "./turn-tools.js";
 import { createSkillCommandExtension, type SkillCommandCatalog } from "./skill-command-tools.js";
@@ -341,6 +342,12 @@ export interface ModelRequest {
    * 都能识别轮次边界；不提供时只发送 `userPrompt`。
    */
   history?: { role: "user" | "assistant"; content: string }[];
+  /** 子代理执行钩子；仅顶层轮次提供，子代理自身不再携带。 */
+  subagentHooks?: SubagentHooks;
+  /** 子代理标记：跳过父会话重放，工具集按 allowedTools 收窄。 */
+  subagent?: { name: string; runId: string; allowedTools: readonly string[] };
+  /** 当前委派深度；0 为顶层轮次。 */
+  subagentDepth?: number;
   /**
    * 对话轮次的模式；仅 `taskType === "conversation"` 时使用，用于派生工具能力。
    * 省略时按 `defaultConversationMode`（可读可写）处理。
@@ -699,7 +706,7 @@ export class PiAgent {
       : stallController.signal;
     const agentDir = resolve(join(config.storage.root, "pi-agent"));
     // 对话轮次恢复同一会话的完整消息（含 tool_use/tool_result），而不是每轮新会话 + 文本历史。
-    const sessionKey = request.taskType === "conversation" && request.conversationId && !request.noTools
+    const sessionKey = request.taskType === "conversation" && request.conversationId && !request.noTools && !request.subagent
       ? request.conversationId
       : undefined;
     const restoredEntries = sessionKey
@@ -1097,6 +1104,9 @@ export class PiAgent {
                 : {}),
             })]
           : []),
+        ...(request.subagentHooks && (request.subagentDepth ?? 0) < maxSubagentDepth
+          ? [createSubagentExtension({ hooks: request.subagentHooks, depth: request.subagentDepth ?? 0 })]
+          : []),
         ...(request.taskType === "conversation" && request.turnTools
           ? [createTurnToolsExtension(request.turnTools)]
           : []),
@@ -1215,7 +1225,10 @@ export class PiAgent {
               },
             })]
           : []),
-      ],
+      ].map((factory) => filterSubagentTools(
+        factory,
+        request.subagent ? new Set(request.subagent.allowedTools) : undefined,
+      )),
       systemPrompt: request.systemPrompt,
     });
     await resourceLoader.reload();

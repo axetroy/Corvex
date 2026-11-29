@@ -8,9 +8,9 @@
 
 把「短对话生命周期」升级为「长任务生命周期」：进度写成可恢复的状态机，无进展变成硬停止条件，验证交给干净上下文。下面列出仍未完成的部分。
 
-### P1-4 只读子代理
+### 子代理：管理界面与后台模式（延期）
 
-详见 [subagent-design.md](subagent-design.md)（中文）。P0：管理员定义 agent、`spawn_subagent` 工具、全新上下文、只读工具子集、深度 1 与旁路轨迹；P1：管理界面、恢复与并发 / token 预算；P2：后台完成通知与 worktree 隔离的写入型子代理。
+`spawn_subagent`、内置只读 explore/reviewer、全新上下文、工具集收窄与深度 1 已实现，见 [subagent-design.md](subagent-design.md)（中文）。仍延期：管理员自定义 agent 的界面与 SQLite 定义、`resume` 续跑、可配并发 / token 预算、后台完成通知与 worktree 隔离的写入型子代理。
 
 ### P2 其它
 

@@ -1,6 +1,6 @@
 # 子代理（sub-agent）调研与设计方案
 
-本文调研主流编码 Agent 的子代理实现，并给出 Corvex 的落地方案。当前状态：**规划中，未实现**（见 `ROADMAP.zh_CN.md`）。执行环境（`execution-design.md`）是可读终端与命令执行的前置能力，子代理会复用它的授权边界。
+本文调研主流编码 Agent 的子代理实现，并给出 Corvex 的落地方案。当前状态：**P0 已实现**（`spawn_subagent`、内置只读 explore/reviewer、全新上下文、工具集收窄、深度 1、只回传最终文本），P1/P2 仍规划中（见 `ROADMAP.zh_CN.md`）。执行环境（`execution-design.md`）是可读终端与命令执行的前置能力，子代理会复用它的授权边界。
 
 ## 1. 主流实现调研（2026-11）
 
