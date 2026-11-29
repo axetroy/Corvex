@@ -13,7 +13,7 @@ import {
 import { createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import type { AssistantMessageEvent, AssistantMessage, StreamOptions, ThinkingContent, UserMessage } from "@earendil-works/pi-ai";
-import type { CorvexConfig } from "../config/config.js";
+import type { CorvexConfig, ResponseLanguage } from "../config/config.js";
 import { errorMessage } from "../errors.js";
 import type { ConversationMode, ConversationStreamContext, ConversationStreamTool, ScheduledTaskCard, ScheduledTaskCardItem, TraceEntry, TraceKind, ModelTaskType, TraceScope, ThinkingLevel } from "../model.js";
 import type { AppStore } from "../store.js";
@@ -324,6 +324,8 @@ export interface ModelRequest {
   taskType: ModelTaskType;
   systemPrompt: string;
   userPrompt: string;
+  /** 本轮用户可见提示的语言；缺省时回落到全局配置。 */
+  responseLanguage?: ResponseLanguage;
   /**
    * 对话历史，按时间升序。提供时按独立消息注入会话，让模型与 SDK 的压缩逻辑
    * 都能识别轮次边界；不提供时只发送 `userPrompt`。
@@ -546,7 +548,7 @@ export class PiAgent {
             try {
               request.onContextDelta?.({
                 id: `context-reason-retry-${Date.now()}`,
-                text: this.config.agent.responseLanguage === "zh-CN"
+                text: (request.responseLanguage ?? this.config.agent.responseLanguage) === "zh-CN"
                   ? `模型把输出预算用于思考、没有产出正文，正在降低思考等级（${lowered}）重试。`
                   : `The model spent its output budget on reasoning without producing an answer; retrying at lower thinking level (${lowered}).`,
               });
@@ -579,7 +581,7 @@ export class PiAgent {
           });
         }
         try {
-          request.onContextDelta?.({ id: `context-trim-${Date.now()}`, text: contextNoticeText(this.config.agent.responseLanguage, "trim") });
+          request.onContextDelta?.({ id: `context-trim-${Date.now()}`, text: contextNoticeText(request.responseLanguage ?? this.config.agent.responseLanguage, "trim") });
         } catch (error) {
           console.warn("context stream callback failed", { error: errorMessage(error) });
         }
@@ -655,6 +657,8 @@ export class PiAgent {
     onToolExecuted?: () => void,
     retryInterjections = false,
   ): Promise<ModelResponse> {
+    // 轮次级语言优先于全局配置：UI 按用户语言发送，所有可见提示必须一致使用。
+    const noticeLanguage = request.responseLanguage ?? config.agent.responseLanguage;
     // 无响应看门狗独立于上级信号：超时后中止当前会话，让轮次尽快以明确错误收尾，
     // 而不是在「运行中」状态下空等 SDK 多次重试。
     const stallController = new AbortController();
@@ -700,7 +704,7 @@ export class PiAgent {
               baseDir: `skill://${skill.alias}/${skill.name}`,
               ...(skill.allowedTools ? { allowedTools: skill.allowedTools } : {}),
             })),
-          config.agent.responseLanguage,
+          noticeLanguage,
         )
       : "";
     // 上传附件是会话级只读根（含早期轮次）；realpath 失败（已被用户删除）时跳过，不让整轮失败。
@@ -868,7 +872,7 @@ export class PiAgent {
       maxOutputTokens: config.agent.taskMaxOutputTokens,
     };
     const noticeToolLoop = (notice: ToolLoopNotice) => {
-      const language = config.agent.responseLanguage;
+      const language = noticeLanguage;
       const detail = notice.reason === "failures"
         ? language === "zh-CN"
           ? `工具 ${notice.signature.slice(7)} 已连续失败 ${notice.count} 次，请换一个方法或汇报卡点。`
@@ -896,12 +900,12 @@ export class PiAgent {
     const projectGuidance = await readProjectGuidance(repositoryRoot, {
       enabled: config.agent.projectAgentsMd,
       maxBytes: config.agent.projectAgentsMdMaxBytes,
-      language: config.agent.responseLanguage,
+      language: noticeLanguage,
     });
     if (projectGuidance.files.length > 0) {
       emitContextStream({
         id: `project-guidance-${request.conversationId ?? "turn"}`,
-        text: projectGuidanceNoticeText(config.agent.responseLanguage, projectGuidance.bytes, projectGuidance.truncated),
+        text: projectGuidanceNoticeText(noticeLanguage, projectGuidance.bytes, projectGuidance.truncated),
       });
     }
     // 命令输出流桥接：定义在扩展工厂之前，便于 run_command 工具在注册时捕获。
@@ -925,7 +929,7 @@ export class PiAgent {
       extensionFactories: [
         // 把本轮真实注册的全部工具写进系统提示词：SDK 在自定义 systemPrompt 下不会
         // 自动生成 tools 段，模型只能看到函数 schema，无法在能力类提问中感知全部工具。
-        createToolCatalogExtension(config.agent.responseLanguage),
+        createToolCatalogExtension(noticeLanguage),
         // 当前日期以服务端时钟为准；noTools 会话会被 SDK 整体禁用，无需特殊分支。
         createDateTimeExtension(),
         ...(managedSkillSection ? [createSkillCatalogExtension(managedSkillSection)] : []),
@@ -1092,14 +1096,14 @@ export class PiAgent {
             activeCompactionTrigger = info;
             emitContextStream({
               id: contextEventId,
-              text: contextNoticeText(config.agent.responseLanguage, "start", info.tokens, undefined, info),
+              text: contextNoticeText(noticeLanguage, "start", info.tokens, undefined, info),
             });
           },
           onFailed: () => {
             if (!contextEventId) contextEventId = `context-${++contextEventCount}`;
             emitContextStream({
               id: contextEventId,
-              text: contextNoticeText(config.agent.responseLanguage, "failed"),
+              text: contextNoticeText(noticeLanguage, "failed"),
             });
           },
         }, tokenCounter, async (event, snapshot, eventSignal) => {
@@ -1110,7 +1114,7 @@ export class PiAgent {
             config.agent.apiKey,
             undefined,
             eventSignal,
-            domainSummaryInstructions(config.agent.responseLanguage),
+            domainSummaryInstructions(noticeLanguage),
             event.preparation.previousSummary,
             undefined,
             (summaryModel, context, options) => runtime.streamSimple(summaryModel, context, options),
@@ -1131,7 +1135,7 @@ export class PiAgent {
             this.store?.recordContextMetric("microcompact_chars", savedChars);
             emitContextStream({
               id: `microcompact-${signature}`,
-              text: microcompactNoticeText(config.agent.responseLanguage, pruned, savedChars),
+              text: microcompactNoticeText(noticeLanguage, pruned, savedChars),
             });
           },
         }),
@@ -1301,7 +1305,7 @@ export class PiAgent {
         const streamId = contextEventId || `context-${++contextEventCount}`;
         contextEventId = streamId;
         if (!activeCompactionTrigger) {
-          emitContextStream({ id: streamId, text: contextNoticeText(config.agent.responseLanguage, "start") });
+          emitContextStream({ id: streamId, text: contextNoticeText(noticeLanguage, "start") });
         }
         activeCompaction = {
           streamId,
@@ -1330,7 +1334,7 @@ export class PiAgent {
         const before = active?.before ?? contextObservation.before ?? null;
         contextObservation.before = undefined;
         const result = event.result;
-        const language = config.agent.responseLanguage;
+        const language = noticeLanguage;
         const failed = event.aborted || !result;
         if (!failed && result) lastCompactionSummary = redactSensitiveText(result.summary);
         this.store?.recordContextMetric("compaction", 1);
@@ -1508,7 +1512,7 @@ export class PiAgent {
           if (shouldWrapUp) {
             const reason = hitRounds ? "rounds" : "tokens";
             const value = hitRounds ? taskBudget.rounds : taskBudget.outputTokens;
-            const notice = wrapUpNotice(config.agent.responseLanguage, reason, value);
+            const notice = wrapUpNotice(noticeLanguage, reason, value);
             void session.steer(notice).catch((error: unknown) => {
               console.warn("task budget wrap-up notice failed", { error: errorMessage(error) });
             });
@@ -1567,7 +1571,7 @@ export class PiAgent {
           if (!toolBudgetWarningSent && toolResultBytes >= toolResultByteLimit * toolBudgetWarningRatio) {
             toolBudgetWarningSent = true;
             void session.steer(getToolBudgetWarningPrompt(
-              config.agent.responseLanguage,
+              noticeLanguage,
               toolResultBytes,
               toolResultByteLimit,
             )).catch((error) => {
@@ -1595,7 +1599,7 @@ export class PiAgent {
           }
           const idleMs = performance.now() - lastActivityAt;
           if (idleMs >= stallMs) {
-            stallController.abort(new Error(config.agent.responseLanguage === "zh-CN"
+            stallController.abort(new Error(noticeLanguage === "zh-CN"
               ? `模型超过 ${stallSeconds} 秒无输出，已中止本轮`
               : `No model output for ${stallSeconds}s; the turn was aborted`));
             return;
@@ -1605,7 +1609,7 @@ export class PiAgent {
             lastNoticeSecond = idleSeconds;
             emitContextStream({
               id: waitingId,
-              text: responseWaitNoticeText(config.agent.responseLanguage, idleSeconds, stallSeconds),
+              text: responseWaitNoticeText(noticeLanguage, idleSeconds, stallSeconds),
             });
           }
         }, 1_000)

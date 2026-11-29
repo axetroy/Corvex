@@ -159,6 +159,7 @@ export class ConversationRunner {
       const result = await this.agent.generate(
         {
           taskType: "conversation",
+          responseLanguage: input.language,
           systemPrompt: getConversationTitleSystemPrompt(input.language),
           userPrompt: input.request,
           noTools: true,
@@ -552,14 +553,14 @@ export class ConversationRunner {
   }
 
   /** 子模块检出结果写进同一轮的 context 提示，让用户知道哪些没拉到。 */
-  private submoduleOptions(turnId?: string): SubmoduleOptions {
+  private submoduleOptions(turnId?: string, language: ResponseLanguage = this.config.agent.responseLanguage): SubmoduleOptions {
     const agent = this.config.agent;
     return {
       allowedOrigins: agent.submoduleAllowedHosts ?? [],
       hostTokens: agent.submoduleHostTokens ?? "",
       ...(turnId ? {
         onNotice: (reason, path) => {
-          const zh = agent.responseLanguage === "zh-CN";
+          const zh = language === "zh-CN";
           const text = reason === "fetched"
             ? zh ? `已只读检出子模块 ${path}。` : `Checked out submodule ${path} (read-only).`
             : zh ? `子模块 ${path} 已跳过（${reason}），其内容不可读。` : `Submodule ${path} skipped (${reason}); its files are unavailable.`;
@@ -1081,6 +1082,7 @@ export class ConversationRunner {
         const summary = await this.agent.generate(
           {
             taskType: "conversation",
+            responseLanguage: language,
             systemPrompt: getSummarySystemPrompt(language),
             userPrompt: JSON.stringify({ conversation: transcript }),
           },
@@ -1395,7 +1397,7 @@ export class ConversationRunner {
           baseSha,
           signal,
           gitlab.authToken,
-          this.submoduleOptions(turn.turnId),
+          this.submoduleOptions(turn.turnId, language),
         ),
         (value) => ({ projectId: value.projectId, conversationId: turn.conversationId, headSha: value.headSha, submodules: value.submodules }),
       );
@@ -1536,6 +1538,7 @@ export class ConversationRunner {
           () => agent.generate(
             {
               taskType: "conversation",
+              responseLanguage: language,
               conversationMode: turn.mode,
               conversationProjectId: turn.projectId,
               conversationId: turn.conversationId,

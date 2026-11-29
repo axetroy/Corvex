@@ -979,6 +979,8 @@ describe("PiAgent", () => {
     const notices: string[] = [];
     const result = await new PiAgent(config, store).generate({
       taskType: "conversation",
+      // 全局配置是 en，但本轮用户语言是 zh-CN：所有可见提示必须用轮次语言。
+      responseLanguage: "zh-CN",
       systemPrompt: "Be concise.",
       userPrompt: "hello",
       onContextDelta: (context) => notices.push(context.text),
@@ -986,7 +988,7 @@ describe("PiAgent", () => {
     expect(result.content).toBe("Done.");
     expect(requestBodies[0]).toContain("<project_instructions");
     expect(requestBodies[0]).toContain("Use pnpm test before committing.");
-    expect(notices.some((text) => text.includes("AGENTS.md"))).toBe(true);
+    expect(notices.some((text) => text.includes("已加载项目 AGENTS.md"))).toBe(true);
   }, 15_000);
 
   /** 用假模型发 4 次 read_file 调用，返回上下文提示与工具 hook 入参，验证循环检测是否包含参数。 */
