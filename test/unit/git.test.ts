@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import { execFile as execFileCallback } from "node:child_process";
+import { execFile as execFileCallback, execFileSync } from "node:child_process";
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1089,17 +1089,33 @@ describe("Git workflows", () => {
     await mkdir(join(root, "mirrors"), { recursive: true });
     await execFile("git", ["clone", "--mirror", bare, mirror]);
     await execFile("git", ["--git-dir", mirror, "remote", "set-url", "origin", "http://127.0.0.1:1/project.git"]);
+    // 模拟 git_sync + git_pull 后的远端跟踪引用。
+    await execFile("git", ["--git-dir", mirror, "update-ref", "refs/corvex/remote/main", remoteSha]);
+    await execFile("git", ["--git-dir", mirror, "update-ref", "refs/remotes/origin/main", remoteSha]);
     const manager = new GitManager(root, "http://127.0.0.1:1");
     await manager.initialize();
     const conversationId = "1f2e3d4c-5b6a-7980-8a9b-0c1d2e3f4a5b";
     const workspace = await manager.prepareConversationWorkspace(7, conversationId, "http://127.0.0.1:1/project.git", baseSha);
 
-    // 远端提交不在 pinned HEAD 的历史上，但对象已在镜像里，应当可读。
+    // 远端提交不在 pinned HEAD 的历史上，但在被跟踪的远端分支上，应当可读。
     await expect(manager.showCommit(workspace, remoteSha)).resolves.toMatchObject({
       sha: remoteSha,
       output: expect.stringContaining("remote advanced"),
     });
     await expect(manager.showCommit(workspace, "a".repeat(40))).rejects.toThrow("not available");
+
+    // 同一项目里其它会话的 ref 也在同一个镜像里，但不属于任何远端分支，必须拒绝读取。
+    const tree = await git(source, "rev-parse", `${remoteSha}^{tree}`);
+    const otherSha = execFileSync("git", ["--git-dir", mirror, "commit-tree", tree, "-m", "other conversation checkpoint"], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Other", GIT_AUTHOR_EMAIL: "other@example.test",
+        GIT_COMMITTER_NAME: "Other", GIT_COMMITTER_EMAIL: "other@example.test",
+      },
+    }).trim();
+    await execFile("git", ["--git-dir", mirror, "update-ref", "refs/conversation-turns/other/turn", otherSha]);
+    await expect(manager.showCommit(workspace, otherSha)).rejects.toThrow("not reachable");
   }, 30_000);
 
   it("rebases without host git identity while preserving the original author", async () => {

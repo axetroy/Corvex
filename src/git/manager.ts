@@ -2124,8 +2124,9 @@ export class GitManager {
       throw new Error("Git commit lookup requires a full commit SHA");
     }
     if (requestedPath !== undefined) this.validateWorkspaceFilePath(requestedPath);
-    // 远端新提交（git_sync 之后）不一定从 pinned HEAD 可达，但仍在本项目镜像里。
-    // 只读展示不需要可达性约束；存在性检查即可，避免模型连远端提交都看不到。
+    // 允许读取两类提交：pinned HEAD 的历史，以及任意被跟踪的远端分支上的提交
+    // （git_sync 之后的新提交）。不能放开到镜像里的任意对象：同一项目下其它会话的
+    // checkpoint/ref 也在同一个镜像里，否则会造成跨会话内容泄露。
     const available = await this.run(
       workspace.path,
       ["cat-file", "-e", `${sha}^{commit}`],
@@ -2136,6 +2137,34 @@ export class GitManager {
     );
     if (available.exitCode !== 0) {
       throw new Error(`Commit ${sha.slice(0, 12)} is not available in this project's local mirror`);
+    }
+    const inHead = await this.run(
+      workspace.path,
+      ["merge-base", "--is-ancestor", sha, workspace.headSha],
+      undefined,
+      maxErrorOutput,
+      signal,
+      { timeoutMs: 10_000, allowExitCodes: [1, 128] },
+    );
+    let allowed = inHead.exitCode === 0;
+    if (!allowed) {
+      const containing = await this.run(
+        workspace.path,
+        ["for-each-ref", "--format=%(refname)", "--contains", sha, "refs/remotes/origin"],
+        undefined,
+        maxErrorOutput,
+        signal,
+        { timeoutMs: 10_000 },
+      );
+      allowed = containing.stdout.toString()
+        .split("\n")
+        .some((line) => line.startsWith("refs/remotes/origin/"));
+    }
+    if (!allowed) {
+      throw new Error(
+        `Commit ${sha.slice(0, 12)} is not reachable from the pinned revision or any tracked remote branch; ` +
+        "it may belong to another conversation in this project",
+      );
     }
     const result = await this.run(
       workspace.path,
