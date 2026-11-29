@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CorvexConfig } from "../config/config.js";
 import { errorMessage } from "../errors.js";
 import { applyActiveModel } from "../config/settings.js";
-import { conversationCapabilities, normalizeConversationTitle } from "../model.js";
+import { conversationCapabilities, isTransientContextNotice, normalizeConversationTitle } from "../model.js";
 import type { Conversation, ConversationFollowUp, ConversationProcessEntry, ConversationSkill, ConversationStreamEvent, ConversationTurnContext, ConversationTurnStatus, ResponseLanguage } from "../model.js";
 import type { AppStore } from "../store.js";
 import { traceExecutionStep } from "../execution.js";
@@ -1241,6 +1241,8 @@ export class ConversationRunner {
         if (event.reset) entries.push({ kind: "text", text: event.text });
         else updateText("text", event.text);
       } else if (event.type === "context") {
+        // 等待提示是瞬态状态，不进入落库过程；底部等待指示器已覆盖同一信息。
+        if (isTransientContextNotice(event.context.id)) continue;
         entries.push({ kind: "context", id: event.context.id, text: event.context.text });
       } else if (event.type === "interjection") {
         // queued 与 delivered 可能描述同一条插话，按正文去重，保持它在过程里的先后顺序。

@@ -303,6 +303,14 @@ export interface ConversationStreamTool {
 
 export type ConversationStreamContext = { id: string; text: string };
 
+/**
+ * 「模型响应较慢」这类等待提示是瞬态状态：助手消息底部的等待指示器已经在展示同一信息。
+ * 它不应进入按发生顺序排列的时间线，否则会把连续的助手正文/工具过程切开。
+ */
+export function isTransientContextNotice(id: string): boolean {
+  return id.startsWith("waiting-");
+}
+
 /** 计划任务的调度类型：一次性到点执行一次后置为完成，或按 cron 循环。 */
 export type ScheduleKind = "once" | "cron";
 /** 计划任务状态：启用 / 暂停 / 一次性已完成。 */

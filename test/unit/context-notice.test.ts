@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "../../src/agent/context-notice.ts";
+import { isTransientContextNotice } from "../../src/model.ts";
 
 describe("context change notices", () => {
   it("describes a finished compaction with token counts in both languages", () => {
@@ -55,6 +56,23 @@ describe("microcompact notices", () => {
   it("reports how many old tool results were pruned", () => {
     expect(microcompactNoticeText("zh-CN", 3, 4200)).toBe("已裁剪 3 条旧工具结果，节省约 4200 字符。");
     expect(microcompactNoticeText("en", 3, 4200)).toBe("Pruned 3 older tool results (~4200 chars).");
+  });
+});
+
+describe("transient context notices", () => {
+  it("treats waiting progress notices as transient", () => {
+    expect(isTransientContextNotice("waiting-0ab10175-258d-48b7-a708-1510dc4cbcd0")).toBe(true);
+  });
+
+  it("keeps durable process notices in the timeline", () => {
+    for (const id of [
+      "project-guidance-0ab10175",
+      "submodule-private-brand",
+      "context-trim",
+      "microcompact-3",
+    ]) {
+      expect(isTransientContextNotice(id), id).toBe(false);
+    }
   });
 });
 

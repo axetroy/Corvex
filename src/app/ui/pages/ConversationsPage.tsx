@@ -19,7 +19,7 @@ import { errorMessage } from "../../../errors.js";
 import { formatDate, formatOutputTps, formatTokenCount, formatTraceDuration } from "../lib/format.js";
 import type { Copy, Locale } from "../lib/i18n.js";
 import type { ConversationDetail, ConversationMessage, ConversationSkill, ConversationStreamContext, ConversationStreamEvent, ConversationStreamTool, ScheduledTaskCard } from "../lib/types.js";
-import type { ConversationFollowUp } from "../../../model.js";
+import { isTransientContextNotice, type ConversationFollowUp } from "../../../model.js";
 import { welcomePromptGroups, welcomePromptText } from "../lib/conversationPrompts.js";
 import { appendInputHistory, readInputHistory, writeInputHistory } from "../lib/inputHistory.js";
 import { ConversationRecordsTab } from "../components/ConversationRecordsTab.js";
@@ -602,6 +602,8 @@ export function ConversationsPage({
       schedule();
     };
     const onContext = (notice: ConversationStreamContext) => {
+      // 等待提示由底部的 ModelWaiting 展示；放进时间线会把连续的步骤切开。
+      if (isTransientContextNotice(notice.id)) return;
       mergeContextNotice(segments, notice.id, notice.text, (key, text): ConversationTimelineSegment => ({ kind: "context", key, text }));
       schedule();
     };
@@ -1324,6 +1326,8 @@ export function ConversationsPage({
             },
           });
         } else if (entry.kind === "context") {
+          // 历史轮次里旧的等待提示同样过滤，刷新后也不会切开时间线。
+          if (isTransientContextNotice(entry.id)) return;
           mergeContextNotice(persistedSegments, entry.id, entry.text, (key, text): ConversationTimelineSegment => ({ kind: "context", key, text }));
         } else if (entry.kind === "scheduleCard") {
           // 卡片单独渲染在过程块之外，这里不重复放进时间线。
