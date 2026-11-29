@@ -1726,12 +1726,34 @@ export class GitManager {
     let target = onto;
     if (!shaPattern.test(onto)) {
       this.validateBranchName(onto);
-      const local = await this.run(
-        workspace.path, ["show-ref", "--verify", "--quiet", `refs/heads/${onto}`],
-        undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] },
-      );
-      // 同时接受 rebase 到 "origin/<branch>"（恢复提示里的写法）和裸分支名。
-      target = local.exitCode === 0 ? onto : onto.startsWith("origin/") ? onto : `origin/${onto}`;
+      if (onto.startsWith("origin/")) {
+        // 恢复提示里的写法：直接使用远端跟踪分支。
+        target = onto;
+      } else {
+        const local = await this.run(
+          workspace.path, ["show-ref", "--verify", "--quiet", `refs/heads/${onto}`],
+          undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+        );
+        const originRef = `origin/${onto}`;
+        const remote = await this.run(
+          workspace.path, ["rev-parse", "--verify", "--quiet", `${originRef}^{commit}`],
+          undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [1, 128] },
+        );
+        if (remote.exitCode !== 0) {
+          // 没有远端跟踪引用时退回裸名（本地分支）。
+          target = onto;
+        } else if (local.exitCode !== 0) {
+          target = originRef;
+        } else {
+          // 本地分支如果已经被远端包含，说明它是陈旧快照；优先用远端最新提交，
+          // 避免 git_sync 之后 rebase 到旧分支而变成 no-op。
+          const behind = await this.run(
+            workspace.path, ["merge-base", "--is-ancestor", `refs/heads/${onto}`, originRef],
+            undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [1, 128] },
+          );
+          target = behind.exitCode === 0 ? originRef : onto;
+        }
+      }
       const available = await this.run(
         workspace.path, ["rev-parse", "--verify", "--quiet", target],
         undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] },

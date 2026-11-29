@@ -1164,6 +1164,47 @@ describe("Git workflows", () => {
     expect(identity).toContain("Corvex <no.reply@corvex-agent.com>");
   }, 30_000);
 
+  it("prefers the newer origin ref when rebasing onto a bare branch name", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-git-rebase-origin-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(source);
+    await git(source, "init", "--initial-branch=main");
+    await git(source, "config", "user.name", "Upstream");
+    await git(source, "config", "user.email", "upstream@example.test");
+    await writeFile(join(source, "a.txt"), "base\n");
+    await git(source, "add", "a.txt");
+    await git(source, "commit", "-m", "base");
+    const baseSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["init", "--bare", bare]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+    await git(source, "commit", "--allow-empty", "-m", "upstream advanced");
+    const upstreamSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+
+    const mirror = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "--mirror", bare, mirror]);
+    await execFile("git", ["--git-dir", mirror, "remote", "set-url", "origin", "http://127.0.0.1:1/project.git"]);
+    await execFile("git", ["--git-dir", mirror, "update-ref", "refs/remotes/origin/main", upstreamSha]);
+    await execFile("git", ["--git-dir", mirror, "update-ref", "refs/heads/main", baseSha]);
+
+    const manager = new GitManager(root, "http://127.0.0.1:1");
+    await manager.initialize();
+    const conversationId = "1f2e3d4c-5b6a-7980-8a9b-0c1d2e3f4a5b";
+    const workspace = await manager.prepareConversationWorkspace(7, conversationId, "http://127.0.0.1:1/project.git", baseSha);
+    await writeFile(join(workspace.path, "a.txt"), "local change\n");
+    const saved = await manager.saveConversationChanges(workspace, conversationId);
+
+    const rebased = await manager.rebaseWorktree(workspace, "main");
+    expect(rebased.onto).toBe("origin/main");
+    expect(rebased.sha).not.toBe(saved!.sha);
+    const parent = await git(mirror, "rev-parse", `${rebased.sha}^`);
+    expect(parent).toBe(upstreamSha);
+  }, 30_000);
+
   it("preserves the original author when adopting native history commits", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-git-identity-"));
     const root = join(directory, "storage");
