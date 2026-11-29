@@ -1065,7 +1065,53 @@ describe("Git workflows", () => {
     expect(await manager.getConversationChangeDetails(7, conversationId)).toMatchObject({ files: [] });
   });
 
-  it("rebuilds native git history commits with the conversation identity and trailer", async () => {
+  it("rebases without host git identity while preserving the original author", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-git-rebase-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(source);
+    await git(source, "init", "--initial-branch=main");
+    await git(source, "config", "user.name", "Upstream");
+    await git(source, "config", "user.email", "upstream@example.test");
+    await writeFile(join(source, "a.txt"), "base\n");
+    await git(source, "add", "a.txt");
+    await git(source, "commit", "-m", "base");
+    const baseSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["init", "--bare", bare]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+    await git(source, "commit", "--allow-empty", "-m", "upstream advanced");
+    const upstreamSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+
+    const mirror = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "--mirror", bare, mirror]);
+    await execFile("git", ["--git-dir", mirror, "remote", "set-url", "origin", "http://127.0.0.1:1/project.git"]);
+
+    const conversationId = "1f2e3d4c-5b6a-7980-8a9b-0c1d2e3f4a5b";
+    const manager = new GitManager(
+      root, "http://127.0.0.1:1",
+      () => ({ name: "Session Owner", email: "owner@users.noreply.example.test" }),
+      () => ({ trailer: "", fallback: { name: "Corvex", email: "no.reply@corvex-agent.com" } }),
+    );
+    await manager.initialize();
+    const workspace = await manager.prepareConversationWorkspace(7, conversationId, "http://127.0.0.1:1/project.git", baseSha);
+    // 故意不设置任何 user.name/user.email，模拟被隔离的宿主 Git 配置。
+    await writeFile(join(workspace.path, "a.txt"), "local change\n");
+    const saved = await manager.saveConversationChanges(workspace, conversationId);
+    expect(saved).toBeDefined();
+
+    const rebased = await manager.rebaseWorktree(workspace, upstreamSha);
+    expect(rebased.sha).not.toBe(saved!.sha);
+    const identity = await git(workspace.path, "log", "-1", "--format=%an <%ae>%n%cn <%ce>", rebased.sha);
+    // rebase 保留原 author；committer 是中立系统身份，不需要宿主 git config。
+    expect(identity).toContain("Session Owner <owner@users.noreply.example.test>");
+    expect(identity).toContain("Corvex <no.reply@corvex-agent.com>");
+  }, 30_000);
+
+  it("preserves the original author when adopting native history commits", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-git-identity-"));
     const root = join(directory, "storage");
     const bare = join(directory, "origin.git");
@@ -1100,16 +1146,19 @@ describe("Git workflows", () => {
     const saved = await manager.saveConversationChanges(workspace, conversationId);
     expect(saved).toBeDefined();
 
-    // 原生 git revert 生成的提交 author 是仓库配置，且没有署名 trailer。
+    // revert 是 Corvex 执行的新动作：使用中立身份，冒充会话拥有者。
     const reverted = await manager.revertWorktreeCommit(workspace, saved!.sha);
     const nativeIdentity = await git(workspace.path, "log", "-1", "--format=%an <%ae>%n%B", reverted.sha);
-    expect(nativeIdentity).toContain("Other Author <other@example.test>");
+    expect(nativeIdentity).toContain("Corvex <no.reply@corvex-agent.com>");
+    expect(nativeIdentity).not.toContain("Session Owner");
 
     const adopted = await manager.saveConversationChanges(workspace, conversationId);
-    expect(adopted).toBeDefined();
-    const adoptedIdentity = await git(workspace.path, "log", "-1", "--format=%an <%ae>%n%B", adopted!.sha);
-    expect(adoptedIdentity).toContain("Session Owner <owner@users.noreply.example.test>");
-    expect(adoptedIdentity).toContain("Assisted-by: AI Agent");
+    expect(adopted?.sha).toBe(reverted.sha);
+    const adoptedIdentity = await git(workspace.path, "log", "-1", "--format=%an <%ae>%n%cn <%ce>%n%B", adopted!.sha);
+    // 按原样采纳：仍是中立的 Corvex 身份，不重写成会话拥有者、不追加 trailer。
+    expect(adoptedIdentity).toContain("Corvex <no.reply@corvex-agent.com>");
+    expect(adoptedIdentity).not.toContain("Session Owner");
+    expect(adoptedIdentity).not.toContain("Assisted-by: AI Agent");
   }, 30_000);
 
 });

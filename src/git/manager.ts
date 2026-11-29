@@ -238,6 +238,15 @@ export class GitManager {
     };
   }
 
+  /**
+   * 原生 git 历史操作的中立 committer 身份：Corvex 执行了变基/回滚等操作，
+   * 但绝不冒充会话拥有者，也不改写原提交的 author。
+   */
+  private nativeHistoryArgs(): string[] {
+    const committer = this.policy().fallback;
+    return ["-c", `user.name=${committer.name}`, "-c", `user.email=${committer.email}`];
+  }
+
   /** 运维台修改 GitLab 地址后更新镜像来源校验；现有镜像在下次使用时重新校验来源。 */
   reconfigureGitLab(gitlabBaseUrl: string): void {
     // 地址可在运维台设置；尚未配置时保留占位 URL，不会用它发起网络请求。
@@ -956,38 +965,6 @@ export class GitManager {
   }
 
   /**
-   * rebase / revert / cherry-pick / merge 用原生 git 创建的提交没有会话身份与 trailer。
-   * 采纳为会话 ref 之前按同一 tree、同一父链重建提交，保证所有会话提交都走统一构造。
-   */
-  private async rebuildNativeCommit(
-    workspace: Workspace,
-    conversationId: string,
-    sha: string,
-    signal?: AbortSignal,
-  ): Promise<string> {
-    const header = (await this.run(workspace.path, ["rev-list", "--parents", "-n", "1", sha], undefined, maxErrorOutput, signal))
-      .stdout.toString().trim().split(/\s+/);
-    const treeOutput = (await this.run(workspace.path, ["rev-parse", `${sha}^{tree}`], undefined, maxErrorOutput, signal))
-      .stdout.toString().trim();
-    if (!shaPattern.test(treeOutput)) throw new Error("native commit has an invalid tree");
-    const message = (await this.run(workspace.path, ["log", "-1", "--format=%B", sha], undefined, maxErrorOutput, signal))
-      .stdout.toString().trim();
-    const args: string[] = [treeOutput];
-    for (const parent of header.slice(1)) {
-      if (shaPattern.test(parent)) args.push("-p", parent);
-    }
-    args.push("-m", withCommitTrailer(message || `Corvex conversation changes ${conversationId}`, this.policy().trailer));
-    const created = await this.run(
-      workspace.path,
-      commitTreeArgs(this.commitAuthor(conversationId), args),
-      undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
-    );
-    const rebuilt = created.stdout.toString().trim();
-    if (!shaPattern.test(rebuilt)) throw new Error("git commit-tree returned an invalid object id");
-    return rebuilt;
-  }
-
-  /**
    * 把 worktree 的本地改动提交到镜像里的对话 ref。ref 的父提交是 pinned SHA，
    * 因此 worktree 被淘汰、重启或清理后都能按同一基线恢复，且不进入数据库。
    */
@@ -1014,23 +991,20 @@ export class GitManager {
         { timeoutMs: 10_000, allowExitCodes: [0, 1] },
       );
       if (!branch && existing.exitCode === 0 && status.headSha !== existing.stdout.toString().trim()) {
-        // 原生 git 历史工具产出的提交没有会话署名/trailer，先按统一约定重建再采纳。
-        const rebuilt = await this.rebuildNativeCommit(workspace, conversationId, status.headSha, signal);
-        await this.run(mirror, ["--git-dir", mirror, "update-ref", ref, rebuilt], undefined, maxErrorOutput, signal, {
+        // 原生 git 历史操作重放的提交保留原 author/committer/消息，不能改写成会话拥有者，
+        // 否则会篡改别人的提交；这里按原样采纳 HEAD。
+        await this.run(mirror, ["--git-dir", mirror, "update-ref", ref, status.headSha], undefined, maxErrorOutput, signal, {
           timeoutMs: 10_000,
         });
         if (turnId) {
           await this.run(
             mirror,
-            ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), rebuilt],
+            ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), status.headSha],
             undefined, maxErrorOutput, signal,
             { timeoutMs: 10_000 },
           );
         }
-        await this.run(workspace.path, ["checkout", "--detach", rebuilt], undefined, maxErrorOutput, signal, {
-          timeoutMs: 10_000,
-        });
-        return { sha: rebuilt, paths: [] };
+        return { sha: status.headSha, paths: [] };
       }
       // 工作区已干净但用户随后给出了明确的提交信息：重写轮末占位提交，
       // 让 git_commit / git_publish 真正使用这条信息，而不是推送占位信息。
@@ -1724,7 +1698,7 @@ export class GitManager {
     try {
       await this.run(
         workspace.path,
-        ["revert", "--no-edit", ...(parents > 1 ? ["-m", "1"] : []), sha],
+        [...this.nativeHistoryArgs(), "revert", "--no-edit", ...(parents > 1 ? ["-m", "1"] : []), sha],
         undefined,
         maxErrorOutput,
         signal,
@@ -1771,7 +1745,7 @@ export class GitManager {
       if (available.exitCode !== 0) throw new Error("rebase target commit is not available");
     }
     try {
-      await this.run(workspace.path, ["rebase", target], undefined, maxErrorOutput, signal, { timeoutMs: 60_000 });
+      await this.run(workspace.path, [...this.nativeHistoryArgs(), "rebase", target], undefined, maxErrorOutput, signal, { timeoutMs: 60_000 });
     } catch (error) {
       await this.run(workspace.path, ["rebase", "--abort"], undefined, maxErrorOutput, signal, {
         timeoutMs: 10_000, allowExitCodes: [0, 1, 128],
@@ -1794,7 +1768,7 @@ export class GitManager {
     );
     if (available.exitCode !== 0) throw new Error("cherry-pick commit is not available in the project mirror");
     try {
-      await this.run(workspace.path, ["cherry-pick", sha], undefined, maxErrorOutput, signal, { timeoutMs: 60_000 });
+      await this.run(workspace.path, [...this.nativeHistoryArgs(), "cherry-pick", sha], undefined, maxErrorOutput, signal, { timeoutMs: 60_000 });
     } catch (error) {
       await this.run(workspace.path, ["cherry-pick", "--abort"], undefined, maxErrorOutput, signal, {
         timeoutMs: 10_000, allowExitCodes: [0, 1, 128],
@@ -1909,7 +1883,7 @@ export class GitManager {
     try {
       await this.run(
         workspace.path,
-        ["merge", "--no-edit", "--no-ff", ref],
+        [...this.nativeHistoryArgs(), "merge", "--no-edit", "--no-ff", ref],
         undefined,
         maxErrorOutput,
         signal,
