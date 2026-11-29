@@ -420,14 +420,15 @@ export class ConversationRunner {
         this.store.setConversationBaseSha(conversationId, sha, branch);
         workspace.headSha = sha;
         // 改动已经进入 GitLab，不再是未发布改动：清掉会话 ref，Changes 视图回到空状态。
-        await this.repo.clearConversationChangesRef(workspace.projectId, conversationId, signal);
+        // 写入成功后不再接受取消信号，否则用户取消会让基线停在旧值并与远端状态不一致。
+        await this.repo.clearConversationChangesRef(workspace.projectId, conversationId, undefined);
       } catch (error) {
         // 发布本身已经成功，基线同步失败只记日志，不把成功报成失败。
         console.warn("advance conversation base SHA failed", {
           conversationId, branch, sha, error: errorMessage(error),
         });
       }
-      await this.ensureMergeRequest(turnId, conversationId, workspace.projectId, branch, targetBranch, sha, gitlab, signal);
+      await this.ensureMergeRequest(turnId, conversationId, workspace.projectId, branch, targetBranch, sha, gitlab, undefined);
     };
     const adapter: GitToolAdapter = {
       status: () => this.repo.getWorkspaceStatus(workspace, signal),

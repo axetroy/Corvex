@@ -73,6 +73,32 @@ describe("conversation turn terminal state", () => {
     expect(store.getConversationTurn(created.conversationId, created.turnId)?.status).toBe("queued");
   });
 
+  it("finalizes a successful publish even when the turn signal is aborted", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-publish-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const clearConversationChangesRef = vi.fn(async () => undefined);
+    const publishToGitLabBranch = vi.fn(async () => ({ branch: "feature/x", sha: "c".repeat(40) }));
+    const target = runner as unknown as {
+      repo: { clearConversationChangesRef: typeof clearConversationChangesRef; publishToGitLabBranch: typeof publishToGitLabBranch };
+      gitTools: (...args: unknown[]) => { publish: (branch: string) => Promise<unknown> };
+    };
+    target.repo = { clearConversationChangesRef, publishToGitLabBranch } as never;
+    const controller = new AbortController();
+    controller.abort();
+    const adapter = target.gitTools(
+      { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "main", {}, controller.signal, "publish to feature/x",
+    );
+
+    await adapter.publish("feature/x");
+    expect(clearConversationChangesRef).toHaveBeenCalledWith(7, "conv", undefined);
+  });
+
   it("reports a failed change save instead of silently succeeding", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-turn-save-"));
     store = await AppStore.open(":memory:");
