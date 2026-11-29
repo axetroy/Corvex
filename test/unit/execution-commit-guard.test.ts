@@ -51,4 +51,43 @@ describe("run_command commit guard", () => {
     await tool.execute("c3", { command: "git status --short" });
     expect(run).toHaveBeenCalledTimes(1);
   });
+
+  it("blocks commit and push through paths, extensions, variables and nested shells", async () => {
+    const { options: opts, run } = options();
+    const tool = collectTool(opts);
+    const blocked = [
+      "g=git; $g commit -m pwn",
+      "/usr/bin/git commit -m pwn",
+      "git.exe commit -m pwn",
+      "git --git-dir=/tmp/e.git commit -m pwn",
+      'sh -c "git commit -m pwn"',
+      "git push origin HEAD:main",
+      "git revert --no-edit HEAD",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!git commit -m pwn' git x",
+      "git config core.hooksPath /tmp/hooks",
+      "$(git commit -m pwn)",
+    ];
+    for (const [index, command] of blocked.entries()) {
+      const result = await tool.execute(`blocked-${index}`, { command });
+      expect(result.content[0]!.text, command).toContain("command: rejected");
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("allows read-only git inspection commands", async () => {
+    const { options: opts, run } = options();
+    const tool = collectTool(opts);
+    for (const [index, command] of [
+      "git status --short",
+      "git log --oneline -5",
+      "git diff HEAD -- src",
+      "git show --stat HEAD",
+      "git branch --show-current",
+      "git -C repo log --oneline",
+    ].entries()) {
+      const result = await tool.execute(`read-${index}`, { command });
+      expect(result.content[0]!.text, command).not.toContain("command: rejected");
+    }
+    expect(run).toHaveBeenCalledTimes(6);
+  });
 });

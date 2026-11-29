@@ -20,19 +20,58 @@ export interface ExecDelta {
 export const maxCommandCharacters = 4_096;
 
 /**
- * 会创建/改写提交的命令：必须走 git_commit / git_publish 等受控工具，
- * 否则会绕过用户署名与 Assisted-by trailer。允许 git -c 这类前缀。
+ * run_command 只允许只读的 git 子命令；写入、推送、配置改写一律走受控 Git 工具。
+ * 这里刻意不解析 shell，只做保守的标记扫描：宁可拒绝一条无害命令，也不能放过绕过。
  */
-const commitCommandPattern = /(?:^|[\s;&|])git(?:\s+-(?:c|C)\s+[^\s]+(?:\s+[^\s]+)?)*\s+(?:commit|commit-tree|cherry-pick|rebase|am)(?:\s|$)/m;
+const readOnlyGitSubcommands = new Set([
+  "blame", "branch", "cat-file", "check-ref-format", "describe", "diff", "for-each-ref",
+  "grep", "log", "ls-files", "ls-tree", "merge-base", "name-rev", "rev-parse", "show", "status",
+]);
+/** 需要吞掉下一个参数才能找到子命令的 git 全局选项。 */
+const gitOptionWithValue = /^(?:-c|-C|--git-dir|--work-tree|--namespace|--exec-path|--super-prefix)$/i;
+/** 其它 git 全局选项（含 --git-dir=... 与短选项组合）。 */
+const gitOption = /^(?:--[a-z0-9-]+(?:=[^\s]*)?|-[a-z]{1,2})$/i;
 
-/** 拒绝自由命令里的提交操作，返回给模型可读的失败原因。 */
+/** 识别 git 可执行文件本身、带路径/扩展名的形式，以及被赋值给变量的别名。 */
+function isGitExecutable(token: string, assignedNames: ReadonlySet<string>): boolean {
+  const bare = token.replace(/^["'`$({]+|["'`$)}]+$/g, "").toLowerCase();
+  if (bare === "git" || /(?:^|[\\/])git(?:\.exe)?$/.test(bare)) return true;
+  const variable = bare.replace(/^\$/, "").replace(/^\{(.*)\}$/, "$1");
+  return assignedNames.has(variable);
+}
+
+/** 拒绝自由命令里的 git 写入/推送/配置操作，返回给模型可读的失败原因。 */
 function rejectCommitCommand(command: string): string | undefined {
-  if (!commitCommandPattern.test(command)) return undefined;
-  return [
-    "command: rejected",
-    "reason: creating or rewriting commits is not allowed through run_command; use the git_commit or git_publish tool so the commit carries the user identity and the Assisted-by trailer.",
-    `command: ${previewCommand(command)}`,
-  ].join("\n");
+  const assignedNames = new Set<string>();
+  for (const match of command.matchAll(
+    /(?:^|[\s;&|])([A-Za-z_][A-Za-z0-9_]*)=(?:"|')?git(?:\.exe)?(?:"|')?(?=[\s;&|]|$)/gi,
+  )) {
+    assignedNames.add(match[1]!.toLowerCase());
+  }
+  const tokens = command.split(/[\s"'`<>();&|]+/).filter(Boolean);
+  for (let index = 0; index < tokens.length; index++) {
+    if (!isGitExecutable(tokens[index]!, assignedNames)) continue;
+    let cursor = index + 1;
+    while (cursor < tokens.length) {
+      const token = tokens[cursor]!;
+      if (gitOptionWithValue.test(token)) {
+        cursor += 2;
+      } else if (gitOption.test(token)) {
+        cursor += 1;
+      } else {
+        break;
+      }
+    }
+    const subcommand = tokens[cursor]?.toLowerCase().replace(/^["'`]+|["'`]+$/g, "");
+    if (subcommand && !readOnlyGitSubcommands.has(subcommand)) {
+      return [
+        "command: rejected",
+        "reason: only read-only git inspection is allowed through run_command. Commits, history rewrites, pushes and git config changes must use the bound git tools (git_commit / git_publish) so the commit carries the user identity and attribution.",
+        `command: ${previewCommand(command)}`,
+      ].join("\n");
+    }
+  }
+  return undefined;
 }
 /** 审计/过程展示里保留的命令前缀长度，避免把敏感值写进轨迹。 */
 const commandPreviewChars = 240;
@@ -147,7 +186,7 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
         "Use it to run typechecks, linters, tests or git inspection. " +
         `The command is limited to ${maxCommandCharacters} characters, a ${options.maxTimeoutMs}ms timeout and ${options.maxOutputBytes} output bytes. ` +
         "Output is redacted and bounded; report only what the tool actually returned. " +
-        "Do not create or rewrite commits with this tool: git commit / commit-tree / cherry-pick / rebase / am are rejected here; use git_commit or git_publish instead so commits carry the user identity and attribution.",
+        "Only read-only git inspection is allowed here: git commit, history rewrites, push and git config changes are rejected. Use git_commit or git_publish instead so commits carry the user identity and attribution.",
       promptSnippet:
         `run_command: Run a bounded command in the pinned worktree (${options.backend.kind} backend).`,
       parameters: Type.Object({
