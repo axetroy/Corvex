@@ -207,14 +207,21 @@ export class ConversationRunner {
       }
       await this.execute(turn, controller.signal, gitlab, language, agent, steer);
       await callAsyncHook(this.hooks.conversationAfterTurn, turn);
-    } finally {
-      // 会话尚未就绪就被终止时，缓冲的插话没有真正送达模型：降级为持久排队消息，
-      // 由下一轮消费，避免用户补充只留下一个没有回复的气泡。
-      const undelivered = steer.close();
-      for (const text of undelivered) {
-        this.store.enqueueFollowUp(turn.conversationId, text);
+    } catch (error) {
+      // claim 已把轮次置为 running；前置 hook 或模型构造失败也必须落终态，
+      // 否则会话会永久停在 running 并拒绝后续所有消息。
+      const reason = errorMessage(error);
+      console.error("conversation turn failed before completion", { turnId, error: reason });
+      try {
+        const status = this.store.getConversationTurn(turn.conversationId, turnId)?.status;
+        if (status === "running") this.store.failConversationTurn(turnId, "failed", reason);
+      } catch (stateError) {
+        console.warn("conversation turn terminal state could not be saved", {
+          turnId, error: errorMessage(stateError),
+        });
       }
-      if (undelivered.length > 0) this.publishQueue(turn.conversationId);
+    } finally {
+      // 先清理进程内状态；任何后续失败都不能跳过，否则会话会被永久占用。
       this.running.delete(turnId);
       this.steerTexts.delete(turnId);
       // 轮次结束兜底清理命令停止回调（命令信号已与 turn signal 关联，无需再次 abort）。
@@ -223,6 +230,25 @@ export class ConversationRunner {
         if (entry.turnId === turnId) this.execStops.delete(execId);
       }
       signal.removeEventListener("abort", abort);
+      // 会话尚未就绪就被终止时，缓冲的插话没有真正送达模型：降级为持久排队消息，
+      // 由下一轮消费，避免用户补充只留下一个没有回复的气泡。
+      try {
+        const undelivered = steer.close();
+        for (const text of undelivered) {
+          try {
+            this.store.enqueueFollowUp(turn.conversationId, text);
+          } catch (enqueueError) {
+            console.warn("undelivered interjection could not be queued", {
+              turnId, error: errorMessage(enqueueError),
+            });
+          }
+        }
+        if (undelivered.length > 0) this.publishQueue(turn.conversationId);
+      } catch (steerError) {
+        console.warn("steer channel could not be closed cleanly", {
+          turnId, error: errorMessage(steerError),
+        });
+      }
       // 兜底：正常路径已在落库后推送 done；提前 return 的分支（快照过期）由这里收尾。
       try {
         const status = this.store.getConversationTurn(turn.conversationId, turnId)?.status;
@@ -1631,22 +1657,42 @@ export class ConversationRunner {
       void this.refineTitle(turn, workspace.path, signal, trace, language);
       await this.updateSummary(turn, dropped, workspace.path, signal, language, answer.compactionSummary);
     } catch (error) {
-      // 失败/取消也保留已发生的思考与工具调用，并把真实轨迹压成可继续的摘要，
-      // 让后续「继续」能知道上一轮做到哪一步，而不是只看到一句通用错误。
       const reason = signal.aborted
         ? (language === "zh-CN" ? "本轮被取消，未执行完成。" : "This turn was cancelled before it could finish.")
         : errorMessage(error);
-      const summary = buildFailureSummary(reason, this.store.getToolEvidence([turn.turnId]), language);
-      this.store.saveConversationTurnProcess(turn.turnId, [
-        ...this.collectProcess(turn.turnId),
-        { kind: "context", id: `turn-end-${turn.turnId}`, text: summary },
-      ]);
+      // 摘要构造失败时退回原因文本，保证终态仍携带可诊断内容。
+      let summary: string | undefined;
+      try {
+        summary = buildFailureSummary(reason, this.store.getToolEvidence([turn.turnId]), language);
+      } catch (summaryError) {
+        console.warn("conversation turn failure summary could not be built", {
+          turnId: turn.turnId, error: errorMessage(summaryError),
+        });
+      }
+      // 终态必须先落库：过程快照写入失败也不能把轮次永久留在 running。
+      try {
+        if (signal.aborted) this.store.cancelConversationTurn(turn.turnId, reason, summary);
+        else this.store.failConversationTurn(turn.turnId, "failed", reason, summary);
+      } catch (stateError) {
+        console.error("conversation turn terminal state could not be saved", {
+          turnId: turn.turnId, error: errorMessage(stateError),
+        });
+      }
+      // 失败/取消也保留已发生的思考与工具调用，让后续「继续」知道上一轮做到哪一步。
+      try {
+        this.store.saveConversationTurnProcess(turn.turnId, [
+          ...this.collectProcess(turn.turnId),
+          { kind: "context", id: `turn-end-${turn.turnId}`, text: summary ?? reason },
+        ]);
+      } catch (processError) {
+        console.warn("conversation turn failure process could not be saved", {
+          turnId: turn.turnId, error: errorMessage(processError),
+        });
+      }
       if (signal.aborted) {
-        this.store.cancelConversationTurn(turn.turnId, reason, summary);
         this.publishStream(turn.turnId, { type: "done", status: "cancelled" });
       } else {
         console.error("conversation turn failed", { turnId: turn.turnId, error: reason });
-        this.store.failConversationTurn(turn.turnId, "failed", reason, summary);
         this.publishStream(turn.turnId, {
           type: "done",
           status: "failed",
