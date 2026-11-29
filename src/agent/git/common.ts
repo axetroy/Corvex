@@ -18,7 +18,8 @@ export interface GitToolAdapter {
   clone(): Promise<{ path: string; headSha: string }>;
   /** remote=true 时同时列出 origin/* 跟踪分支。 */
   branches(remote?: boolean): Promise<{ branches: string[]; head: string }>;
-  createBranch(name: string): Promise<{ name: string; sha: string }>;
+  /** 可选 startPoint：完整 SHA 或可见分支；默认当前 HEAD。 */
+  createBranch(name: string, startPoint?: string): Promise<{ name: string; sha: string }>;
   switchBranch(name: string): Promise<{ name: string; sha: string }>;
   checkout(name: string): Promise<{ name: string; sha: string; fromRemote: boolean }>;
   /** 从已配置的本地镜像抓取对象；不自动改变固定快照。 */
@@ -43,7 +44,8 @@ export interface GitToolAdapter {
   /** 变基到指定本地分支/完整提交；只接受已存在的目标，冲突时自动中止。 */
   rebase(onto: string): Promise<{ sha: string; onto: string }>;
   /** 把镜像中的提交摘到当前 worktree；冲突时自动中止。 */
-  cherryPick(sha: string): Promise<{ sha: string; pickedSha: string }>;
+  /** appendSource=true 时在提交信息中附加来源 SHA（-x），便于审计。 */
+  cherryPick(sha: string, appendSource?: boolean): Promise<{ sha: string; pickedSha: string }>;
 }
 
 export const iidSha = Type.String({

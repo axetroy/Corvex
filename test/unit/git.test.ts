@@ -1177,6 +1177,44 @@ describe("Git workflows", () => {
     await expect(manager.showCommit(workspace, rebased.sha)).resolves.toMatchObject({ sha: rebased.sha });
   }, 30_000);
 
+  it("creates a branch from an explicit visible start point", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-git-branch-start-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(source);
+    await git(source, "init", "--initial-branch=main");
+    await git(source, "config", "user.name", "Upstream");
+    await git(source, "config", "user.email", "upstream@example.test");
+    await writeFile(join(source, "a.txt"), "base\n");
+    await git(source, "add", "a.txt");
+    await git(source, "commit", "-m", "base");
+    const baseSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["init", "--bare", bare]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+    await git(source, "commit", "--allow-empty", "-m", "advanced");
+    const advancedSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+
+    const mirror = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "--mirror", bare, mirror]);
+    await execFile("git", ["--git-dir", mirror, "remote", "set-url", "origin", "http://127.0.0.1:1/project.git"]);
+    await execFile("git", ["--git-dir", mirror, "update-ref", "refs/remotes/origin/main", advancedSha]);
+    const manager = new GitManager(root, "http://127.0.0.1:1");
+    await manager.initialize();
+    const conversationId = "1f2e3d4c-5b6a-7980-8a9b-0c1d2e3f4a5b";
+    const workspace = await manager.prepareConversationWorkspace(7, conversationId, "http://127.0.0.1:1/project.git", baseSha);
+
+    await expect(manager.createBranch(workspace, "from-remote", undefined, "origin/main"))
+      .resolves.toMatchObject({ name: "from-remote", sha: advancedSha });
+    await expect(manager.createBranch(workspace, "from-sha", undefined, advancedSha))
+      .resolves.toMatchObject({ name: "from-sha", sha: advancedSha });
+    await expect(manager.createBranch(workspace, "bad", undefined, "a".repeat(40)))
+      .rejects.toThrow("not available");
+  }, 30_000);
+
   it("supports ff-only and no-ff merge modes", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-git-merge-mode-"));
     const root = join(directory, "storage");

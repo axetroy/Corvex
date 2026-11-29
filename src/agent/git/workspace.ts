@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { branchNameParam, gitResult, iidSha, text, type GitToolAdapter } from "./common.js";
+import { branchNameParam, gitResult, iidSha, rebaseTargetParam, text, type GitToolAdapter } from "./common.js";
 
 /** worktree 级操作：clone/refresh、分支、抓取与合并，全部限定在当前项目与本地镜像。 */
 export function createGitWorkspaceExtension(git: GitToolAdapter): (pi: ExtensionAPI) => void {
@@ -23,9 +23,11 @@ export function createGitWorkspaceExtension(git: GitToolAdapter): (pi: Extension
       parameters: Type.Object({
         action: Type.Union([Type.Literal("create"), Type.Literal("switch")]),
         name: branchNameParam,
+        // create 时的可选起点：完整 SHA 或可见分支；默认当前 HEAD。
+        startPoint: Type.Optional(rebaseTargetParam),
       }),
       execute: async (_id, params) => text(params.action === "create"
-        ? await git.createBranch(params.name)
+        ? await git.createBranch(params.name, params.startPoint)
         : await git.switchBranch(params.name)),
     });
     pi.registerTool({

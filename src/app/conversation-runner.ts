@@ -443,7 +443,7 @@ export class ConversationRunner {
       // 只回虚拟根，绝不把宿主机 worktree 绝对路径交给模型。
       clone: async () => ({ path: "worktree://", headSha: workspace.headSha }),
       branches: (remote) => this.repo.listBranches(workspace, signal, remote),
-      createBranch: (name) => this.repo.createBranch(workspace, name, signal),
+      createBranch: (name, startPoint) => this.repo.createBranch(workspace, name, signal, startPoint),
       switchBranch: (name) => this.repo.switchBranch(workspace, name, signal),
       checkout: (name) => this.repo.checkoutBranch(workspace, name, signal),
       pull: () => this.repo.fetchFromMirror(workspace, signal, authToken()),
@@ -478,7 +478,7 @@ export class ConversationRunner {
         return result;
       },
       rebase: (onto) => this.repo.rebaseWorktree(workspace, onto, signal),
-      cherryPick: (sha) => this.repo.cherryPickWorktree(workspace, sha, signal),
+      cherryPick: (sha, appendSource) => this.repo.cherryPickWorktree(workspace, sha, signal, appendSource),
       revert: (sha) => this.repo.revertWorktreeCommit(workspace, sha, signal),
     };
     // 预算只约束模型主动调用的 Git 工具；轮末由 Runner 自己调用的 persistChanges 不走这里。

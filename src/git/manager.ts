@@ -1659,11 +1659,22 @@ export class GitManager {
     if (!isValidBranchName(name)) throw new Error("invalid branch name");
   }
 
-  /** 在 worktree 的当前提交上创建本地分支，不切换 HEAD。 */
-  async createBranch(workspace: Workspace, name: string, signal?: AbortSignal): Promise<{ name: string; sha: string }> {
+  /**
+   * 创建本地分支，不切换 HEAD。startPoint 为可选的可见起点（完整 SHA 或本地/origin 分支），
+   * 默认当前 HEAD；用于配合 newBranch 发布流程。
+   */
+  async createBranch(
+    workspace: Workspace,
+    name: string,
+    signal?: AbortSignal,
+    /** 分支起点：完整 SHA 或可见分支；默认当前 HEAD。 */
+    ref?: string,
+  ): Promise<{ name: string; sha: string }> {
     this.validateWorkspace(workspace);
     this.validateBranchName(name);
-    await this.run(workspace.path, ["branch", name, "HEAD"], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
+    // 可选起点：完整 SHA 或可见的本地/origin 分支；默认当前 HEAD。
+    const startPoint = ref ? await this.resolveVisibleRef(workspace, ref, signal) : "HEAD";
+    await this.run(workspace.path, ["branch", name, startPoint], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
     const sha = (await this.run(workspace.path, ["rev-parse", name], undefined, maxErrorOutput, signal)).stdout.toString().trim();
     return { name, sha };
   }
@@ -1808,7 +1819,13 @@ export class GitManager {
   }
 
   /** 把镜像中已有的提交摘到当前 worktree；冲突时中止。 */
-  async cherryPickWorktree(workspace: Workspace, sha: string, signal?: AbortSignal): Promise<{ sha: string; pickedSha: string }> {
+  async cherryPickWorktree(
+    workspace: Workspace,
+    sha: string,
+    signal?: AbortSignal,
+    /** 追加 "(cherry picked from ...)" 到提交信息，便于审计来源。 */
+    appendSource = false,
+  ): Promise<{ sha: string; pickedSha: string }> {
     this.validateWorkspace(workspace);
     if (!shaPattern.test(sha)) throw new Error("cherry-pick requires a full commit SHA");
     const status = await this.getWorkspaceStatus(workspace, signal);
@@ -1819,7 +1836,11 @@ export class GitManager {
     );
     if (available.exitCode !== 0) throw new Error("cherry-pick commit is not available in the project mirror");
     try {
-      await this.run(workspace.path, [...this.nativeHistoryArgs(), "cherry-pick", sha], undefined, maxErrorOutput, signal, { timeoutMs: 60_000 });
+      await this.run(
+        workspace.path,
+        [...this.nativeHistoryArgs(), "cherry-pick", ...(appendSource ? ["-x"] : []), sha],
+        undefined, maxErrorOutput, signal, { timeoutMs: 60_000 },
+      );
     } catch (error) {
       await this.run(workspace.path, ["cherry-pick", "--abort"], undefined, maxErrorOutput, signal, {
         timeoutMs: 10_000, allowExitCodes: [0, 1, 128],
@@ -2049,30 +2070,7 @@ export class GitManager {
       throw new Error("Git commit log limit must be between 1 and 50");
     }
     if (requestedPath !== undefined) this.validateWorkspaceFilePath(requestedPath);
-    let start = "HEAD";
-    if (ref) {
-      if (shaPattern.test(ref)) {
-        await this.assertCommitVisible(workspace, ref, signal);
-        start = ref;
-      } else {
-        this.validateBranchName(ref.replace(/^origin\//, ""));
-        const candidates = ref.startsWith("origin/") ? [`refs/remotes/${ref}`] : ["refs/heads/" + ref, `refs/remotes/origin/${ref}`];
-        let resolved: string | undefined;
-        for (const candidate of candidates) {
-          const found = await this.run(
-            workspace.path, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`],
-            undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [1, 128] },
-          );
-          if (found.exitCode === 0 && shaPattern.test(found.stdout.toString().trim())) {
-            resolved = found.stdout.toString().trim();
-            break;
-          }
-        }
-        if (!resolved) throw new Error(`git log ref ${ref} does not exist locally or on origin`);
-        await this.assertCommitVisible(workspace, resolved, signal);
-        start = resolved;
-      }
-    }
+    const start = ref ? await this.resolveVisibleRef(workspace, ref, signal) : "HEAD";
     const args = [
       "log",
       `--max-count=${limit}`,
@@ -2254,6 +2252,30 @@ export class GitManager {
         "it may belong to another conversation in this project",
       );
     }
+  }
+
+  /** 把完整 SHA 或已知分支名解析为可见的完整 SHA，供 ref 类参数统一复用。 */
+  private async resolveVisibleRef(workspace: Workspace, ref: string, signal?: AbortSignal): Promise<string> {
+    if (shaPattern.test(ref)) {
+      await this.assertCommitVisible(workspace, ref, signal);
+      return ref;
+    }
+    this.validateBranchName(ref.replace(/^origin\//, ""));
+    const candidates = ref.startsWith("origin/")
+      ? [`refs/remotes/${ref}`]
+      : [`refs/heads/${ref}`, `refs/remotes/origin/${ref}`];
+    for (const candidate of candidates) {
+      const found = await this.run(
+        workspace.path, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`],
+        undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [1, 128] },
+      );
+      const sha = found.stdout.toString().trim();
+      if (found.exitCode === 0 && shaPattern.test(sha)) {
+        await this.assertCommitVisible(workspace, sha, signal);
+        return sha;
+      }
+    }
+    throw new Error(`ref ${ref} does not exist locally or on origin`);
   }
 
   async showCommit(

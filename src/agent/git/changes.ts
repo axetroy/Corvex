@@ -71,10 +71,14 @@ export function createGitChangesExtension(
       name: "git_cherry_pick",
       label: "Cherry-pick a commit",
       executionMode: "sequential",
-      description: "Apply one full commit SHA from this project's mirror onto the current worktree as a new commit. The worktree must be clean; conflicts abort automatically.",
-      promptSnippet: "git_cherry_pick: Apply one known commit to the current branch; conflicts are aborted.",
-      parameters: Type.Object({ sha: iidSha }),
-      execute: async (_id, params) => gitResult(git.cherryPick(params.sha)),
+      description: "Apply one full commit SHA from this project's mirror onto the current worktree as a new commit. The worktree must be clean; conflicts abort automatically. Set appendSource=true to add a '(cherry picked from ...)' line to the commit message for auditability.",
+      promptSnippet: "git_cherry_pick: Apply one known commit; appendSource=true records the source SHA in the message.",
+      parameters: Type.Object({
+        sha: iidSha,
+        // 可选：在提交信息末尾附加来源 SHA，便于追溯 picked commit 的原始来源。
+        appendSource: Type.Optional(Type.Boolean()),
+      }),
+      execute: async (_id, params) => gitResult(git.cherryPick(params.sha, params.appendSource)),
     });
     pi.registerTool({
       name: "git_revert",
