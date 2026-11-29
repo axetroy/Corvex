@@ -2124,19 +2124,18 @@ export class GitManager {
       throw new Error("Git commit lookup requires a full commit SHA");
     }
     if (requestedPath !== undefined) this.validateWorkspaceFilePath(requestedPath);
-    const ancestry = await this.run(
+    // 远端新提交（git_sync 之后）不一定从 pinned HEAD 可达，但仍在本项目镜像里。
+    // 只读展示不需要可达性约束；存在性检查即可，避免模型连远端提交都看不到。
+    const available = await this.run(
       workspace.path,
-      ["merge-base", "--is-ancestor", sha, workspace.headSha],
+      ["cat-file", "-e", `${sha}^{commit}`],
       undefined,
       maxErrorOutput,
       signal,
-      { timeoutMs: 10_000, allowExitCodes: [1] },
+      { timeoutMs: 10_000, allowExitCodes: [1, 128] },
     );
-    if (ancestry.exitCode !== 0) {
-      throw new Error(
-        `Commit ${sha.slice(0, 12)} is not reachable from the pinned revision ${workspace.headSha.slice(0, 12)}. ` +
-        "It may come from a merge request diff or a remote branch. Use get_merge_request_changes to read MR file patches, or git_pull then git_merge/git_rebase onto origin/<branch> first.",
-      );
+    if (available.exitCode !== 0) {
+      throw new Error(`Commit ${sha.slice(0, 12)} is not available in this project's local mirror`);
     }
     const result = await this.run(
       workspace.path,

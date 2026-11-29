@@ -1065,6 +1065,43 @@ describe("Git workflows", () => {
     expect(await manager.getConversationChangeDetails(7, conversationId)).toMatchObject({ files: [] });
   });
 
+  it("shows a commit that exists in the mirror but is not reachable from the pinned HEAD", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-git-show-remote-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(source);
+    await git(source, "init", "--initial-branch=main");
+    await git(source, "config", "user.name", "Upstream");
+    await git(source, "config", "user.email", "upstream@example.test");
+    await writeFile(join(source, "a.txt"), "base\n");
+    await git(source, "add", "a.txt");
+    await git(source, "commit", "-m", "base");
+    const baseSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["init", "--bare", bare]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+    await git(source, "commit", "--allow-empty", "-m", "remote advanced");
+    const remoteSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+
+    const mirror = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "--mirror", bare, mirror]);
+    await execFile("git", ["--git-dir", mirror, "remote", "set-url", "origin", "http://127.0.0.1:1/project.git"]);
+    const manager = new GitManager(root, "http://127.0.0.1:1");
+    await manager.initialize();
+    const conversationId = "1f2e3d4c-5b6a-7980-8a9b-0c1d2e3f4a5b";
+    const workspace = await manager.prepareConversationWorkspace(7, conversationId, "http://127.0.0.1:1/project.git", baseSha);
+
+    // 远端提交不在 pinned HEAD 的历史上，但对象已在镜像里，应当可读。
+    await expect(manager.showCommit(workspace, remoteSha)).resolves.toMatchObject({
+      sha: remoteSha,
+      output: expect.stringContaining("remote advanced"),
+    });
+    await expect(manager.showCommit(workspace, "a".repeat(40))).rejects.toThrow("not available");
+  }, 30_000);
+
   it("rebases without host git identity while preserving the original author", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-git-rebase-"));
     const root = join(directory, "storage");
