@@ -17,7 +17,7 @@ function baseConfig(): CorvexConfig {
       responseLanguage: "en", baseUrl: "", model: "", apiKey: "", requestTimeout: 1_000,
       sessionTimeout: 1_000, responseStallTimeout: 0, maxOutputTokens: 4_096, dailyTokenBudget: 0,
       webEnabled: false, webBlockedHosts: [], webSearchEnabled: false, webSearchMaxQueries: 5,
-      gitToolCallLimit: 40, autoCreateMergeRequest: false, reasoningEnabled: false, thinkingLevel: "medium",
+      gitToolCallLimit: 40, reasoningEnabled: false, thinkingLevel: "medium",
       taskMaxRounds: 0, taskMaxOutputTokens: 0, skillPaths: [], contextWindow: 131_072,
       maxInputTokens: 0, historyTokenBudget: 24_000, turnToolResultBytes: 256 << 10,
       compactionReserveTokens: 0, compactionKeepRecentTokens: 20_000, compactionTriggerPercent: 85,

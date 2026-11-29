@@ -46,7 +46,7 @@
 
 ### 2.3 绝不能放进 worktree（最大坑）
 
-- `saveConversationChanges()` 用 `git add -A --`（`manager.ts:709`），`getWorkspaceStatus` 用 `--untracked-files=all`（:1818-1837）——任何落在 worktree 的上传文件都会进入会话 ref，且可能被 `git_publish` 推到 GitLab 分支。
+- `saveConversationChanges()` 用 `git add -A --`（`manager.ts:709`），`getWorkspaceStatus` 用 `--untracked-files=all`（:1818-1837）——任何落在 worktree 的上传文件都会进入会话 ref，且可能被 `git_push` 推到远端分支。
 - 现有 `web_download` 把下载物写到 `.corvex/downloads/`（`web-download.ts:17,46-47`），已有这个隐患；上传功能不要复制。
 - 另外 worktree 有 TTL/LRU 淘汰（`conversation-runner.ts:625-659`），上传物放那里会随清理丢失。
 

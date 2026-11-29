@@ -208,7 +208,6 @@ export const settingGroups: readonly SettingGroup[] = [
     hintKey: "settingsGroupToolsHint",
     fields: [
       { key: "git_tool_call_limit", kind: "number", min: 0, max: 200, step: 5, labelKey: "settingsGitToolCallLimit", hintKey: "settingsGitToolCallLimitHint" },
-      { key: "auto_create_merge_request", kind: "boolean", defaultValue: true, labelKey: "settingsAutoCreateMr", hintKey: "settingsAutoCreateMrHint" },
       { key: "reasoning_enabled", kind: "boolean", defaultValue: true, labelKey: "settingsReasoningEnabled", hintKey: "settingsReasoningEnabledHint" },
       { key: "task_max_rounds", kind: "number", min: 0, max: 10_000, step: 10, labelKey: "settingsTaskMaxRounds", hintKey: "settingsTaskMaxRoundsHint" },
       { key: "task_max_output_tokens", kind: "number", min: 0, max: 100_000_000, step: 1000, unit: "token", labelKey: "settingsTaskMaxOutputTokens", hintKey: "settingsTaskMaxOutputTokensHint" },

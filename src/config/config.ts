@@ -75,8 +75,6 @@ export interface CorvexConfig {
     tinyfishApiKey: string;
     /** 每个对话轮次最多调用的 Git 工具次数；0 表示不限制。 */
     gitToolCallLimit: number;
-    /** 首次 publish 到功能分支后是否自动创建（或复用）合并请求。 */
-    autoCreateMergeRequest: boolean;
     /** 是否请求模型输出推理过程；不支持推理的模型会忽略或由运行时关闭。 */
     reasoningEnabled: boolean;
     /** 本轮使用的思考等级；用户可在输入框旁覆盖。 */
@@ -207,7 +205,6 @@ const defaults: CorvexConfig = {
     youApiKey: "",
     tinyfishApiKey: "",
     gitToolCallLimit: 40,
-    autoCreateMergeRequest: true,
     reasoningEnabled: true,
     thinkingLevel: "medium",
     taskMaxRounds: 0,
@@ -485,7 +482,6 @@ function parseConfig(raw: unknown): CorvexConfig {
       youApiKey: string(agent.you_api_key, defaults.agent.youApiKey),
       tinyfishApiKey: string(agent.tinyfish_api_key, defaults.agent.tinyfishApiKey),
       gitToolCallLimit: number(agent.git_tool_call_limit, defaults.agent.gitToolCallLimit),
-      autoCreateMergeRequest: boolean(agent.auto_create_merge_request, defaults.agent.autoCreateMergeRequest),
       thinkingLevel: parseThinkingLevel(agent.thinking_level) ?? defaults.agent.thinkingLevel,
       taskMaxRounds: number(agent.task_max_rounds, defaults.agent.taskMaxRounds),
       taskMaxOutputTokens: number(agent.task_max_output_tokens, defaults.agent.taskMaxOutputTokens),

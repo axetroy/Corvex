@@ -92,7 +92,6 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   // 子模块白名单与专用 token：默认只允许配置 GitLab 同源，第三方必须显式放行。
   { key: "agent_submodule_allowed_hosts", section: "agent", field: "submoduleAllowedHosts", type: "list", item: "path" },
   { key: "agent_submodule_host_tokens", section: "agent", field: "submoduleHostTokens", type: "string", maxLength: 20_000, allowEmpty: true },
-  { key: "auto_create_merge_request", section: "agent", field: "autoCreateMergeRequest", type: "boolean" },
   { key: "reasoning_enabled", section: "agent", field: "reasoningEnabled", type: "boolean" },
   { key: "task_max_rounds", section: "agent", field: "taskMaxRounds", type: "number", min: 0, max: 10_000 },
   { key: "task_max_output_tokens", section: "agent", field: "taskMaxOutputTokens", type: "number", min: 0, max: 100_000_000 },
