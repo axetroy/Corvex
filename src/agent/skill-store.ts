@@ -50,6 +50,8 @@ export interface SkillLockEntry {
   skillFile?: string;
   /** 用户填写的原始来源地址（owner/repo 等），无解析 URL 时用于回源。 */
   sourceValue?: string;
+  /** 模型侧安装的技能禁止声明固定命令；只有管理员可通过管理接口开启。 */
+  commandsDisabled?: boolean;
 }
 
 export interface SkillLockFile {
@@ -102,6 +104,8 @@ export interface SkillImportInput {
   token: string;
   selected: string[];
   overwrite: boolean;
+  /** 模型侧安装时强制禁用技能声明的 shell 命令。 */
+  disableCommands?: boolean;
 }
 
 export interface SkillImportResult {
@@ -517,8 +521,8 @@ export class SkillStore {
       createdAt: entry?.installedAt ?? updatedAt,
       updatedAt: entry?.updatedAt ?? updatedAt,
       status,
-      commands: parsed.commands ?? [],
-      commandsEnabled: parsed.commandsEnabled === true,
+      commands: entry?.commandsDisabled ? [] : parsed.commands ?? [],
+      commandsEnabled: entry?.commandsDisabled !== true && parsed.commandsEnabled === true,
       disableModelInvocation: parsed.disableModelInvocation === true,
       userInvocable: parsed.userInvocable !== false,
       skillFile: typeof entry?.skillFile === "string" && entry.skillFile ? entry.skillFile : "SKILL.md",
@@ -764,6 +768,7 @@ export class SkillStore {
             installedAt: existing?.installedAt ?? now,
             updatedAt: now,
             archive: archiveRelative.replace(/\\/g, "/"),
+            ...(input.disableCommands ? { commandsDisabled: true } : {}),
           };
           created.push(skill.name);
         }

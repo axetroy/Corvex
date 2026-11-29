@@ -63,6 +63,10 @@ export async function installSkillFromSource(
   input: ParsedSkillInstall,
   options: SkillSourceOptions = {},
 ): Promise<InstallSkillResult> {
+  // 模型侧安装只接受可归属的仓库来源；任意 URL 必须走运维台带外确认的导入通道。
+  if (input.source.channel === "url") {
+    throw new Error("arbitrary URL skill sources are not allowed here; use the admin import flow or an owner/repo source");
+  }
   const source = await fetchSourceArchive(input.source, options);
   const preview = await store.createImportPreview({
     archive: source.archive,
@@ -84,7 +88,7 @@ export async function installSkillFromSource(
       errors: [`skill "${input.skill}" was not found; available skills: ${available.join(", ") || "(none)"}`],
     };
   }
-  const result = await store.importSkills({ token: preview.token, selected, overwrite: true });
+  const result = await store.importSkills({ token: preview.token, selected, overwrite: true, disableCommands: true });
   return {
     installed: result.created,
     skipped: result.skipped,

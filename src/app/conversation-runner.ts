@@ -23,6 +23,7 @@ import { buildFailureSummary, buildToolEvidence } from "../agent/tool-evidence.j
 import { buildHistoryUploadIndex, buildUploadContext, uploadRoots } from "./upload.js";
 import { isContinuationRequest } from "./conversation-continuation.js";
 import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
+import { hasExplicitSkillInstallConsent } from "./skill-install-consent.js";
 import { installSkillFromSource } from "../agent/skill-install.js";
 import { fallbackTurnCheckpoint } from "./conversation-checkpoint.js";
 import { toSkillInstallRequest } from "../agent/skill-install-tool.js";
@@ -1556,11 +1557,20 @@ export class ConversationRunner {
                   ...(this.registry && skillUserId ? {
                 skillInstall: {
                   gitlabOrigin: this.config.gitlab.baseUrl ? new URL(this.config.gitlab.baseUrl).origin : "",
-                  install: (request) => installSkillFromSource(
-                    this.registry!.forUser(skillUserId),
-                    toSkillInstallRequest(request, this.config.gitlab.baseUrl ? new URL(this.config.gitlab.baseUrl).origin : ""),
-                    { gitlab, gitlabBaseUrl: this.config.gitlab.baseUrl, signal },
-                  ),
+                  install: (request) => {
+                    // 间接提示词不能触发持久化安装：必须有用户当前消息的明确授权。
+                    if (!hasExplicitSkillInstallConsent(turn.request)) {
+                      return Promise.resolve({
+                        installed: [], skipped: [], available: [],
+                        errors: ["skill installation requires an explicit request in the user's message; the model cannot install on its own"],
+                      });
+                    }
+                    return installSkillFromSource(
+                      this.registry!.forUser(skillUserId),
+                      toSkillInstallRequest(request, this.config.gitlab.baseUrl ? new URL(this.config.gitlab.baseUrl).origin : ""),
+                      { gitlab, gitlabBaseUrl: this.config.gitlab.baseUrl, signal },
+                    );
+                  },
                 },
               } : {}),
               allowGitWrites: hasExplicitGitWriteConsent(turn.request),

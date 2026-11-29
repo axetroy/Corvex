@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { classifySkillSource } from "../../src/agent/skill-install.js";
+import { classifySkillSource, installSkillFromSource } from "../../src/agent/skill-install.js";
+import type { SkillStore } from "../../src/agent/skill-store.js";
 
 /**
  * 安装意图与技能名由模型判断，不在服务端做关键字提取；
@@ -23,5 +24,14 @@ describe("skill source classification", () => {
   it("falls back to a generic ZIP URL", () => {
     expect(classifySkillSource("http://example.com/skills.zip"))
       .toEqual({ channel: "url", value: "http://example.com/skills.zip" });
+  });
+});
+
+describe("model-side skill install", () => {
+  it("rejects arbitrary ZIP URL sources before touching the network", async () => {
+    const store = { createImportPreview: () => { throw new Error("should not be reached"); } } as unknown as SkillStore;
+    await expect(installSkillFromSource(store, {
+      source: { channel: "url", value: "http://example.com/skills.zip" },
+    })).rejects.toThrow("arbitrary URL skill sources are not allowed");
   });
 });
