@@ -31,6 +31,7 @@ import { createDateTimeExtension } from "./extensions/datetime/index.js";
 import { timeoutAfter } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension, type SkillCommandCatalog, type SkillInstallToolOptions } from "./extensions/skill/index.js";
 import { createFollowupsExtension, type ParsedFollowups } from "./extensions/followups/index.js";
+import { createClaimVerificationExtension, type ClaimVerificationResult } from "./extensions/claim-verification/index.js";
 import { redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
@@ -358,6 +359,8 @@ export interface ModelRequest {
   onProgressDelta?: (progress: ConversationProgress) => void;
   /** 最终回答的建议块解析结果；扩展解析后回传，避免外层重复处理。 */
   onFollowupsParsed?: (result: ParsedFollowups, source: string) => void;
+  /** 未验证声明的校验结果；扩展自行累积工具证据后回传。 */
+  onClaimVerification?: (result: ClaimVerificationResult) => void;
   /** 无进展剩余时间；活动续期后剩余时间会重新变大。 */
   onDeadlineDelta?: (deadline: { id: string; limitMs: number; remainingMs: number }) => void;
   /** 会话条目与基线已落盘，形成可续跑点。 */
@@ -1008,6 +1011,17 @@ export class PiAgent {
               request.onFollowupsParsed?.(result, source);
             } catch (error) {
               console.warn("followups callback failed", { error: errorMessage(error) });
+            }
+          },
+        }),
+        // 高风险声明校验：扩展自己累积工具证据，只对最终回答回传未验证项。
+        createClaimVerificationExtension({
+          language: noticeLanguage,
+          onResult: (result) => {
+            try {
+              request.onClaimVerification?.(result);
+            } catch (error) {
+              console.warn("claim verification callback failed", { error: errorMessage(error) });
             }
           },
         }),

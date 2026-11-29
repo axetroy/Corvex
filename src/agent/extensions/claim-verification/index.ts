@@ -1,3 +1,6 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ResponseLanguage } from "../../../config/config.js";
+
 /**
  * 确定性声明校验：模型在最终回答里声称「已发布 / 已评论 / 已合并」时，
  * 用本轮真实工具调用记录核对，防止仅凭对话文本臆测自己做过的事。
@@ -30,13 +33,13 @@ const rules: readonly ClaimRule[] = [
   {
     kind: "merge",
     zh: [/已(?:经)?合并/, /合并(?:到|至|完成)/, /状态(?:是|为).*merged/i, /已合并到/],
-    en: [/\bI\s+(?:have\s+)?merged\b/i, /\b(?:we|the\s+system)\s+merged\b/i, /\bhas been merged\b/i, /\bmerged\s+(?:the\s+)?(?:MR|merge request)\b/i],
+    en: [/\bI\s+(?:have\s+)?(?:merged\b)/i, /\b(?:we|the\s+system)\s+merged\b/i, /\bhas been merged\b/i, /\bmerged\s+(?:the\s+)?(?:MR|merge request)\b/i],
     tools: ["merge_merge_request", "git_merge", "mergeMergeRequest", "merge"],
   },
   {
     kind: "approve",
     zh: [/已(?:经)?(?:批准|审批)/, /(?:批准|审批)(?:了|完成)/],
-    en: [/\bI\s+(?:have\s+)?approved\b/i, /\bhas been approved\b/i],
+    en: [/\bI\s+(?:have\s+)?(?:approved\b)/i, /\bhas been approved\b/i],
     tools: ["approve_merge_request", "approveMergeRequest", "approve"],
   },
   {
@@ -76,13 +79,13 @@ export interface ClaimVerificationResult {
 
 /**
  * 核对最终回答中的高风险声明。只有回答确实包含该动作表述、且本轮没有任何对应工具调用时才计入。
- * `verifiedActions` 允许调用方补充由系统代执行、未走 Pi 工具的动作（如自动创建 MR）。
+ * `verifiedActions` 允许调用方补充由系统代执行、未走 Pi 工具的动作。
  * `successfulTools` 用于「验证通过」类声明：必须有一次成功的工具调用才算支撑。
  */
 export function verifyAnswerClaims(
   answer: string,
   toolNames: readonly string[],
-  language: "en" | "zh-CN",
+  language: ResponseLanguage,
   verifiedActions: ReadonlySet<ClaimKind> = new Set(),
   successfulTools: ReadonlySet<string> = new Set(),
 ): ClaimVerificationResult {
@@ -116,4 +119,42 @@ export function verifyAnswerClaims(
       ? `检测到 ${unverified.map((kind) => labels[kind].zh).join("、")} 的声明，但本轮没有对应的工具调用记录；请以实际操作为准。`
       : `The answer claims ${unverified.map((kind) => labels[kind].en).join(", ")} but this turn has no matching tool call; treat it as unverified.`;
   return { unverified, detail };
+}
+
+export interface ClaimVerificationExtensionOptions {
+  language: ResponseLanguage;
+  verifiedActions?: ReadonlySet<ClaimKind>;
+  /** 只在检测到未验证声明时回调；外层负责把 detail 送进 UI 通道。 */
+  onResult?: (result: ClaimVerificationResult) => void;
+}
+
+/**
+ * 声明校验扩展：自己累积本轮真实工具调用与成功状态，在最终回答（无工具调用）上
+ * 完成判定，只把未验证结果回传，不让 Runner 重复扫描工具轨迹。
+ */
+export function createClaimVerificationExtension(options: ClaimVerificationExtensionOptions): (pi: ExtensionAPI) => void {
+  const toolNames = new Set<string>();
+  const successfulTools = new Set<string>();
+  return (pi) => {
+    pi.on("tool_execution_start", (event) => {
+      toolNames.add(event.toolName);
+    });
+    pi.on("tool_execution_end", (event) => {
+      toolNames.add(event.toolName);
+      if (!event.isError) successfulTools.add(event.toolName);
+    });
+    pi.on("message_end", (event) => {
+      if (event.message.role !== "assistant") return;
+      // 带工具调用的消息说明模型还会继续，不是最终答复。
+      if (event.message.content.some((part) => part.type === "toolCall")) return;
+      const answer = event.message.content
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("");
+      const result = verifyAnswerClaims(
+        answer, [...toolNames], options.language, options.verifiedActions, successfulTools,
+      );
+      if (result.unverified.length > 0) options.onResult?.(result);
+    });
+  };
 }

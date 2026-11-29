@@ -31,7 +31,7 @@ import { installSkillFromSource } from "../agent/skill-install.js";
 import { fallbackTurnCheckpoint } from "./conversation-checkpoint.js";
 import { toSkillInstallRequest } from "../agent/extensions/skill/index.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
-import { verifyAnswerClaims } from "../agent/claim-verification.js";
+import { verifyAnswerClaims, type ClaimVerificationResult } from "../agent/extensions/claim-verification/index.js";
 import { parseFollowups, type ParsedFollowups } from "../agent/extensions/followups/index.js";
 import { getConversationSystemPrompt, getConversationTitleSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
 import { buildGoalValidationRequest, parseGoalValidation, type GoalValidationResult } from "../agent/goal-validation.js";
@@ -1564,6 +1564,7 @@ export class ConversationRunner {
       // 建议块解析由 followups 扩展在最终回答上完成，这里只接收结果并核对来源。
       let followupsResult: ParsedFollowups | undefined;
       let followupsSource: string | undefined;
+      let claimResult: ClaimVerificationResult | undefined;
       const toolEvidence = buildToolEvidence(this.store.getToolEvidence(historyTurnIds));
       const currentUploads = this.store.getTurnUploads(turn.turnId);
       const uploadContext = buildUploadContext(currentUploads, this.config.storage.root, language);
@@ -1790,6 +1791,9 @@ export class ConversationRunner {
                 followupsResult = result;
                 followupsSource = source;
               },
+              onClaimVerification: (result) => {
+                claimResult = result;
+              },
               onExecStart: (execId, stop) => this.execStops.set(execId, { turnId: turn.turnId, stop }),
               onExecEnd: (execId) => this.execStops.delete(execId),
               onExecDelta: (delta) => this.publishStream(turn.turnId, { type: "exec", ...delta }),
@@ -1852,7 +1856,7 @@ export class ConversationRunner {
       const successfulTools = toolEntries
         .filter((entry) => entry.status === "succeeded")
         .map((entry) => entry.name);
-      const claim = verifyAnswerClaims(answer.content, turnTools, language, new Set(), new Set(successfulTools));
+      const claim = claimResult ?? verifyAnswerClaims(answer.content, turnTools, language, new Set(), new Set(successfulTools));
       if (claim.unverified.length > 0) {
         this.publishStream(turn.turnId, {
           type: "context",
