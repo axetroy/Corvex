@@ -1,18 +1,44 @@
 import { describe, expect, it } from "vitest";
-import { buildToolCatalogSection, diffToolNames, fingerprintToolNames } from "../../src/agent/tool-catalog.js";
+import {
+  buildToolCatalogSection,
+  collectToolCatalogEntries,
+  diffToolCatalog,
+  fingerprintToolCatalog,
+} from "../../src/agent/tool-catalog.js";
 
 describe("tool catalog", () => {
-  it("fingerprints the actual active tool set independent of order", () => {
-    const a = fingerprintToolNames(["git_push", "git_status", "read_file"]);
-    expect(fingerprintToolNames(["read_file", "git_push", "git_status"])).toBe(a);
-    expect(fingerprintToolNames(["git_push", "git_status"])).not.toBe(a);
+  it("fingerprints both names and descriptions, independent of order", () => {
+    const entries = collectToolCatalogEntries(
+      ["git_push", "git_status"],
+      [
+        { name: "git_push", description: "Push commits" },
+        { name: "git_status", description: "Show status" },
+      ],
+    );
+    const fp = fingerprintToolCatalog(entries);
+    expect(fingerprintToolCatalog([...entries].reverse())).toBe(fp);
+    expect(fingerprintToolCatalog(entries.map((entry) => (
+      entry.name === "git_push" ? { ...entry, description: "Push to a remote branch" } : entry
+    )))).not.toBe(fp);
+    expect(fingerprintToolCatalog(entries.slice(1))).not.toBe(fp);
   });
 
-  it("diffs added and removed tools", () => {
-    expect(diffToolNames(
-      ["git_push_branch", "git_publish", "git_status"],
-      ["git_push", "git_status"],
-    )).toEqual({ added: ["git_push"], removed: ["git_publish", "git_push_branch"] });
+  it("diffs added, removed and description-only changes", () => {
+    expect(diffToolCatalog(
+      [
+        { name: "git_push_branch", description: "Push" },
+        { name: "git_publish", description: "Publish" },
+        { name: "git_status", description: "Old status" },
+      ],
+      [
+        { name: "git_push", description: "Push" },
+        { name: "git_status", description: "New status" },
+      ],
+    )).toEqual({
+      added: ["git_push"],
+      removed: ["git_publish", "git_push_branch"],
+      changed: ["git_status"],
+    });
   });
 
   it("lists the tools actually passed in, not a hardcoded catalog", () => {

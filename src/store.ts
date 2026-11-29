@@ -637,28 +637,40 @@ export class AppStore {
     ).run(conversationId, entries, new Date().toISOString());
   }
 
-  /** 读取会话上次运行时记录的工具集；旧库没有记录时返回 undefined。 */
-  conversationToolCatalog(conversationId: string): { fingerprint: string; names: string[] } | undefined {
+  /** 读取会话上次运行时记录的工具目录；兼容早期只存工具名的版本。 */
+  conversationToolCatalog(conversationId: string): { fingerprint: string; tools: Array<{ name: string; description: string }> } | undefined {
     const row = this.db.prepare(
       "SELECT tool_fingerprint, tool_names FROM conversation_sessions WHERE conversation_id=?",
     ).get(conversationId) as { tool_fingerprint: string | null; tool_names: string | null } | undefined;
     if (!row?.tool_fingerprint || !row.tool_names) return undefined;
     try {
-      const names: unknown = JSON.parse(row.tool_names);
-      if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) return undefined;
-      return { fingerprint: row.tool_fingerprint, names: names as string[] };
+      const parsed: unknown = JSON.parse(row.tool_names);
+      if (!Array.isArray(parsed)) return undefined;
+      const tools = parsed.flatMap((item): Array<{ name: string; description: string }> => {
+        if (typeof item === "string") return [{ name: item, description: "" }];
+        if (item && typeof item === "object" && typeof (item as { name?: unknown }).name === "string") {
+          const entry = item as { name: string; description?: unknown };
+          return [{ name: entry.name, description: typeof entry.description === "string" ? entry.description : "" }];
+        }
+        return [];
+      });
+      return tools.length > 0 ? { fingerprint: row.tool_fingerprint, tools } : undefined;
     } catch {
       return undefined;
     }
   }
 
-  /** 记录会话本次运行时看到的工具集，供下轮比对。 */
-  saveConversationToolCatalog(conversationId: string, fingerprint: string, names: readonly string[]): void {
+  /** 记录会话本次运行时看到的工具目录（名称 + 描述），供下轮比对。 */
+  saveConversationToolCatalog(
+    conversationId: string,
+    fingerprint: string,
+    tools: readonly { name: string; description: string }[],
+  ): void {
     this.db.prepare(
       `INSERT INTO conversation_sessions (conversation_id,entries,updated_at,tool_fingerprint,tool_names)
        VALUES (?,?,?,?,?)
        ON CONFLICT(conversation_id) DO UPDATE SET tool_fingerprint=excluded.tool_fingerprint, tool_names=excluded.tool_names`,
-    ).run(conversationId, "", new Date().toISOString(), fingerprint, JSON.stringify(names));
+    ).run(conversationId, "", new Date().toISOString(), fingerprint, JSON.stringify(tools));
   }
 
   /** 删除会话的持久化 Pi 会话条目；对话删除时由 ON DELETE CASCADE 兜底。 */

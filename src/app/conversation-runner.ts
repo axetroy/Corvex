@@ -5,7 +5,7 @@ import type { CorvexConfig } from "../config/config.js";
 import { errorMessage } from "../errors.js";
 import { applyActiveModel } from "../config/settings.js";
 import { conversationCapabilities, isTransientContextNotice, normalizeConversationTitle } from "../model.js";
-import { fingerprintToolNames } from "../agent/tool-catalog.js";
+import { fingerprintToolCatalog } from "../agent/tool-catalog.js";
 import type { Conversation, ConversationFollowUp, ConversationProcessEntry, ConversationSkill, ConversationStreamEvent, ConversationTurnContext, ConversationTurnStatus, ResponseLanguage } from "../model.js";
 import type { AppStore } from "../store.js";
 import { traceExecutionStep } from "../execution.js";
@@ -1533,23 +1533,24 @@ export class ConversationRunner {
             {
               taskType: "conversation",
               responseLanguage: language,
-              // 工具名取本轮真实活跃集合，避免硬编码清单与配置开关脱节。
+              // 工具名与描述都取本轮真实注册结果；描述变化也算工具更新。
               toolCatalogHooks: {
-                load: () => this.store.conversationToolCatalog(turn.conversationId)?.names,
-                save: (names) => this.store.saveConversationToolCatalog(
-                  turn.conversationId, fingerprintToolNames(names), names,
+                load: () => this.store.conversationToolCatalog(turn.conversationId)?.tools,
+                save: (entries) => this.store.saveConversationToolCatalog(
+                  turn.conversationId, fingerprintToolCatalog(entries), entries,
                 ),
-                onChange: ({ added, removed }) => {
+                onChange: ({ added, removed, changed }) => {
                   const parts: string[] = [];
                   if (added.length) parts.push(`+${added.join(", ")}`);
                   if (removed.length) parts.push(`-${removed.join(", ")}`);
+                  if (changed.length) parts.push(`~${changed.join(", ")}`);
                   this.publishStream(turn.turnId, {
                     type: "context",
                     context: {
                       id: `tool-catalog-${turn.turnId}`,
                       text: language === "zh-CN"
-                        ? `工具集已更新：${parts.join("；")}。本轮起按最新工具目录执行，历史对话保留不变。`
-                        : `Tool set updated: ${parts.join("; ")}. This turn uses the current catalog; earlier messages are unchanged.`,
+                        ? `工具集已更新（新增 + / 移除 - / 描述变化 ~）：${parts.join("；")}。本轮起按最新工具目录执行，历史对话保留不变。`
+                        : `Tool catalog updated (added + / removed - / description changed ~): ${parts.join("; ")}. This turn uses the current catalog; earlier messages are unchanged.`,
                     },
                   });
                 },
