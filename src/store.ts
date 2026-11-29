@@ -79,6 +79,19 @@ import {
   type TraceScope,
 } from "./model.js";
 
+/**
+ * 每日模型 token 预算耗尽：带统一标记，让生成层与轮次终态识别为
+ * `budget_exhausted`，而不是普通失败（外部写入状态仍按可续跑点保存）。
+ */
+export class ModelBudgetExceededError extends Error {
+  readonly budgetExhausted = true;
+
+  constructor(dailyLimit: number) {
+    super(`daily model token budget of ${dailyLimit} tokens would be exceeded`);
+    this.name = "ModelBudgetExceededError";
+  }
+}
+
 /** 保留策略裁剪掉的会话摘要；调用方据此逐个触发会话删除 hook 与资源清理。 */
 export interface PrunedConversation {
   conversationId: string;
@@ -1016,6 +1029,9 @@ export class AppStore {
           .prepare(`DELETE FROM conversation_goals WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
+          .prepare(`DELETE FROM conversation_push_compensations WHERE conversation_id IN (${placeholders})`)
+          .run(...ids);
+        this.db
           .prepare(`DELETE FROM conversation_followups WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
@@ -1054,7 +1070,7 @@ export class AppStore {
         )
         .run(tokens, day, tokens, dailyLimit);
       if (result.changes !== 1) {
-        throw new Error(`daily model token budget of ${dailyLimit} tokens would be exceeded`);
+        throw new ModelBudgetExceededError(dailyLimit);
       }
     });
     return day;
@@ -2702,6 +2718,7 @@ export class AppStore {
       this.db.prepare("DELETE FROM conversation_sessions WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_plans WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_goals WHERE conversation_id=?").run(conversationId);
+      this.db.prepare("DELETE FROM conversation_push_compensations WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_turns WHERE conversation_id=?").run(conversationId);
       return this.db.prepare("DELETE FROM conversations WHERE id=?").run(conversationId).changes === 1;
     });
@@ -3349,6 +3366,32 @@ export class AppStore {
     ).run(conversationId, JSON.stringify(clean), new Date().toISOString());
   }
 
+  /** 记录一次 push 后状态推进失败，供后续轮次补偿重试。 */
+  savePushCompensation(context: { conversationId: string; projectId: number; sha: string; branch: string }): void {
+    this.db.prepare(
+      `INSERT INTO conversation_push_compensations (conversation_id,project_id,sha,branch,attempts,created_at)
+       VALUES (?,?,?,?,0,?)`,
+    ).run(context.conversationId, context.projectId, context.sha, context.branch, new Date().toISOString());
+  }
+
+  listPushCompensations(): Array<{ id: number; conversationId: string; projectId: number; sha: string; branch: string; attempts: number }> {
+    const rows = this.db.prepare(
+      "SELECT id,conversation_id,project_id,sha,branch,attempts FROM conversation_push_compensations ORDER BY id ASC",
+    ).all() as Array<{ id: number; conversation_id: string; project_id: number; sha: string; branch: string; attempts: number }>;
+    return rows.map((row) => ({
+      id: row.id, conversationId: row.conversation_id, projectId: row.project_id,
+      sha: row.sha, branch: row.branch, attempts: row.attempts,
+    }));
+  }
+
+  deletePushCompensation(id: number): void {
+    this.db.prepare("DELETE FROM conversation_push_compensations WHERE id=?").run(id);
+  }
+
+  markPushCompensationAttempt(id: number): void {
+    this.db.prepare("UPDATE conversation_push_compensations SET attempts=attempts+1 WHERE id=?").run(id);
+  }
+
   /** 用户选择的思考等级；未选择时返回 undefined，由调用方回退到默认。 */
   getUserThinkingLevel(userId: string): ThinkingLevel | undefined {
     const row = this.db.prepare(
@@ -3801,6 +3844,12 @@ export class AppStore {
       CREATE TABLE IF NOT EXISTS conversation_goals (
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
         criteria TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS conversation_push_compensations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id TEXT NOT NULL, project_id INTEGER NOT NULL,
+        sha TEXT NOT NULL, branch TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS provider_models (
         id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,

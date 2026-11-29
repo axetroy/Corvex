@@ -133,7 +133,8 @@ export class ConversationRunner {
       try {
         this.store.setConversationBaseSha(context.conversationId, context.sha, context.branch);
       } catch (error) {
-        console.warn("advance conversation base SHA failed", {
+        this.store.savePushCompensation(context);
+        console.warn("advance conversation base SHA failed; queued for compensation", {
           turnId: context.turnId, error: errorMessage(error),
         });
       }
@@ -141,7 +142,8 @@ export class ConversationRunner {
       try {
         await this.repo.clearConversationChangesRef(context.projectId, context.conversationId, undefined);
       } catch (error) {
-        console.warn("clear conversation changes ref failed", {
+        this.store.savePushCompensation(context);
+        console.warn("clear conversation changes ref failed; queued for compensation", {
           turnId: context.turnId, error: errorMessage(error),
         });
       }
@@ -201,6 +203,25 @@ export class ConversationRunner {
     this.repo.reconfigureGitLab(baseUrl);
   }
 
+  /** 重试 push 成功后未落库的会话状态推进，最多三次；成功即清除补偿项。 */
+  async retryPushCompensations(): Promise<void> {
+    for (const item of this.store.listPushCompensations()) {
+      if (item.attempts >= 3) {
+        this.store.deletePushCompensation(item.id);
+        console.error("push state compensation gave up after three attempts", { id: item.id });
+        continue;
+      }
+      try {
+        this.store.setConversationBaseSha(item.conversationId, item.sha, item.branch);
+        await this.repo.clearConversationChangesRef(item.projectId, item.conversationId, undefined);
+        this.store.deletePushCompensation(item.id);
+      } catch (error) {
+        this.store.markPushCompensationAttempt(item.id);
+        console.warn("push state compensation failed", { id: item.id, error: errorMessage(error) });
+      }
+    }
+  }
+
   /** 领取并执行一轮对话；轮次已被领取或不存在时返回 false。 */
   async runTurn(
     turnId: string,
@@ -212,6 +233,10 @@ export class ConversationRunner {
     // 关闭期间恢复的排队轮次可能带着已经 aborted 的信号；此时不能领取，
     // 否则监听器不会触发，轮次仍会准备 worktree 甚至执行外部写入。
     if (signal.aborted) return false;
+    // 上次 push 后的状态推进若失败，先补偿再执行本轮，避免基于旧基线工作。
+    void this.retryPushCompensations().catch((error: unknown) => {
+      console.warn("push state compensation could not run", { error: errorMessage(error) });
+    });
     const turn = this.store.claimConversationTurn(turnId);
     if (!turn) return false;
     const controller = new AbortController();

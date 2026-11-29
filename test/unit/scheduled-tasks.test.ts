@@ -17,6 +17,7 @@ describe("ScheduledTasksScheduler", () => {
   async function makeScheduler(options: {
     now: () => number;
     clientForUser: (userId: string) => Promise<GitLabClient | undefined>;
+    replayMissed?: boolean;
   }) {
     const realStore = await AppStore.open(":memory:");
     store = realStore;
@@ -29,6 +30,7 @@ describe("ScheduledTasksScheduler", () => {
     realStore.finishConversationTurn(created.turnId, "owner answer", "test-model");
     const config = {
       agent: { responseLanguage: "en" },
+      scheduler: { replayMissed: options.replayMissed ?? false },
     } as unknown as CorvexConfig;
     const runTurn = vi.fn(async () => true);
     const conversations = { runTurn } as unknown as ConversationRunner;
@@ -143,5 +145,30 @@ describe("ScheduledTasksScheduler", () => {
     expect(s.getScheduledTask(task.id)!.nextRunAt).not.toBe("2026-11-27T09:00:00.000Z");
     scheduler.tick();
     expect(runTurn).not.toHaveBeenCalled();
+  });
+
+  it("marks missed once tasks by default and replays them when enabled", async () => {
+    const nowMs = dueAt() + 60_000;
+    const past = "2026-11-27T09:00:00.000Z";
+    const defaultRun = await makeScheduler({ now: () => nowMs, clientForUser: async () => fakeClient() });
+    const missed = defaultRun.store.createScheduledTask({
+      ownerUserId: "u1", conversationId: defaultRun.created.conversationId, prompt: "old job",
+      kind: "once", cron: "", runAt: past, nextRunAt: past, expiresAt: "",
+    });
+    defaultRun.scheduler.recover();
+    expect(defaultRun.store.getScheduledTask(missed.id)).toMatchObject({ status: "done", lastStatus: "missed" });
+    expect(defaultRun.runTurn).not.toHaveBeenCalled();
+
+    const replayRun = await makeScheduler({
+      now: () => nowMs, clientForUser: async () => fakeClient(), replayMissed: true,
+    });
+    const replayed = replayRun.store.createScheduledTask({
+      ownerUserId: "u1", conversationId: replayRun.created.conversationId, prompt: "old job",
+      kind: "once", cron: "", runAt: past, nextRunAt: past, expiresAt: "",
+    });
+    replayRun.scheduler.recover();
+    expect(replayRun.store.getScheduledTask(replayed.id)?.status).toBe("active");
+    replayRun.scheduler.tick();
+    await vi.waitFor(() => expect(replayRun.runTurn).toHaveBeenCalledTimes(1));
   });
 });

@@ -1531,4 +1531,19 @@ describe("fork conversation state", () => {
     expect(local.getConversationGoal(created.conversationId)).toEqual([]);
     local.close();
   });
+
+  it("queues and clears push state compensations", async () => {
+    const local = await AppStore.open(":memory:");
+    local.savePushCompensation({
+      conversationId: "c1", projectId: 7, sha: "a".repeat(40), branch: "main",
+    });
+    const list = local.listPushCompensations();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ conversationId: "c1", attempts: 0 });
+    local.markPushCompensationAttempt(list[0]!.id);
+    expect(local.listPushCompensations()[0]?.attempts).toBe(1);
+    local.deletePushCompensation(list[0]!.id);
+    expect(local.listPushCompensations()).toEqual([]);
+    local.close();
+  });
 });

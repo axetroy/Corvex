@@ -16,11 +16,8 @@
 
 - 会话 entries 绑定 pinned SHA：publish 推进 `baseSha` 后把旧工具结果标记为过期或丢弃，避免基于陈旧文件状态决策（`src/agent/pi.ts:678-683`）。
 - 自适应压缩阈值样本持久化到 SQLite；会话条目超过 4 MiB 时分片或提升上限，并记录可见的上下文边界事件。
-- 日预算耗尽优雅降级：返回专门错误码并以 `budget_exhausted` 收尾，而不是普通 `failed`（`src/store.ts:1036-1053`）。
-- `list_turns` / `get_turn` 增加只读查询配额，避免成为死循环的合法通道（`src/agent/turn-tools.ts`）。
 - 新增结构化 `progress` / `deadline` / `checkpoint` SSE 事件，UI 头部展示轮次、预算剩余与剩余时间（`src/model.ts`、`src/app/ui/components/ConversationTimeline.tsx`）。
-- `gitAfterPush` 状态推进失败改为可重试的后台补偿任务；统一配置校验与运维台数值上限。
-- 定时任务错过触发可选择补跑（`src/app/scheduled-tasks.ts`）。
+- 统一其余配置项的校验与运维台数值上限（`agent.session_timeout` 已统一）。
 
 ## GitLab Webhook 驱动的事件（延期）
 

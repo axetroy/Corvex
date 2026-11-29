@@ -54,6 +54,7 @@ Each user's access token is encrypted in SQLite and used for that user's console
 | `storage.conversation_workspace_ttl_minutes` | `60` | 1–14400 | Idle time after which a conversation worktree may be released. |
 | `storage.conversation_workspace_max` | `8` | 1–200 | Maximum number of cached conversation worktrees (least-recently-used first). |
 | `storage.conversation_workspace_max_mb` | `2048` | 64–20480 | Size limit for one conversation worktree (MiB). After a turn that ran commands, Corvex scans the worktree and warns if it exceeds the limit; files are never deleted automatically. |
+| `scheduler.replay_missed` | `false` | Boolean | Replay one-off scheduled tasks whose trigger was missed during downtime; by default they are marked `missed` instead. |
 
 Corvex creates the database parent directory, mirror directory, and workspace directory at startup. The process must have write access. Back up the database and Git storage separately. Worktree eviction never touches a conversation with a queued or running turn; an evicted idle worktree is rebuilt on the next turn.
 

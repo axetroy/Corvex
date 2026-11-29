@@ -51,7 +51,8 @@ export function isBudgetExhaustedError(value: unknown): value is BudgetExhausted
   let current: unknown = value;
   const seen = new Set<unknown>();
   while (current instanceof Error && !seen.has(current)) {
-    if (current instanceof BudgetExhaustedError) return true;
+    if (current instanceof BudgetExhaustedError ||
+      (current as Error & { budgetExhausted?: boolean }).budgetExhausted === true) return true;
     seen.add(current);
     current = current.cause;
   }

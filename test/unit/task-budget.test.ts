@@ -7,6 +7,7 @@ import {
   observeTaskBudget,
   wrapUpNotice,
 } from "../../src/agent/task-budget.js";
+import { ModelBudgetExceededError } from "../../src/store.js";
 
 describe("task budget", () => {
   it("wraps up at the round ceiling and only once", () => {
@@ -61,6 +62,12 @@ describe("task budget", () => {
     expect(isBudgetExhaustedError(error)).toBe(true);
     expect(isBudgetExhaustedError(new Error("wrapped", { cause: error }))).toBe(true);
     expect(isBudgetExhaustedError(new Error("unrelated"))).toBe(false);
+  });
+
+  it("recognizes a daily model budget error as exhausted through the cause chain", () => {
+    const error = new ModelBudgetExceededError(1_000);
+    expect(isBudgetExhaustedError(error)).toBe(true);
+    expect(isBudgetExhaustedError(new Error("wrapped", { cause: error }))).toBe(true);
   });
 
   it("localizes the notice", () => {

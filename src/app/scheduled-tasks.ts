@@ -41,15 +41,20 @@ export class ScheduledTasksScheduler {
     const nowIso = new Date(nowMs).toISOString();
     for (const task of this.ctx.store.dueScheduledTasks(nowIso)) {
       if (task.kind === "once") {
-        // 错过的触发不补跑：留一条 missed 记录并置为完成，避免任务永远停在 active + 哨兵时间。
-        this.ctx.store.completeScheduledTask({
-          id: task.id,
-          status: "missed",
-          turnId: "",
-          error: "missed trigger was not replayed",
-          finish: true,
-          finishedAt: nowIso,
-        });
+        if (!this.ctx.config.scheduler?.replayMissed) {
+          // 默认不补跑：留一条 missed 记录并置为完成，避免任务永远停在 active + 哨兵时间。
+          this.ctx.store.completeScheduledTask({
+            id: task.id,
+            status: "missed",
+            turnId: "",
+            error: "missed trigger was not replayed",
+            finish: true,
+            finishedAt: nowIso,
+          });
+        } else {
+          // 显式开启补跑：把触发时间推到当前，下一 tick 真正执行一次。
+          this.ctx.store.claimDueScheduledTask(task.id, task.nextRunAt, nowIso);
+        }
         continue;
       }
       // 循环任务跳到 cron 推导的下一个未来时刻。

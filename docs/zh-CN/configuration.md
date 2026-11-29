@@ -53,6 +53,7 @@ OAuth Application 的三个字段由安装页写入 SQLite，必须与客户端 
 | `storage.conversation_workspace_ttl_minutes` | `60` | 1–14400 | 空闲对话 worktree 的存活时间（分钟）。 |
 | `storage.conversation_workspace_max` | `8` | 1–200 | 同时缓存的对话 worktree 数量上限（按最近使用淘汰）。 |
 | `storage.conversation_workspace_max_mb` | `2048` | 64–20480 | 单个会话 worktree 的容量上限（MiB）。执行过命令的轮次结束后会扫描目录，超限只警告记录，绝不自动删除文件。 |
+| `scheduler.replay_missed` | `false` | 布尔 | 停机期间错过触发的单次计划任务是否补跑；默认标记为 `missed` 而不执行。 |
 
 启动时 Corvex 会创建数据库父目录、镜像目录和工作区目录；运行进程必须拥有写权限。每个对话常驻一个 worktree 并跨轮复用，空闲后按 TTL 与数量上限淘汰；文件改动另持久化到项目镜像的 `refs/conversations/<id>`，因此 worktree 被清理后重建仍会恢复。淘汰与清理不会触碰仍有排队或运行中轮次的对话。数据库和 Git 存储需要分别备份。
 

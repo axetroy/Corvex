@@ -38,6 +38,10 @@ export interface CorvexConfig {
     /** 单个 worktree 目录的大小上限（MiB）；超限只警告记录，不自动删除。 */
     conversationWorkspaceMaxMb: number;
   };
+  scheduler: {
+    /** 启动时是否补跑停机期间错过的单次任务；默认不补跑，由运维显式开启。 */
+    replayMissed: boolean;
+  };
   agent: {
     responseLanguage: ResponseLanguage;
     baseUrl: string;
@@ -193,6 +197,7 @@ const defaults: CorvexConfig = {
     oauthRedirectUri: "",
   },
   storage: { root: "", database: "", retentionDays: 90, auditRetentionDays: 365, conversationWorkspaceTtlMinutes: 60, conversationWorkspaceMax: 8, conversationWorkspaceMaxMb: 2048 },
+  scheduler: { replayMissed: false },
   agent: {
     responseLanguage: "en",
     baseUrl: "https://api.openai.com/v1",
@@ -418,6 +423,7 @@ function parseConfig(raw: unknown): CorvexConfig {
   const server = object(root.server, "server");
   const gitlab = object(root.gitlab, "gitlab");
   const storage = object(root.storage, "storage");
+  const scheduler = object(root.scheduler, "scheduler");
   const agent = object(root.agent, "agent");
   return {
     server: {
@@ -460,6 +466,9 @@ function parseConfig(raw: unknown): CorvexConfig {
         storage.conversation_workspace_max_mb,
         defaults.storage.conversationWorkspaceMaxMb,
       ),
+    },
+    scheduler: {
+      replayMissed: boolean(scheduler.replay_missed, defaults.scheduler.replayMissed),
     },
     agent: {
       responseLanguage: responseLanguage(agent.response_language, defaults.agent.responseLanguage),
@@ -700,7 +709,9 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
       (config.agent.overflowRetryAttempts < 0 || config.agent.overflowRetryAttempts > 3)) {
       problems.push("agent.overflow_retry_attempts must be between 0 and 3");
     }
-    if (config.agent.sessionTimeout <= 0) problems.push("agent.session_timeout must be positive");
+    if (config.agent.sessionTimeout <= 0 || config.agent.sessionTimeout > 86_400_000) {
+      problems.push("agent.session_timeout must be between 1ms and 1 day");
+    }
     if (config.agent.sessionMaxWallTime !== undefined &&
       (config.agent.sessionMaxWallTime < 0 || config.agent.sessionMaxWallTime > 7 * 86_400_000)) {
       problems.push("agent.session_max_wall_time must be between 0 and 7 days");
