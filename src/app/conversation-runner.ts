@@ -32,7 +32,7 @@ import { fallbackTurnCheckpoint } from "./conversation-checkpoint.js";
 import { toSkillInstallRequest } from "../agent/extensions/skill/index.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims } from "../agent/claim-verification.js";
-import { parseFollowups } from "../agent/followups.js";
+import { parseFollowups, type ParsedFollowups } from "../agent/extensions/followups/index.js";
 import { getConversationSystemPrompt, getConversationTitleSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
 import { buildGoalValidationRequest, parseGoalValidation, type GoalValidationResult } from "../agent/goal-validation.js";
 import { builtinSubagents, type SubagentHooks } from "../agent/extensions/subagent/index.js";
@@ -1561,6 +1561,9 @@ export class ConversationRunner {
         .filter((message) => message.role === "assistant" && message.turnId)
         .map((message) => message.turnId!)
         .slice(-10);
+      // 建议块解析由 followups 扩展在最终回答上完成，这里只接收结果并核对来源。
+      let followupsResult: ParsedFollowups | undefined;
+      let followupsSource: string | undefined;
       const toolEvidence = buildToolEvidence(this.store.getToolEvidence(historyTurnIds));
       const currentUploads = this.store.getTurnUploads(turn.turnId);
       const uploadContext = buildUploadContext(currentUploads, this.config.storage.root, language);
@@ -1783,6 +1786,10 @@ export class ConversationRunner {
               onProgressDelta: (progress) => this.publishStream(turn.turnId, { type: "progress", progress }),
               onDeadlineDelta: (deadline) => this.publishStream(turn.turnId, { type: "deadline", deadline }),
               onCheckpointDelta: (checkpoint) => this.publishStream(turn.turnId, { type: "checkpoint", checkpoint }),
+              onFollowupsParsed: (result, source) => {
+                followupsResult = result;
+                followupsSource = source;
+              },
               onExecStart: (execId, stop) => this.execStops.set(execId, { turnId: turn.turnId, stop }),
               onExecEnd: (execId) => this.execStops.delete(execId),
               onExecDelta: (delta) => this.publishStream(turn.turnId, { type: "exec", ...delta }),
@@ -1873,9 +1880,11 @@ export class ConversationRunner {
       if (!await this.persistChanges(workspace, turn.conversationId, turn.turnId, signal)) {
         throw new Error("conversation changes could not be saved to the session ref");
       }
-      const parsed = this.config.agent.followupsEnabled
-        ? parseFollowups(answer.content, this.config.agent.followupsCount)
-        : { content: answer.content, suggestions: [] };
+      const parsed = followupsResult && followupsSource === answer.content
+        ? followupsResult
+        : this.config.agent.followupsEnabled
+          ? parseFollowups(answer.content, this.config.agent.followupsCount)
+          : { content: answer.content, suggestions: [] };
       if (validation && !validation.passed) {
         parsed.content = `${language === "zh-CN" ? "【独立验收未通过】" : "[Independent validation failed]"} ${validation.reason}\n\n${parsed.content}`;
       }

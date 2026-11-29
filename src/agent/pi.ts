@@ -30,6 +30,7 @@ import { createTaskObserveExtension } from "./extensions/task-observe/index.js";
 import { createDateTimeExtension } from "./extensions/datetime/index.js";
 import { timeoutAfter } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension, type SkillCommandCatalog, type SkillInstallToolOptions } from "./extensions/skill/index.js";
+import { createFollowupsExtension, type ParsedFollowups } from "./extensions/followups/index.js";
 import { redactSensitiveText } from "../redact.js";
 import { readProjectGuidance } from "./project-guidance.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
@@ -355,6 +356,8 @@ export interface ModelRequest {
   onContextDelta?: (context: ConversationStreamContext) => void;
   /** 长任务进度快照；同一 id 的后续事件替换前面的展示。 */
   onProgressDelta?: (progress: ConversationProgress) => void;
+  /** 最终回答的建议块解析结果；扩展解析后回传，避免外层重复处理。 */
+  onFollowupsParsed?: (result: ParsedFollowups, source: string) => void;
   /** 无进展剩余时间；活动续期后剩余时间会重新变大。 */
   onDeadlineDelta?: (deadline: { id: string; limitMs: number; remainingMs: number }) => void;
   /** 会话条目与基线已落盘，形成可续跑点。 */
@@ -996,6 +999,18 @@ export class PiAgent {
           ...(execOptions && request.skillCommandCatalog && request.skillCommandCatalog.available().length > 0
             ? { command: { options: execOptions, catalog: request.skillCommandCatalog } }
             : {}),
+        }),
+        // 最终回答的建议块由扩展解析后回传，Runner 不再自己扫描正文。
+        createFollowupsExtension({
+          enabled: config.agent.followupsEnabled,
+          count: config.agent.followupsCount,
+          onParsed: (result, source) => {
+            try {
+              request.onFollowupsParsed?.(result, source);
+            } catch (error) {
+              console.warn("followups callback failed", { error: errorMessage(error) });
+            }
+          },
         }),
         // 先于其它工具注册：在结果进入会话历史之前按窗口预算截断，避免单轮工具输出
         // 在 SDK 下一次压缩检查之前把窗口顶爆。

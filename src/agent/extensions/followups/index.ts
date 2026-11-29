@@ -1,4 +1,5 @@
-import { redactSensitiveText } from "../redact.js";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { redactSensitiveText } from "../../../redact.js";
 
 /** 结构化下一步建议块标记；模型在回复末尾附带，服务端解析后从正文剥离。 */
 const blockPattern = /<corvex_followups>([\s\S]*?)<\/corvex_followups>/g;
@@ -75,4 +76,31 @@ export function parseFollowups(content: string, limit: number): ParsedFollowups 
 
   const stripped = content.replace(blockPattern, "").replace(/\n{3,}/g, "\n\n").trim();
   return { content: stripped, suggestions: suggestions.slice(0, limit) };
+}
+
+export interface FollowupsExtensionOptions {
+  enabled: boolean;
+  count: number;
+  /** 解析结果连同来源正文回传，调用方可核对是否与最终回答一致。 */
+  onParsed: (result: ParsedFollowups, source: string) => void;
+}
+
+/**
+ * 下一步建议的后处理扩展：只在最终回答（该轮无工具调用）上解析建议块，
+ * 通过回调交给外层落库，避免 Runner 自己再做一遍解析。
+ */
+export function createFollowupsExtension(options: FollowupsExtensionOptions): (pi: ExtensionAPI) => void {
+  return (pi) => {
+    if (!options.enabled) return;
+    pi.on("message_end", (event) => {
+      if (event.message.role !== "assistant") return;
+      // 带工具调用的消息说明模型还会继续，不是最终答复。
+      if (event.message.content.some((part) => part.type === "toolCall")) return;
+      const source = event.message.content
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("");
+      options.onParsed(parseFollowups(source, options.count), source);
+    });
+  };
 }
