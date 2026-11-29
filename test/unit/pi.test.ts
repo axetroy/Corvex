@@ -680,8 +680,8 @@ describe("PiAgent", () => {
         { scope: { turnId: event.id }, attempt: event.attemptCount, taskType: event.type },
       ),
     ).rejects.toThrow("maximum context length");
-    // 超限会去掉历史重试一次，因此服务端应收到两次请求。
-    expect(requestCount).toBe(2);
+    // 超限默认收缩窗口重试两次，因此服务端共收到三次请求。
+    expect(requestCount).toBe(3);
   }, 10_000);
 
   it("delivers a steered follow-up into the running turn", async () => {
@@ -851,7 +851,8 @@ describe("PiAgent", () => {
     expect(result.content).toBe("Recovered.");
     expect(requestCount).toBe(2);
     expect(requestBodies[1]).toContain("supplement survives retry");
-    expect(requestBodies[1]).not.toContain("old history");
+    // 重试保留最近几轮历史与摘要，避免长任务在超窗时失忆。
+    expect(requestBodies[1]).toContain("old history");
   }, 10_000);
 
   it("does not replay a turn whose tools already ran when the completion is empty", async () => {

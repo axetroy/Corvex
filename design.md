@@ -115,7 +115,7 @@ Pi 工具和扩展以 Server 进程的操作系统权限运行。Server 应使�
 
 ## 对话轮次生命周期
 
-轮次状态为 `queued -> running -> completed`，并可进入 `failed`、`timed_out`、`budget_exhausted`、`stale` 或 `cancelled` 终态。存储层校验状态转换。运行期间由 Server 内联执行，取消请求通过 SQLite 标记并在工具边界检查。空闲超时在模型活动后续期，另有可选墙钟硬顶；循环或任务预算命中硬阈值时直接熔断，以 `budget_exhausted` 收尾。会话条目在成功、失败与取消时都落盘；进程重启把执行中的轮次重置为 `queued` 并重放，复用已保存的 `tool_use/tool_result` 链，对应 worktree 不清理。外部副作用（GitLab 写入、已推送提交）不可回滚，发布失败不自动重试。
+轮次状态为 `queued -> running -> completed`，并可进入 `failed`、`timed_out`、`budget_exhausted`、`stale` 或 `cancelled` 终态。存储层校验状态转换。运行期间由 Server 内联执行，取消请求通过 SQLite 标记并在工具边界检查。空闲超时在模型活动后续期，另有可选墙钟硬顶；循环或任务预算命中硬阈值时直接熔断，以 `budget_exhausted` 收尾。会话条目在成功、失败与取消时都落盘；进程重启把执行中的轮次重置为 `queued` 并重放，复用已保存的 `tool_use/tool_result` 链，对应 worktree 不清理。外部副作用（GitLab 写入、已推送提交）不可回滚，发布失败不自动重试。多步任务可用 `record_goal` 写入可测试的验收条件，轮末由全新上下文的验收器按工具证据与工作区改动核对；未通过时显式标注，模型自述不算完成。
 
 ## 会话反馈与诊断导出
 

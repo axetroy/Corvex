@@ -66,6 +66,7 @@ Corvex creates the database parent directory, mirror directory, and workspace di
 | `agent.model` | — | — | Provider model name. `CORVEX_MODEL_NAME` overrides it. Normally managed per provider in the console; this value is the fallback when no model is active. |
 | `agent.api_key` | — | — | Provider API key. Managed in the console on the provider record; it is never returned by the API or written to audit logs. |
 | `agent.auto_context_tune` | `true` | Boolean | On a recognized provider overflow, lower the effective context window for that fresh-session retry only. The stored model configuration is never changed. |
+| `agent.overflow_retry_attempts` | `2` | 0–3 | How many times to shrink the window and retry after a context overflow. Each retry re-injects recent history, the rolling summary and tool evidence. |
 | `agent.request_timeout` | `120s` | Positive duration when enabled | Maximum time for one model request, including SDK retries. |
 | `agent.session_timeout` | `30m` | Positive duration when enabled | Idle timeout for one Pi agent session. It resets on model activity, so a progressing long task is not cut off. |
 | `agent.session_max_wall_time` | `0` | 0 or positive duration, max 7 days | Hard wall-clock limit for one turn regardless of activity; `0` disables it. |

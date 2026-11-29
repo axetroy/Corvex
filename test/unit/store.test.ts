@@ -1513,4 +1513,22 @@ describe("fork conversation state", () => {
     expect(targetMessages.some((message) => message.content === "first answer")).toBe(true);
     opened.close();
   });
+
+  it("persists and clears acceptance criteria per conversation", async () => {
+    const local = await AppStore.open(":memory:");
+    const created = local.createConversation({
+      projectId: 7,
+      projectName: "group/project",
+      targetBranch: "main",
+      headSha: "a".repeat(40),
+      actorId: 0,
+      request: "First turn",
+    });
+    expect(local.getConversationGoal(created.conversationId)).toEqual([]);
+    local.saveConversationGoal(created.conversationId, ["  tests pass  ", "file exists"]);
+    expect(local.getConversationGoal(created.conversationId)).toEqual(["tests pass", "file exists"]);
+    local.saveConversationGoal(created.conversationId, []);
+    expect(local.getConversationGoal(created.conversationId)).toEqual([]);
+    local.close();
+  });
 });

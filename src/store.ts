@@ -1013,6 +1013,9 @@ export class AppStore {
           .prepare(`DELETE FROM conversation_plans WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
+          .prepare(`DELETE FROM conversation_goals WHERE conversation_id IN (${placeholders})`)
+          .run(...ids);
+        this.db
           .prepare(`DELETE FROM conversation_followups WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
@@ -2698,6 +2701,7 @@ export class AppStore {
       this.db.prepare("DELETE FROM conversation_context_snapshots WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_sessions WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_plans WHERE conversation_id=?").run(conversationId);
+      this.db.prepare("DELETE FROM conversation_goals WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_turns WHERE conversation_id=?").run(conversationId);
       return this.db.prepare("DELETE FROM conversations WHERE id=?").run(conversationId).changes === 1;
     });
@@ -3315,6 +3319,36 @@ export class AppStore {
     ).run(conversationId, JSON.stringify(steps), new Date().toISOString());
   }
 
+  /** 读取会话的验收条件（可测试的完成标准）。 */
+  getConversationGoal(conversationId: string): string[] {
+    const row = this.db.prepare(
+      "SELECT criteria FROM conversation_goals WHERE conversation_id=?",
+    ).get(conversationId) as { criteria: string } | undefined;
+    if (!row) return [];
+    try {
+      const parsed: unknown = JSON.parse(row.criteria);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is string =>
+        typeof item === "string" && item.trim().length > 0,
+      ).map((item) => item.slice(0, 300)).slice(0, 8);
+    } catch {
+      return [];
+    }
+  }
+
+  /** 覆盖写入验收条件；空数组表示清除。 */
+  saveConversationGoal(conversationId: string, criteria: readonly string[]): void {
+    const clean = criteria.map((item) => item.trim().slice(0, 300)).filter(Boolean).slice(0, 8);
+    if (clean.length === 0) {
+      this.db.prepare("DELETE FROM conversation_goals WHERE conversation_id=?").run(conversationId);
+      return;
+    }
+    this.db.prepare(
+      `INSERT INTO conversation_goals (conversation_id,criteria,updated_at) VALUES (?,?,?)
+       ON CONFLICT(conversation_id) DO UPDATE SET criteria=excluded.criteria, updated_at=excluded.updated_at`,
+    ).run(conversationId, JSON.stringify(clean), new Date().toISOString());
+  }
+
   /** 用户选择的思考等级；未选择时返回 undefined，由调用方回退到默认。 */
   getUserThinkingLevel(userId: string): ThinkingLevel | undefined {
     const row = this.db.prepare(
@@ -3763,6 +3797,10 @@ export class AppStore {
       CREATE TABLE IF NOT EXISTS conversation_plans (
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
         steps TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS conversation_goals (
+        conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+        criteria TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS provider_models (
         id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,

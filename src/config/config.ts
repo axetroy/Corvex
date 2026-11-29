@@ -48,6 +48,8 @@ export interface CorvexConfig {
     visionEnabled: boolean;
     /** 探测或超窗后自动下调模型上下文窗口；关闭后只按人工设置运行。 */
     autoContextTune?: boolean;
+    /** 上下文超窗时最多收缩窗口重试几次；0 表示不重试。 */
+    overflowRetryAttempts?: number;
     apiKey: string;
     requestTimeout: number;
     /** 单轮空闲超时：模型活动会续期，只有持续无进展才中止。 */
@@ -197,6 +199,7 @@ const defaults: CorvexConfig = {
     model: "",
     visionEnabled: false,
     autoContextTune: true,
+    overflowRetryAttempts: 2,
     apiKey: "",
     requestTimeout: 120_000,
     sessionTimeout: 30 * 60_000,
@@ -466,6 +469,7 @@ function parseConfig(raw: unknown): CorvexConfig {
       // 视觉能力来自模型目录，不由 YAML 提供；启动时由 applyActiveModel 同步。
       visionEnabled: false,
       autoContextTune: boolean(agent.auto_context_tune, defaults.agent.autoContextTune ?? true),
+      overflowRetryAttempts: number(agent.overflow_retry_attempts, defaults.agent.overflowRetryAttempts ?? 2),
       apiKey: "",
       requestTimeout: duration(
         agent.request_timeout,
@@ -692,6 +696,10 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
       problems.push("agent.base_url must be a valid HTTP(S) URL without credentials");
     }
     if (config.agent.requestTimeout <= 0) problems.push("agent.request_timeout must be positive");
+    if (config.agent.overflowRetryAttempts !== undefined &&
+      (config.agent.overflowRetryAttempts < 0 || config.agent.overflowRetryAttempts > 3)) {
+      problems.push("agent.overflow_retry_attempts must be between 0 and 3");
+    }
     if (config.agent.sessionTimeout <= 0) problems.push("agent.session_timeout must be positive");
     if (config.agent.sessionMaxWallTime !== undefined &&
       (config.agent.sessionMaxWallTime < 0 || config.agent.sessionMaxWallTime > 7 * 86_400_000)) {

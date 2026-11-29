@@ -282,6 +282,7 @@ export const settingGroups: readonly SettingGroup[] = [
     fields: [
       { key: "max_input_tokens", kind: "number", min: 0, max: 10_000_000, step: 1024, unit: "token", labelKey: "settingsMaxInputTokens", hintKey: "settingsMaxInputTokensHint" },
       { key: "auto_context_tune", kind: "boolean", labelKey: "settingsAutoContextTune", hintKey: "settingsAutoContextTuneHint" },
+      { key: "agent_overflow_retry_attempts", kind: "number", min: 0, max: 3, step: 1, labelKey: "settingsOverflowRetryAttempts", hintKey: "settingsOverflowRetryAttemptsHint" },
       { key: "compaction_reserve_tokens", kind: "number", min: 0, max: 10_000_000, step: 1000, unit: "token", labelKey: "settingsCompactionReserveTokens", hintKey: "settingsCompactionReserveTokensHint" },
       { key: "compaction_keep_recent_tokens", kind: "number", min: 0, max: 10_000_000, step: 1000, unit: "token", labelKey: "settingsCompactionKeepRecentTokens", hintKey: "settingsCompactionKeepRecentTokensHint" },
       { key: "compaction_trigger_percent", kind: "number", min: 50, max: 95, step: 5, unit: "%", labelKey: "settingsCompactionTriggerPercent", hintKey: "settingsCompactionTriggerPercentHint" },

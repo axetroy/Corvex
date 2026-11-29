@@ -32,6 +32,7 @@ import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { readProjectGuidance } from "./project-guidance.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./plan.js";
+import { createGoalExtension } from "./goal.js";
 import { createScheduledTaskExtension } from "./schedule-tools.js";
 import { createTurnToolsExtension, type TurnToolAdapter } from "./turn-tools.js";
 import { createSkillCommandExtension, type SkillCommandCatalog } from "./skill-command-tools.js";
@@ -532,7 +533,7 @@ export class PiAgent {
       throw new Error("daily model token budget requires a persistent task store");
     }
 
-    let response: ModelResponse;
+    let response: ModelResponse | undefined;
     let reasoningRetried = false;
     // 一旦本轮执行过工具就可能已发生外部写入；此时任何失败都不允许整体重试。
     let toolsExecuted = false;
@@ -542,6 +543,11 @@ export class PiAgent {
     const wallTimeoutMs = this.config.agent.sessionMaxWallTime ?? 0;
     const wallTimer = wallTimeoutMs > 0 ? timeoutAfter(wallTimeoutMs, "agent session wall time") : undefined;
     const refreshSessionTimer = () => sessionTimer.refresh();
+    const maxOverflowRetries = Math.max(0, Math.min(3, this.config.agent.overflowRetryAttempts ?? 2));
+    let overflowAttempt = 0;
+    let effectiveWindow = this.config.agent.contextWindow;
+    let retryRequest = request;
+    let retryConfig = this.config;
     try {
       const sessionSignal = signal
         ? AbortSignal.any(wallTimer
@@ -550,17 +556,24 @@ export class PiAgent {
         : AbortSignal.any(wallTimer
           ? [sessionTimer.signal, wallTimer.signal]
           : [sessionTimer.signal]);
-      try {
-        response = await this.runSession(request, workingDirectory, sessionSignal, trace, this.config, markToolExecuted, undefined, refreshSessionTimer);
-      } catch (error) {
-        // 推理把输出预算吃光时模型没有产出正文，直接判失败太粗暴。
-        // 降级思考等级重试一次，确保至少能拿到正文；重试成功后跳过超限分支。
-        if (!signal?.aborted && !toolsExecuted && !reasoningRetried && error instanceof EmptyCompletionError) {
-          const lowered = lowerThinkingLevel(this.config.agent.thinkingLevel);
-          if (lowered && lowered !== this.config.agent.thinkingLevel) {
+      while (response === undefined) {
+        const retried = overflowAttempt > 0 || reasoningRetried;
+        const currentRequest = retried ? retryRequest : request;
+        const currentConfig = retried ? retryConfig : this.config;
+        try {
+          response = await this.runSession(
+            currentRequest, workingDirectory, sessionSignal, trace, currentConfig,
+            markToolExecuted, retried, refreshSessionTimer,
+          );
+        } catch (error) {
+          // 推理把输出预算吃光时模型没有产出正文，降级思考等级重试一次。
+          if (!signal?.aborted && !toolsExecuted && !reasoningRetried && error instanceof EmptyCompletionError) {
+            const lowered = lowerThinkingLevel(currentConfig.agent.thinkingLevel);
+            if (!lowered || lowered === currentConfig.agent.thinkingLevel) throw error;
             reasoningRetried = true;
-            const retryConfig = structuredClone(this.config);
+            retryConfig = structuredClone(currentConfig);
             retryConfig.agent.thinkingLevel = lowered;
+            retryRequest = currentRequest;
             try {
               request.onContextDelta?.({
                 id: `context-reason-retry-${Date.now()}`,
@@ -573,60 +586,59 @@ export class PiAgent {
             }
             console.warn("empty completion after reasoning; retrying at lower thinking level", {
               taskType: request.taskType,
-              from: this.config.agent.thinkingLevel,
+              from: currentConfig.agent.thinkingLevel,
               to: lowered,
             });
-            response = await this.runSession(request, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true, refreshSessionTimer);
-          } else {
-            throw error;
+            continue;
           }
-        } else if (!signal?.aborted && !toolsExecuted && !reasoningRetried && isContextOverflowError(errorMessage(error))) {
-          // 输入重试：去掉全部历史，只保留当前请求。第二轮失败即放弃并如实上报。
-        // 自动调优只影响本次会话的有效窗口，不写回模型目录、不改全局配置：
-        // 一次偶发的 provider 超限不应该永久缩小所有用户共享的模型设置。
-        const nextWindow = nextOverflowRetryContextWindow(this.config.agent.contextWindow);
-        const tuneEnabled = this.config.agent.autoContextTune !== false;
-        const retryConfig = structuredClone(this.config);
-        if (tuneEnabled && nextWindow < retryConfig.agent.contextWindow) {
-          retryConfig.agent.contextWindow = nextWindow;
-          if (retryConfig.agent.maxInputTokens >= nextWindow) retryConfig.agent.maxInputTokens = 0;
-          if (retryConfig.agent.historyTokenBudget > nextWindow) retryConfig.agent.historyTokenBudget = nextWindow;
-          console.warn("context window reduced for this session retry", {
-            from: this.config.agent.contextWindow,
-            to: nextWindow,
-          });
-        }
-        try {
-          request.onContextDelta?.({ id: `context-trim-${Date.now()}`, text: contextNoticeText(request.responseLanguage ?? this.config.agent.responseLanguage, "trim") });
-        } catch (error) {
-          console.warn("context stream callback failed", { error: errorMessage(error) });
-        }
-        if (trace) {
-          const trimBefore = buildContextSnapshot(request.history ?? [], undefined);
-          const trimTrace = this.startTrace(trace, "context", "context.trim", "", null, {
-            input: JSON.stringify({ reason: "overflow", nextWindow, before: trimBefore }),
-          });
-          if (trimTrace !== undefined) {
-            this.finishTrace(trimTrace, "succeeded", 0, undefined, undefined, undefined,
-              JSON.stringify({ nextWindow, after: { tokens: null, messages: [], summary: "" } }));
-          }
-        }
-        // 重试会创建新会话；已投递的插话只存在于旧会话里，必须作为新会话的历史
-        // 重新注入，否则用户的补充会在超限重试后静默丢失。
-        const steered = request.steer?.delivered() ?? [];
-        const retry: ModelRequest = request.history?.length || steered.length
-          ? {
-              ...request,
-              // 原重试会丢掉全部历史；这里仍然丢掉，只保留用户在运行中的补充。
-              history: steered.map((content) => ({ role: "user" as const, content })),
+          // 超窗：逐级收缩窗口重试。摘要与工具证据已在 userPrompt 中，只需补回
+          // 最近几轮历史与运行中插话，避免长任务在最脆弱的时刻失忆。
+          if (!signal?.aborted && !toolsExecuted && !reasoningRetried &&
+            overflowAttempt < maxOverflowRetries && isContextOverflowError(errorMessage(error))) {
+            overflowAttempt += 1;
+            const nextWindow = nextOverflowRetryContextWindow(effectiveWindow);
+            effectiveWindow = nextWindow;
+            // 自动调优只影响本次会话的有效窗口，不写回模型目录、不改全局配置。
+            const tuneEnabled = currentConfig.agent.autoContextTune !== false;
+            retryConfig = structuredClone(currentConfig);
+            if (tuneEnabled && nextWindow < retryConfig.agent.contextWindow) {
+              retryConfig.agent.contextWindow = nextWindow;
+              if (retryConfig.agent.maxInputTokens >= nextWindow) retryConfig.agent.maxInputTokens = 0;
+              if (retryConfig.agent.historyTokenBudget > nextWindow) retryConfig.agent.historyTokenBudget = nextWindow;
+              console.warn("context window reduced for this session retry", {
+                from: currentConfig.agent.contextWindow, to: nextWindow, attempt: overflowAttempt,
+              });
             }
-          : request;
-        console.warn("model request exceeded the context window; retrying without history", {
-          taskType: request.taskType,
-          historyMessages: request.history?.length ?? 0,
-        });
-          response = await this.runSession(retry, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true, refreshSessionTimer);
-        } else {
+            try {
+              request.onContextDelta?.({
+                id: `context-trim-${Date.now()}-${overflowAttempt}`,
+                text: contextNoticeText(request.responseLanguage ?? this.config.agent.responseLanguage, "trim"),
+              });
+            } catch (noticeError) {
+              console.warn("context stream callback failed", { error: errorMessage(noticeError) });
+            }
+            if (trace) {
+              const trimBefore = buildContextSnapshot(currentRequest.history ?? [], undefined);
+              const trimTrace = this.startTrace(trace, "context", "context.trim", "", null, {
+                input: JSON.stringify({ reason: "overflow", attempt: overflowAttempt, nextWindow, before: trimBefore }),
+              });
+              if (trimTrace !== undefined) {
+                this.finishTrace(trimTrace, "succeeded", 0, undefined, undefined, undefined,
+                  JSON.stringify({ nextWindow, retainedHistory: true }));
+              }
+            }
+            const steered = currentRequest.steer?.delivered() ?? [];
+            const recent = (currentRequest.history ?? []).slice(-6);
+            const history = [...recent, ...steered.map((content) => ({ role: "user" as const, content }))];
+            retryRequest = history.length > 0 ? { ...currentRequest, history } : currentRequest;
+            console.warn("model request exceeded the context window; retrying with a smaller window", {
+              taskType: request.taskType,
+              attempt: overflowAttempt,
+              retainedHistory: history.length,
+              nextWindow,
+            });
+            continue;
+          }
           throw error;
         }
       }
@@ -650,6 +662,7 @@ export class PiAgent {
       sessionTimer.dispose();
       wallTimer?.dispose();
     }
+    if (!response) throw new Error("Pi request produced no response");
     if (budgetDay) {
       try {
         this.store!.settleModelTokens(
@@ -1061,6 +1074,19 @@ export class PiAgent {
                     store: {
                       get: (id) => this.store!.getConversationPlan(id),
                       save: (id, steps) => this.store!.saveConversationPlan(id, steps),
+                    },
+                  }
+                : {}),
+            })]
+          : []),
+        ...(request.taskType === "conversation"
+          ? [createGoalExtension({
+              ...(request.conversationId && this.store
+                ? {
+                    conversationId: request.conversationId,
+                    store: {
+                      get: (id) => this.store!.getConversationGoal(id),
+                      save: (id, criteria) => this.store!.saveConversationGoal(id, criteria),
                     },
                   }
                 : {}),

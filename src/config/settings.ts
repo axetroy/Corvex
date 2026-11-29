@@ -58,6 +58,8 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   // 上下文预算
   { key: "context_window", section: "agent", field: "contextWindow", type: "number", min: 1_024, max: 10_000_000, hidden: true },
   { key: "auto_context_tune", section: "agent", field: "autoContextTune", type: "boolean" },
+  // 超窗后收缩窗口重试的次数，最近历史与摘要会重新注入重试请求。
+  { key: "agent_overflow_retry_attempts", section: "agent", field: "overflowRetryAttempts", type: "number", min: 0, max: 3 },
   { key: "max_input_tokens", section: "agent", field: "maxInputTokens", type: "number", min: 0, max: 10_000_000 },
   { key: "history_token_budget", section: "agent", field: "historyTokenBudget", type: "number", min: 0, max: 10_000_000 },
   { key: "turn_tool_result_bytes", section: "agent", field: "turnToolResultBytes", type: "number", min: 0, max: 64 << 20 },

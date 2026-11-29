@@ -33,7 +33,8 @@ import { toSkillInstallRequest } from "../agent/skill-install-tool.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims } from "../agent/claim-verification.js";
 import { parseFollowups } from "../agent/followups.js";
-import { getConversationSystemPrompt, getConversationTitleSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
+import { getConversationSystemPrompt, getConversationTitleSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
+import { buildGoalValidationRequest, parseGoalValidation, type GoalValidationResult } from "../agent/goal-validation.js";
 import { resolveCommandRequest } from "./conversation-command.js";
 import type { SkillStore } from "../agent/skill-store.js";
 import type { SkillRegistry } from "../agent/skill-registry.js";
@@ -1362,6 +1363,45 @@ export class ConversationRunner {
     this.store.failConversationTurn(turn.turnId, "stale", note.message);
   }
 
+  /**
+   * 独立验收：用全新上下文的模型只按验收条件、工具证据与工作区改动核对，
+   * 不信任助手自称完成。验收器故障时放行，不让基础设施问题惩罚任务。
+   */
+  private async validateGoal(
+    turn: ConversationTurnContext,
+    agent: PiAgent,
+    answer: string,
+    workspace: Workspace,
+    signal: AbortSignal,
+    language: ResponseLanguage,
+  ): Promise<GoalValidationResult | undefined> {
+    const criteria = this.store.getConversationGoal(turn.conversationId);
+    if (criteria.length === 0) return undefined;
+    const evidence = buildToolEvidence(this.store.getToolEvidence([turn.turnId]));
+    let diff = "";
+    let diffTruncated = false;
+    try {
+      const result = await this.repo.getWorkspaceDiff(workspace, undefined, signal);
+      diff = result.diff;
+      diffTruncated = result.truncated;
+    } catch (error) {
+      console.warn("goal validation workspace diff failed", { turnId: turn.turnId, error: errorMessage(error) });
+    }
+    try {
+      const response = await agent.generate({
+        taskType: "conversation",
+        systemPrompt: getGoalValidationSystemPrompt(language),
+        userPrompt: buildGoalValidationRequest({ criteria, answer, evidence, diff, diffTruncated, language }),
+        noTools: true,
+        responseLanguage: language,
+      }, workspace.path, signal);
+      return parseGoalValidation(response.content, language);
+    } catch (error) {
+      console.warn("goal validation model call failed", { turnId: turn.turnId, error: errorMessage(error) });
+      return undefined;
+    }
+  }
+
   private async execute(
     turn: ConversationTurnContext,
     signal: AbortSignal,
@@ -1734,6 +1774,19 @@ export class ConversationRunner {
           claims: claim.unverified,
         });
       }
+      // 验收必须在保存改动之前：提交到会话 ref 后工作区 diff 会被清空，验收器就看不到改动。
+      const validation = await this.validateGoal(turn, agent, answer.content, workspace, signal, language);
+      if (validation && !validation.passed) {
+        this.publishStream(turn.turnId, {
+          type: "context",
+          context: {
+            id: `goal-validation-${turn.turnId}`,
+            text: language === "zh-CN"
+              ? `独立验收未通过：${validation.reason}`
+              : `Independent validation failed: ${validation.reason}`,
+          },
+        });
+      }
       // 保存失败必须让轮次以失败结束，不能报 completed 却在 worktree 回收时丢失改动。
       if (!await this.persistChanges(workspace, turn.conversationId, turn.turnId, signal)) {
         throw new Error("conversation changes could not be saved to the session ref");
@@ -1741,6 +1794,9 @@ export class ConversationRunner {
       const parsed = this.config.agent.followupsEnabled
         ? parseFollowups(answer.content, this.config.agent.followupsCount)
         : { content: answer.content, suggestions: [] };
+      if (validation && !validation.passed) {
+        parsed.content = `${language === "zh-CN" ? "【独立验收未通过】" : "[Independent validation failed]"} ${validation.reason}\n\n${parsed.content}`;
+      }
       this.store.finishConversationTurn(turn.turnId, parsed.content, answer.model, parsed.suggestions, {
         read: answer.usage.cacheReadTokens,
         write: answer.usage.cacheWriteTokens,
