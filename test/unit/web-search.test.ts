@@ -76,6 +76,21 @@ describe("keyless web search", () => {
     });
   });
 
+  it("reports rate limits and other backend failures in the same notice", async () => {
+    const request = vi.fn(async (url: string) => url.startsWith("https://api.tavily.com/")
+      ? jsonResponse({ error: "rate limited" }, 429)
+      : jsonResponse({ error: "bad request" }, 400));
+    const result = await searchWeb("query", 5, {
+      backends: ["tavily", "exa", "wikipedia"],
+      dependencies: { request },
+    });
+    expect(result.backend).toBe("none");
+    expect(result.notice).toContain("rate-limited");
+    expect(result.notice).toContain("exa: HTTP 400");
+    expect(result.notice).toContain("wikipedia: HTTP 400");
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
   it("reports backend failures as a notice instead of throwing", async () => {
     const recorderMock = recorder({ error: "bad request" }, 400);
     const result = await searchWeb("query", 5, {

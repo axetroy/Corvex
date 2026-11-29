@@ -399,7 +399,7 @@ export function createWebSearchClient(options: WebSearchOptions = {}): WebSearch
       const blockedHosts = normalizeBlockedHosts(options.blockedHosts ?? []);
       const ordered = health.snapshot(unique).map((entry) => entry.id);
       const failures: string[] = [];
-      let lastNotice = "";
+      const rateLimited: string[] = [];
       try {
         for (const id of ordered) {
           const started = Date.now();
@@ -418,18 +418,21 @@ export function createWebSearchClient(options: WebSearchOptions = {}): WebSearch
             health.failure(id, errorMessage(error) === "RATE_LIMITED", cooldownMs);
             const message = errorMessage(error);
             if (message === "RATE_LIMITED") {
-              lastNotice = `${id} is rate-limited; try again later.`;
+              rateLimited.push(id);
             } else {
               failures.push(`${id}: ${message}`);
             }
           }
         }
         // 兜底源已经在链里；全部失败时返回可读提示，不抛错中断轮次。
-        return {
-          results: [],
-          backend: "none",
-          notice: lastNotice || `All web search backends failed (${failures.join("; ")}). Try web_fetch with a known URL.`,
-        };
+        // 限流提示不能遮住其它后端的真实失败，否则看起来像「只试了第一个就失败」。
+        const parts: string[] = [];
+        if (failures.length) parts.push(`All web search backends failed (${failures.join("; ")}).`);
+        if (rateLimited.length) {
+          parts.push(`${rateLimited.join(", ")} ${rateLimited.length === 1 ? "is" : "are"} rate-limited; try again later.`);
+        }
+        parts.push("Try web_fetch with a known URL or a narrower/different query.");
+        return { results: [], backend: "none", notice: parts.join(" ") };
       } finally {
         timeout.dispose();
       }
