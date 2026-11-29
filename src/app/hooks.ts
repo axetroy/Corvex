@@ -16,17 +16,6 @@ export interface ConversationStartInput {
   language: ResponseLanguage;
 }
 
-/** 首轮完成后用 LLM 精炼标题的输入；仍然只把用户消息交给模型。 */
-export interface ConversationTitleRefineInput {
-  conversationId: string;
-  turnId: string;
-  request: string;
-  language: ResponseLanguage;
-  workspacePath: string;
-  signal: AbortSignal;
-  trace?: TraceScope;
-}
-
 /** 工具执行前后的钩子上下文；轨迹字段可用于把扩展逻辑关联到同一轮。 */
 export interface ToolHookContext {
   toolName: string;
@@ -101,8 +90,6 @@ export interface CorvexHooks {
   conversationAfterTurn: AsyncSeriesHook<[ConversationTurnContext]>;
   /** 发起对话时派生标题：第一个返回非空标题的 tap 生效，默认从用户消息提取。 */
   conversationStart: AsyncSeriesBailHook<[ConversationStartInput], string | undefined>;
-  /** 首轮完成后用 LLM 精炼标题；默认实现由 ConversationRunner 注册，插件可覆盖。 */
-  conversationTitleRefine: AsyncSeriesBailHook<[ConversationTitleRefineInput], string | undefined>;
   /** 每次 SDK 会话发起之前；一次 generate 可能因超窗重试产生多次会话。 */
   agentBeforeModel: AsyncSeriesHook<[ModelRequest]>;
   /** 每次 SDK 会话返回之后；可记录模型、Token 用量与耗时，失败时也可能被调用。 */
@@ -169,7 +156,6 @@ export function createCorvexHooks(): CorvexHooks {
     conversationBeforeTurn: new AsyncSeriesHook(["turn"]),
     conversationAfterTurn: new AsyncSeriesHook(["turn"]),
     conversationStart: new AsyncSeriesBailHook(["input"]),
-    conversationTitleRefine: new AsyncSeriesBailHook(["input"]),
     agentBeforeModel: new AsyncSeriesHook(["request"]),
     agentAfterModel: new AsyncSeriesHook(["request", "response"]),
     toolBefore: new AsyncSeriesHook(["context"]),

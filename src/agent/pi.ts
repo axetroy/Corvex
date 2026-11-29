@@ -32,6 +32,7 @@ import { timeoutAfter } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension, type SkillCommandCatalog, type SkillInstallToolOptions } from "./extensions/skill/index.js";
 import { createFollowupsExtension, type ParsedFollowups } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension, type ClaimVerificationResult } from "./extensions/claim-verification/index.js";
+import { createTitleExtension } from "./extensions/title/index.js";
 import { redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
@@ -361,6 +362,12 @@ export interface ModelRequest {
   onFollowupsParsed?: (result: ParsedFollowups, source: string) => void;
   /** 未验证声明的校验结果；扩展自行累积工具证据后回传。 */
   onClaimVerification?: (result: ClaimVerificationResult) => void;
+  /** 首轮标题精炼：从用户消息派生的标题请求；由 Runner 提供。 */
+  titleRequest?: string;
+  /** 是否首轮；只有首轮注册标题扩展。 */
+  isFirstTurn?: boolean;
+  /** 标题精炼结果回写；由 Runner 负责落库。 */
+  onTitle?: (title: string) => void;
   /** 无进展剩余时间；活动续期后剩余时间会重新变大。 */
   onDeadlineDelta?: (deadline: { id: string; limitMs: number; remainingMs: number }) => void;
   /** 会话条目与基线已落盘，形成可续跑点。 */
@@ -1025,6 +1032,19 @@ export class PiAgent {
             }
           },
         }),
+        // 首轮标题精炼：agent 循环结束后由扩展自己调用模型并回传结果。
+        ...(request.titleRequest && request.onTitle && request.isFirstTurn
+          ? [createTitleExtension({
+              firstTurn: true,
+              titleRequest: request.titleRequest,
+              language: noticeLanguage,
+              workspacePath: workingDirectory,
+              signal: signal ?? new AbortController().signal,
+              ...(trace ? { trace: trace.scope } : {}),
+              generate: (req, path, sig, tr) => this.generate(req, path, sig, tr),
+              onTitle: request.onTitle,
+            })]
+          : []),
         // 先于其它工具注册：在结果进入会话历史之前按窗口预算截断，避免单轮工具输出
         // 在 SDK 下一次压缩检查之前把窗口顶爆。
         createToolResultBudgetExtension(config.agent.contextWindow),

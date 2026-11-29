@@ -6,7 +6,7 @@ import { errorMessage } from "../errors.js";
 import { isTimeoutError } from "../agent/timeout.js";
 import { isBudgetExhaustedError } from "../agent/task-budget.js";
 import { applyActiveModel } from "../config/settings.js";
-import { conversationCapabilities, isTransientContextNotice, normalizeConversationTitle } from "../model.js";
+import { conversationCapabilities, isTransientContextNotice } from "../model.js";
 import { fingerprintToolCatalog } from "../agent/extensions/tool-catalog/index.js";
 import type { Conversation, ConversationFollowUp, ConversationProcessEntry, ConversationSkill, ConversationStreamEvent, ConversationTurnContext, ConversationTurnStatus, ResponseLanguage } from "../model.js";
 import type { AppStore } from "../store.js";
@@ -33,7 +33,7 @@ import { toSkillInstallRequest } from "../agent/extensions/skill/index.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims, type ClaimVerificationResult } from "../agent/extensions/claim-verification/index.js";
 import { parseFollowups, type ParsedFollowups } from "../agent/extensions/followups/index.js";
-import { getConversationSystemPrompt, getConversationTitleSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
+import { getConversationSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
 import { buildGoalValidationRequest, parseGoalValidation, type GoalValidationResult } from "../agent/goal-validation.js";
 import { builtinSubagents, type SubagentHooks } from "../agent/extensions/subagent/index.js";
 import { resolveCommandRequest } from "./conversation-command.js";
@@ -179,22 +179,6 @@ export class ConversationRunner {
       } catch (error) {
         context.errors.push(errorMessage(error));
       }
-    });
-    // LLM 精炼标题是默认实现；插件可用更高优先级的 tap 覆盖。
-    this.hooks.conversationTitleRefine.tapPromise({ name: "llm-summary", stage: 100 }, async (input) => {
-      const result = await this.agent.generate(
-        {
-          taskType: "conversation",
-          responseLanguage: input.language,
-          systemPrompt: getConversationTitleSystemPrompt(input.language),
-          userPrompt: input.request,
-          noTools: true,
-        },
-        input.workspacePath,
-        input.signal,
-        input.trace ? { scope: input.trace, attempt: 1, taskType: "conversation" } : undefined,
-      );
-      return normalizeConversationTitle(result.content, input.language);
     });
   }
 
@@ -1206,42 +1190,6 @@ export class ConversationRunner {
     return (name) => this.registry!.resolve(userId, name);
   }
 
-  /** 首轮完成后用 LLM 从用户消息精炼标题；失败时保留创建时的确定性标题。 */
-  private async refineTitle(
-    turn: ConversationTurnContext,
-    workspacePath: string,
-    signal: AbortSignal,
-    trace: TraceContext,
-    language: ResponseLanguage,
-  ): Promise<void> {
-    if (turn.history.length > 0) return;
-    if (this.registry) {
-      const owner = this.store.getConversation(turn.conversationId)?.ownerUserId ?? "";
-      await this.registry.ensureUser(owner);
-      await this.registry.refreshIfStale(owner);
-    }
-    try {
-      const title = await callAsyncHook(this.hooks.conversationTitleRefine, {
-        conversationId: turn.conversationId,
-        turnId: turn.turnId,
-        request: resolveCommandRequest(
-          turn.request,
-          this.skillLookup(turn.conversationId),
-        ).titleRequest,
-        language,
-        workspacePath,
-        signal,
-        trace: trace.scope,
-      });
-      if (title) this.store.refineConversationTitle(turn.conversationId, title);
-    } catch (error) {
-      console.warn("conversation title refinement failed", {
-        conversationId: turn.conversationId,
-        error: errorMessage(error),
-      });
-    }
-  }
-
   /**
    * 把本轮已推送的流式事件折成最终过程条目：文本按轮累计、工具按调用 ID 合并终态，
    * 最终回答由消息正文单独保存，不重复进入过程快照。
@@ -1794,6 +1742,11 @@ export class ConversationRunner {
               onClaimVerification: (result) => {
                 claimResult = result;
               },
+              titleRequest: turn.history.length === 0
+                ? resolveCommandRequest(turn.request, this.skillLookup(turn.conversationId)).titleRequest
+                : undefined,
+              isFirstTurn: turn.history.length === 0,
+              onTitle: (title) => this.store.refineConversationTitle(turn.conversationId, title),
               onExecStart: (execId, stop) => this.execStops.set(execId, { turnId: turn.turnId, stop }),
               onExecEnd: (execId) => this.execStops.delete(execId),
               onExecDelta: (delta) => this.publishStream(turn.turnId, { type: "exec", ...delta }),
@@ -1899,7 +1852,6 @@ export class ConversationRunner {
       this.store.saveConversationTurnProcess(turn.turnId, this.collectProcess(turn.turnId, answer.content));
       // 先展示创建时从用户消息派生的标题；done 后再用 LLM 精炼，失败则保留原标题。
       this.publishStream(turn.turnId, { type: "done", status: "completed" });
-      void this.refineTitle(turn, workspace.path, signal, trace, language);
       await this.updateSummary(turn, dropped, workspace.path, signal, language, answer.compactionSummary);
     } catch (error) {
       const reason = signal.aborted
