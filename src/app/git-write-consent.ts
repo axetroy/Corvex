@@ -18,10 +18,13 @@ const negativePatterns = [
 ];
 
 const positivePattern = /(提交|推送|发布|推到|发到|上传到\s*gitlab|commit|push|publish|create\s+(?:an?\s+)?mr|merge\s+request)/i;
+/** 询问概念或差异不算授权，避免「解释一下 git commit 和 push 的区别」解锁写权限。 */
+const explanatoryPattern = /(?:什么是|解释|区别|原理|含义|what(?:\s+is|'s)?|explain|difference(?:\s+between)?|meaning\s+of)/i;
 
 export function hasExplicitGitWriteConsent(raw: string): boolean {
   const text = raw.trim();
   if (!text) return false;
   if (negativePatterns.some((pattern) => pattern.test(text))) return false;
+  if (explanatoryPattern.test(text) && !/(?:请|帮我|现在|立即)\s*(?:提交|推送|发布)/i.test(text)) return false;
   return positivePattern.test(text);
 }

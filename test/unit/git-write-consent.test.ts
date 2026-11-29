@@ -15,6 +15,7 @@ describe("git write consent", () => {
     for (const text of [
       "修复这个 bug", "继续", "先别提交，我要再看看", "不要 push",
       "暂时不发布", "do not commit", "don't push yet", "改完再说", "",
+      "解释一下 git commit 和 push 的区别", "what is a git commit?",
     ]) {
       expect(hasExplicitGitWriteConsent(text), text).toBe(false);
     }

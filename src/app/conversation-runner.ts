@@ -398,9 +398,22 @@ export class ConversationRunner {
     targetBranch: string,
     gitlab: GitLabClient,
     signal?: AbortSignal,
+    userRequest = "",
   ): GitToolAdapter {
     // 令牌在每次 Git 网络操作时现读，避免长轮次里后台刷新后仍用旧 token。
     const authToken = () => gitlab.authToken;
+    // 直推会话目标分支或 main/master 需要用户在当前消息里点名该分支，避免「提交」被理解成直推主干。
+    const checkPublishBranch = (branch: string): void => {
+      const protectedBranches = new Set([targetBranch.toLowerCase(), "main", "master"]);
+      if (
+        protectedBranches.has(branch.toLowerCase()) &&
+        !userRequest.toLowerCase().includes(branch.toLowerCase())
+      ) {
+        throw new Error(
+          `publishing to ${branch} requires the user to name that branch explicitly in the current message; use a feature branch or ask for confirmation`,
+        );
+      }
+    };
     const onPublished = async (sha: string, branch: string): Promise<void> => {
       try {
         // 不管推到哪个分支，发布出去的提交都是新的同步基线：本轮后续 commit 以它为父提交。
@@ -437,11 +450,13 @@ export class ConversationRunner {
         return result ? { ref: `refs/conversations/${conversationId}`, sha: result.sha } : undefined;
       },
       pushBranch: async (sha, branch) => {
+        checkPublishBranch(branch);
         const result = await this.repo.pushBranchToGitLab(workspace.projectId, sha, branch, signal, authToken());
         await onPublished(result.sha, branch);
         return result;
       },
       publish: async (branch, message) => {
+        checkPublishBranch(branch);
         const result = await this.repo.publishToGitLabBranch(
           workspace.projectId, conversationId, workspace, branch, message, signal, authToken(),
         );
@@ -1597,7 +1612,9 @@ export class ConversationRunner {
               fs: this.workspaceFs(workspace.path, workspace.submodules ?? []),
               ...(conversationCapabilities(turn.mode).gitToolset
                 ? {
-                  gitTools: this.gitTools(workspace, turn.conversationId, turn.turnId, turn.targetBranch, gitlab, signal),
+                  gitTools: this.gitTools(
+                    workspace, turn.conversationId, turn.turnId, turn.targetBranch, gitlab, signal, turn.request,
+                  ),
                   ...(this.registry && skillUserId ? {
                 skillInstall: {
                   gitlabOrigin: this.config.gitlab.baseUrl ? new URL(this.config.gitlab.baseUrl).origin : "",
