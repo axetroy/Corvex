@@ -95,9 +95,15 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   { key: "reasoning_enabled", section: "agent", field: "reasoningEnabled", type: "boolean" },
   { key: "task_max_rounds", section: "agent", field: "taskMaxRounds", type: "number", min: 0, max: 10_000 },
   { key: "task_max_output_tokens", section: "agent", field: "taskMaxOutputTokens", type: "number", min: 0, max: 100_000_000 },
+  // 硬阈值命中后中止本轮并以 budget_exhausted 收尾，与上面的软提示分开配置。
+  { key: "task_max_rounds_hard", section: "agent", field: "taskMaxRoundsHard", type: "number", min: 0, max: 10_000 },
+  { key: "task_max_output_tokens_hard", section: "agent", field: "taskMaxOutputTokensHard", type: "number", min: 0, max: 100_000_000 },
+  { key: "max_tool_calls_hard", section: "agent", field: "maxToolCallsHard", type: "number", min: 0, max: 10_000 },
   // 运行时长：秒为界面单位，配置内部仍用毫秒。
   { key: "agent_request_timeout", section: "agent", field: "requestTimeout", type: "number", min: 1, max: 3_600, scale: 1_000 },
+  // 空闲超时可续期；墙钟硬顶为 0 时不限制总时长。
   { key: "agent_session_timeout", section: "agent", field: "sessionTimeout", type: "number", min: 1, max: 86_400, scale: 1_000 },
+  { key: "agent_session_max_wall_time", section: "agent", field: "sessionMaxWallTime", type: "number", min: 0, max: 604_800, scale: 1_000 },
   { key: "agent_response_stall_timeout", section: "agent", field: "responseStallTimeout", type: "number", min: 0, max: 3_600, scale: 1_000 },
   // Skill 根目录：影响 read_file 的允许根，仅在下一轮 Session 创建时读取。
   { key: "skill_paths", section: "agent", field: "skillPaths", type: "list", item: "path" },

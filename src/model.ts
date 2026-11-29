@@ -15,6 +15,8 @@ export const conversationTurnStatuses = [
   "running",
   "completed",
   "failed",
+  "timed_out",
+  "budget_exhausted",
   "stale",
   "cancelled",
 ] as const;

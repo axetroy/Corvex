@@ -7,8 +7,35 @@ export function formatTimeout(ms: number): string {
   return `${Number.isInteger(minutes) ? minutes : minutes.toFixed(1)}m`;
 }
 
+/** 带时长与标签的超时错误，让上层能把「超时」与一般失败区分成独立终态。 */
+export class TimeoutError extends Error {
+  readonly label: string;
+  readonly timeoutMs: number;
+
+  constructor(label: string, timeoutMs: number, message?: string) {
+    super(message ?? `${label} timed out after ${formatTimeout(timeoutMs)}`);
+    this.name = "TimeoutError";
+    this.label = label;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/** 沿 cause 链识别超时：生成层会把 SDK 错误再包一层。 */
+export function isTimeoutError(value: unknown): value is TimeoutError {
+  let current: unknown = value;
+  const seen = new Set<unknown>();
+  while (current instanceof Error && !seen.has(current)) {
+    if (current instanceof TimeoutError) return true;
+    seen.add(current);
+    current = current.cause;
+  }
+  return false;
+}
+
 export interface TimeoutHandle {
   readonly signal: AbortSignal;
+  /** 有活动时推迟截止点；硬顶计时器不要调用它。 */
+  refresh(): void;
   /** 操作结束后释放定时器，避免长时间持有进程或测试挂起。 */
   dispose(): void;
 }
@@ -20,9 +47,23 @@ export interface TimeoutHandle {
 export function timeoutAfter(ms: number, label: string): TimeoutHandle {
   const duration = Number.isFinite(ms) && ms > 0 ? Math.max(1, Math.trunc(ms)) : 1;
   const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(new Error(`${label} timed out after ${formatTimeout(duration)}`));
-  }, duration);
-  timer.unref?.();
-  return { signal: controller.signal, dispose: () => clearTimeout(timer) };
+  let timer: NodeJS.Timeout | undefined;
+  const arm = () => {
+    timer = setTimeout(() => {
+      controller.abort(new TimeoutError(label, duration));
+    }, duration);
+    timer.unref?.();
+  };
+  arm();
+  return {
+    signal: controller.signal,
+    refresh: () => {
+      if (controller.signal.aborted || !timer) return;
+      clearTimeout(timer);
+      arm();
+    },
+    dispose: () => {
+      if (timer) clearTimeout(timer);
+    },
+  };
 }

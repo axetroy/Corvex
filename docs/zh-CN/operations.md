@@ -122,7 +122,7 @@ Server 记录 OAuth 登录、对话轮次的领取与状态变化、模型调用
 
 ## 对话轮次管理
 
-对话及其轮次通过运维台和 `/api/ops/conversations` 管理，没有事件 CLI 命令。运行中或排队的轮次可在 Chat 输入框点击 **Stop**，或调用取消端点；取消后可在「调用记录」与「轨迹」中查看该轮的最终状态。右键对话列表项可归档/取消归档或删除；删除会同时移除 worktree 与会话 ref，且轮次运行时会被拒绝。进程崩溃后重启时残留的在途轮次会被标记为失败，需要重新发送消息才能重试。Webhook 事件的管理命令已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
+对话及其轮次通过运维台和 `/api/ops/conversations` 管理，没有事件 CLI 命令。运行中或排队的轮次可在 Chat 输入框点击 **Stop**，或调用取消端点；取消后可在「调用记录」与「轨迹」中查看该轮的最终状态。右键对话列表项可归档/取消归档或删除；删除会同时移除 worktree 与会话 ref，且轮次运行时会被拒绝。进程崩溃后重启时残留的在途轮次会重置为排队并重放，复用已保存的会话条目与保留的 worktree；拿不到所属用户令牌时保持排队等待下次重试。Webhook 事件的管理命令已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
 ## Git 存储清理
 

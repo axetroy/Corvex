@@ -196,9 +196,10 @@ export class CorvexServer {
     });
 
     this.hooks.serverAfterListen.tapPromise("startup", async () => {
+      const interrupted = this.store.listInterruptedConversationTurns();
       const interruptedTurns = this.store.recoverInterruptedConversationTurns();
       if (interruptedTurns > 0) {
-        console.warn("recovered interrupted conversation turns", { count: interruptedTurns });
+        console.warn("reset interrupted conversation turns for replay", { count: interruptedTurns });
       }
       // 重启后没有在途轮次，清掉上次进程留下的对话 worktree 并执行统一清理钩子。
       // 启动只跑一次完整清理（含历史裁剪），每日保留任务因此先等待一个周期。
@@ -219,9 +220,11 @@ export class CorvexServer {
         gcCount: 0,
         errors: [],
       };
+      // 待恢复会话的 worktree 必须保留：里面是中断前已落盘的改动与会话 ref。
+      const preserveWorkspaces = new Set(interrupted.map((turn) => turn.conversationId));
       // 工作区清理失败不能跳过后续清理钩子：各阶段独立记录错误，钩子按约定仍会执行。
       try {
-        context.removedWorkspaces = await this.conversations.cleanupStaleWorkspaces();
+        context.removedWorkspaces = await this.conversations.cleanupStaleWorkspaces(preserveWorkspaces);
       } catch (error) {
         context.errors.push(errorMessage(error));
         console.warn("conversation workspace cleanup failed", { error: errorMessage(error) });
@@ -232,6 +235,10 @@ export class CorvexServer {
         context.errors.push(errorMessage(error));
         console.warn("storage cleanup hook failed", { error: errorMessage(error) });
       }
+      // 在 worktree 清理之后重放中断轮次，复用已保存的会话条目接着做。
+      void this.conversations.resumeInterruptedTurns(interrupted, (userId) => this.clientForUser(userId)).catch((error: unknown) => {
+        console.warn("interrupted conversation turns could not resume", { error: errorMessage(error) });
+      });
       // 上次进程留下的排队补充消息没有在途轮次触发，启动时主动消费一次。
       void this.conversations.resumeFollowUps((userId) => this.clientForUser(userId)).catch((error: unknown) => {
         console.warn("queued conversation follow-ups could not resume", { error: errorMessage(error) });

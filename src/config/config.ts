@@ -50,7 +50,10 @@ export interface CorvexConfig {
     autoContextTune?: boolean;
     apiKey: string;
     requestTimeout: number;
+    /** 单轮空闲超时：模型活动会续期，只有持续无进展才中止。 */
     sessionTimeout: number;
+    /** 单轮墙钟硬顶：0 表示只按空闲超时续期，不设总时长上限。 */
+    sessionMaxWallTime?: number;
     /** 等待模型响应期间无任何活动就中止本轮的时长；0 表示关闭。 */
     responseStallTimeout: number;
     maxOutputTokens: number;
@@ -83,6 +86,12 @@ export interface CorvexConfig {
     taskMaxRounds: number;
     /** 单任务输出 token 软上限，达到后要求收尾；0 表示不限制。 */
     taskMaxOutputTokens: number;
+    /** 单任务模型调用轮次硬上限，达到后中止本轮；0 表示不限制。 */
+    taskMaxRoundsHard?: number;
+    /** 单任务输出 token 硬上限，达到后中止本轮；0 表示不限制。 */
+    taskMaxOutputTokensHard?: number;
+    /** 单任务工具调用硬上限，达到后中止本轮；0 表示不限制。 */
+    maxToolCallsHard?: number;
     skillPaths: string[];
     /** 单个上传附件的字节上限；可由运维台覆盖。 */
     uploadMaxBytes: number;
@@ -191,6 +200,7 @@ const defaults: CorvexConfig = {
     apiKey: "",
     requestTimeout: 120_000,
     sessionTimeout: 30 * 60_000,
+    sessionMaxWallTime: 0,
     responseStallTimeout: 3 * 60_000,
     maxOutputTokens: 4096,
     dailyTokenBudget: 0,
@@ -209,6 +219,9 @@ const defaults: CorvexConfig = {
     thinkingLevel: "medium",
     taskMaxRounds: 0,
     taskMaxOutputTokens: 0,
+    taskMaxRoundsHard: 0,
+    taskMaxOutputTokensHard: 0,
+    maxToolCallsHard: 0,
     skillPaths: [],
     uploadMaxBytes: 256 << 10,
     uploadMaxPerMessage: 10,
@@ -464,6 +477,11 @@ function parseConfig(raw: unknown): CorvexConfig {
         defaults.agent.sessionTimeout,
         "agent.session_timeout",
       ),
+      sessionMaxWallTime: duration(
+        agent.session_max_wall_time,
+        defaults.agent.sessionMaxWallTime ?? 0,
+        "agent.session_max_wall_time",
+      ),
       responseStallTimeout: duration(
         agent.response_stall_timeout,
         defaults.agent.responseStallTimeout,
@@ -485,6 +503,9 @@ function parseConfig(raw: unknown): CorvexConfig {
       thinkingLevel: parseThinkingLevel(agent.thinking_level) ?? defaults.agent.thinkingLevel,
       taskMaxRounds: number(agent.task_max_rounds, defaults.agent.taskMaxRounds),
       taskMaxOutputTokens: number(agent.task_max_output_tokens, defaults.agent.taskMaxOutputTokens),
+      taskMaxRoundsHard: number(agent.task_max_rounds_hard, defaults.agent.taskMaxRoundsHard ?? 0),
+      taskMaxOutputTokensHard: number(agent.task_max_output_tokens_hard, defaults.agent.taskMaxOutputTokensHard ?? 0),
+      maxToolCallsHard: number(agent.max_tool_calls_hard, defaults.agent.maxToolCallsHard ?? 0),
       reasoningEnabled: boolean(agent.reasoning_enabled, defaults.agent.reasoningEnabled),
       skillPaths: stringArray(agent.skill_paths, defaults.agent.skillPaths),
       uploadMaxBytes: number(agent.upload_max_bytes, defaults.agent.uploadMaxBytes),
@@ -672,6 +693,10 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
     }
     if (config.agent.requestTimeout <= 0) problems.push("agent.request_timeout must be positive");
     if (config.agent.sessionTimeout <= 0) problems.push("agent.session_timeout must be positive");
+    if (config.agent.sessionMaxWallTime !== undefined &&
+      (config.agent.sessionMaxWallTime < 0 || config.agent.sessionMaxWallTime > 7 * 86_400_000)) {
+      problems.push("agent.session_max_wall_time must be between 0 and 7 days");
+    }
     // 输出上限没有固定天花板；只要求为正且小于上下文窗口，否则输入预算会被挤空。
     if (config.agent.maxOutputTokens <= 0 || config.agent.maxOutputTokens >= config.agent.contextWindow) {
       problems.push("agent.max_output_tokens must be positive and less than context_window");
@@ -680,6 +705,17 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
       problems.push("agent.task_max_rounds must be between 0 and 10000");
     }
     if (config.agent.taskMaxOutputTokens < 0) problems.push("agent.task_max_output_tokens must not be negative");
+    if (config.agent.taskMaxRoundsHard !== undefined &&
+      (config.agent.taskMaxRoundsHard < 0 || config.agent.taskMaxRoundsHard > 10_000)) {
+      problems.push("agent.task_max_rounds_hard must be between 0 and 10000");
+    }
+    if (config.agent.taskMaxOutputTokensHard !== undefined && config.agent.taskMaxOutputTokensHard < 0) {
+      problems.push("agent.task_max_output_tokens_hard must not be negative");
+    }
+    if (config.agent.maxToolCallsHard !== undefined &&
+      (config.agent.maxToolCallsHard < 0 || config.agent.maxToolCallsHard > 10_000)) {
+      problems.push("agent.max_tool_calls_hard must be between 0 and 10000");
+    }
     if (config.agent.dailyTokenBudget < 0 || config.agent.dailyTokenBudget > 1_000_000_000) {
       problems.push("agent.daily_token_budget must be between 0 and 1000000000");
     }

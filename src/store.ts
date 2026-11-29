@@ -87,7 +87,9 @@ export interface PrunedConversation {
 }
 
 /** 已结束的对话轮次状态；仅这些轮次的耗时才算已确定。 */
-const terminalConversationTurn = new Set<ConversationTurnStatus>(["completed", "failed", "stale", "cancelled"]);
+const terminalConversationTurn = new Set<ConversationTurnStatus>([
+  "completed", "failed", "timed_out", "budget_exhausted", "stale", "cancelled",
+]);
 /** 单条持久化执行轨迹输入或输出允许保存的最大字节数。 */
 const maxExecutionPayloadBytes = 64 << 10;
 /** 对话列表每条助手回复附带展示的工具调用条数上限，超出只保留最早的调用。 */
@@ -531,6 +533,8 @@ export class AppStore {
       running: 0,
       completed: 0,
       failed: 0,
+      timed_out: 0,
+      budget_exhausted: 0,
       stale: 0,
       cancelled: 0,
     };
@@ -2752,30 +2756,30 @@ export class AppStore {
     });
   }
 
+  /** 列出上次进程退出时未落终态的轮次，供 Server 用会话已保存的条目续跑。 */
+  listInterruptedConversationTurns(): Array<{ turnId: string; conversationId: string }> {
+    const rows = this.db.prepare(
+      "SELECT id,conversation_id FROM conversation_turns WHERE role='assistant' AND status IN ('queued','running') ORDER BY created_at ASC",
+    ).all() as { id: string; conversation_id: string }[];
+    return rows.map((row) => ({ turnId: row.id, conversationId: row.conversation_id }));
+  }
+
   /**
-   * 把上一次进程退出时残留的排队/执行中轮次标记为失败。对话轮次由 Server 内联执行，
-   * 没有跨进程的持久队列，重启后无法恢复；显式落库比静默挂起更便于运维发现并重发。
+   * 把上次进程退出时残留的执行中轮次重置为排队，等待启动恢复重放。
+   * 会话条目已在执行结束时落盘，重放会复用真实的 tool_use/tool_result 链。
    */
   recoverInterruptedConversationTurns(): number {
     const now = new Date().toISOString();
-    const error = "The Server restarted before this turn finished; send the message again.";
     return this.transaction(() => {
       const rows = this.db.prepare(
-        "SELECT id,message_id,conversation_id,actor_id,status FROM conversation_turns WHERE role='assistant' AND status IN ('queued','running')",
-      ).all() as { id: string; message_id: string | null; conversation_id: string; actor_id: number; status: string }[];
+        "SELECT id,conversation_id,actor_id FROM conversation_turns WHERE role='assistant' AND status='running'",
+      ).all() as { id: string; conversation_id: string; actor_id: number }[];
       for (const turn of rows) {
         this.db.prepare(
-          "UPDATE conversation_turns SET status='failed',last_error=?,updated_at=? WHERE id=? AND status IN ('queued','running')",
-        ).run(error, now, turn.id);
-        if (turn.message_id) {
-          this.db.prepare("UPDATE conversation_messages SET content=?,status='failed',updated_at=? WHERE id=?").run(
-            error,
-            now,
-            turn.message_id,
-          );
-        }
+          "UPDATE conversation_turns SET status='queued',last_error='',updated_at=? WHERE id=? AND status='running'",
+        ).run(now, turn.id);
         this.db.prepare("UPDATE conversations SET updated_at=? WHERE id=?").run(now, turn.conversation_id);
-        this.insertAudit(turn.actor_id, "conversation_turn", turn.id, `${turn.status}->failed`, now);
+        this.insertAudit(turn.actor_id, "conversation_turn", turn.id, "running->queued", now);
       }
       return rows.length;
     });

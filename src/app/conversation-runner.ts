@@ -3,6 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CorvexConfig } from "../config/config.js";
 import { errorMessage } from "../errors.js";
+import { isTimeoutError } from "../agent/timeout.js";
+import { isBudgetExhaustedError } from "../agent/task-budget.js";
 import { applyActiveModel } from "../config/settings.js";
 import { conversationCapabilities, isTransientContextNotice, normalizeConversationTitle } from "../model.js";
 import { fingerprintToolCatalog } from "../agent/tool-catalog.js";
@@ -313,9 +315,9 @@ export class ConversationRunner {
     );
   }
 
-  /** 启动时清理上次进程遗留的对话 worktree（不触碰项目镜像）。 */
-  async cleanupStaleWorkspaces(): Promise<number> {
-    const result = await this.repo.removeAllConversationWorkspaces();
+  /** 启动时清理上次进程遗留的对话 worktree；待恢复的会话保留目录与会话 ref。 */
+  async cleanupStaleWorkspaces(preserveIds?: ReadonlySet<string>): Promise<number> {
+    const result = await this.repo.removeAllConversationWorkspaces(preserveIds);
     if (result.removed > 0) {
       console.info("removed stale conversation workspaces", { count: result.removed });
     }
@@ -1053,12 +1055,41 @@ export class ConversationRunner {
   }
 
   /**
+   * 进程重启后重放未落终态的轮次：会话条目已落盘、worktree 已保留，
+   * 只需按对话拥有者的 GitLab 令牌重新领取并执行，就能接着中断点继续。
+   */
+  async resumeInterruptedTurns(
+    turns: readonly { turnId: string; conversationId: string }[],
+    clientForUser?: (ownerUserId: string) => Promise<GitLabClient | undefined>,
+  ): Promise<void> {
+    for (const { turnId, conversationId } of turns) {
+      const conversation = this.store.getConversation(conversationId);
+      if (!conversation) continue;
+      const client = conversation.ownerUserId && clientForUser
+        ? await clientForUser(conversation.ownerUserId)
+        : undefined;
+      // 拿不到用户令牌时保留排队状态，等下次启动或用户再次发送时重试。
+      if (!client) {
+        console.warn("interrupted turn kept queued without the owner's GitLab token", { turnId });
+        continue;
+      }
+      try {
+        await this.runTurn(turnId, new AbortController().signal, client);
+      } catch (error) {
+        console.warn("interrupted turn could not resume", { turnId, error: errorMessage(error) });
+      }
+    }
+  }
+
+  /**
    * 立即打断：中止当前轮并等待其落库，之后调用方可以用新的快照创建下一轮。
    * 已完成的文件改动由现有的取消路径落库，不会被丢弃。
    */
   async interruptForSend(conversationId: string, turnId: string): Promise<boolean> {
     const turn = this.store.getConversationTurn(conversationId, turnId);
-    const settled: ConversationTurnStatus[] = ["completed", "failed", "stale", "cancelled"];
+    const settled: ConversationTurnStatus[] = [
+      "completed", "failed", "timed_out", "budget_exhausted", "stale", "cancelled",
+    ];
     if (!turn || settled.includes(turn.status)) return false;
     if (!this.cancelTurn(turnId)) {
       // 还没被领取的排队轮次没有 AbortController，直接按取消收尾。
@@ -1723,6 +1754,8 @@ export class ConversationRunner {
       const reason = signal.aborted
         ? (language === "zh-CN" ? "本轮被取消，未执行完成。" : "This turn was cancelled before it could finish.")
         : errorMessage(error);
+      const timedOut = !signal.aborted && isTimeoutError(error);
+      const budgetExhausted = !signal.aborted && isBudgetExhaustedError(error);
       // 摘要构造失败时退回原因文本，保证终态仍携带可诊断内容。
       let summary: string | undefined;
       try {
@@ -1735,6 +1768,8 @@ export class ConversationRunner {
       // 终态必须先落库：过程快照写入失败也不能把轮次永久留在 running。
       try {
         if (signal.aborted) this.store.cancelConversationTurn(turn.turnId, reason, summary);
+        else if (timedOut) this.store.failConversationTurn(turn.turnId, "timed_out", reason, summary);
+        else if (budgetExhausted) this.store.failConversationTurn(turn.turnId, "budget_exhausted", reason, summary);
         else this.store.failConversationTurn(turn.turnId, "failed", reason, summary);
       } catch (stateError) {
         console.error("conversation turn terminal state could not be saved", {
@@ -1754,6 +1789,20 @@ export class ConversationRunner {
       }
       if (signal.aborted) {
         this.publishStream(turn.turnId, { type: "done", status: "cancelled" });
+      } else if (timedOut) {
+        console.warn("conversation turn timed out", { turnId: turn.turnId, error: reason });
+        this.publishStream(turn.turnId, {
+          type: "done",
+          status: "timed_out",
+          error: reason,
+        });
+      } else if (budgetExhausted) {
+        console.warn("conversation turn exhausted its budget", { turnId: turn.turnId, error: reason });
+        this.publishStream(turn.turnId, {
+          type: "done",
+          status: "budget_exhausted",
+          error: reason,
+        });
       } else {
         console.error("conversation turn failed", { turnId: turn.turnId, error: reason });
         this.publishStream(turn.turnId, {

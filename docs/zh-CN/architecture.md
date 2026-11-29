@@ -53,7 +53,7 @@ Pi 会话不开放内建 shell、edit 或 write 工具；命令执行仅在开�
 
 ## 轮次状态与取消
 
-主要状态流程为 `queued -> running -> completed`，此外还有 `failed`、`stale` 和 `cancelled`。同一对话的轮次串行执行；运行或排队期间，输入框的发送按钮变为 **Stop**，通过 `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` 请求取消，本地挂起状态随即清除。删除对话在轮次运行时会被拒绝。模型请求失败、超窗或工具越界会记录错误；失败不会自动重试，因为 GitLab 写入结果可能不确定——需要重做时重新发送消息，创建一个新轮次。Webhook 事件的状态机、租约与重试已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
+主要状态流程为 `queued -> running -> completed`，此外还有 `failed`、`timed_out`、`budget_exhausted`、`stale` 和 `cancelled`。会话超时在模型有活动时续期，另有可选的墙钟硬顶；硬预算或工具循环熔断时以 `budget_exhausted` 结束，而不是继续空转。会话条目在成功、失败与取消时都会落盘，进程重启会把在途轮次重置为排队并重放，复用保留的 worktree 与已保存的工具证据。同一对话的轮次串行执行；运行或排队期间，输入框的发送按钮变为 **Stop**，通过 `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` 请求取消，本地挂起状态随即清除。删除对话在轮次运行时会被拒绝。模型请求失败、超窗或工具越界会记录错误；失败不会自动重试，因为 GitLab 写入结果可能不确定——需要重做时重新发送消息，创建一个新轮次。Webhook 事件的状态机、租约与重试已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
 ## 持久化和数据保留
 

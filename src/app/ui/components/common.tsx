@@ -55,7 +55,8 @@ export function DataTable({ headers, children }: { headers: readonly string[]; c
 export function StatusBadge({ status, label }: { status: string; label: string }) {
   const color = status === "completed" ? "success"
     : status === "failed" ? "error"
-      : status === "queued" || status === "stale" || status === "cancelled" ? "default" : "processing";
+      : status === "timed_out" || status === "budget_exhausted" ? "warning"
+        : status === "queued" || status === "stale" || status === "cancelled" ? "default" : "processing";
   return <Tag color={color}>{label}</Tag>;
 }
 

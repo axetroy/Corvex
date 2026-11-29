@@ -1111,7 +1111,7 @@ describe("AppStore", () => {
     expect(store.listConversations(10, 0).items[0]).toMatchObject({ turnCount: 1, lastTurnStatus: "completed" });
   });
 
-  it("fails queued and running conversation turns left behind by a Server restart", async () => {
+  it("requeues running conversation turns left behind by a Server restart", async () => {
     store = await AppStore.open(":memory:");
     const created = store.createConversation({
       projectId: 7,
@@ -1133,17 +1133,31 @@ describe("AppStore", () => {
       request: "Second turn",
     });
 
-    expect(store.recoverInterruptedConversationTurns()).toBe(2);
+    expect(store.listInterruptedConversationTurns()).toEqual(expect.arrayContaining([
+      { turnId: created.turnId, conversationId: created.conversationId },
+      { turnId: queued.turnId, conversationId: queued.conversationId },
+    ]));
+    // 只有执行中的轮次需要重置；原本排队的轮次保持不变。
+    expect(store.recoverInterruptedConversationTurns()).toBe(1);
     expect(store.getConversationTurn(created.conversationId, created.turnId)).toMatchObject({
-      status: "failed",
-      lastError: expect.stringContaining("restarted"),
+      status: "queued",
+      lastError: "",
     });
-    // 排队但尚未领取的轮次同样无法跨进程恢复。
-    expect(store.getConversationTurn(queued.conversationId, queued.turnId)).toMatchObject({ status: "failed" });
-    expect(store.getConversation(created.conversationId)?.messages[1]).toMatchObject({ status: "failed" });
+    expect(store.getConversationTurn(queued.conversationId, queued.turnId)).toMatchObject({ status: "queued" });
+    expect(store.getConversation(created.conversationId)?.messages[1]).not.toMatchObject({ status: "failed" });
     // 再次运行没有残留可恢复，避免重复写审计。
     expect(store.recoverInterruptedConversationTurns()).toBe(0);
-    // 失败的轮次不再阻塞同一对话发送新消息。
+    // 重置后的轮次可以重新领取执行。
+    expect(store.claimConversationTurn(created.turnId)).toBeDefined();
+    // 排队等待重放的轮次仍是活跃轮次，取消后才允许发送新消息。
+    expect(() => store.addConversationMessage(created.conversationId, {
+      projectId: 7,
+      targetBranch: "main",
+      headSha: "a".repeat(40),
+      actorId: 0,
+      request: "Third turn",
+    })).toThrow(/active turn/);
+    store.cancelConversationTurn(created.turnId, "cancelled in test");
     expect(() => store.addConversationMessage(created.conversationId, {
       projectId: 7,
       targetBranch: "main",

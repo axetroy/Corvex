@@ -52,11 +52,13 @@ const statusTones: Record<ConversationTurnStatus, string> = {
   running: "var(--blue)",
   completed: "var(--success)",
   failed: "var(--danger)",
+  timed_out: "var(--warning)",
+  budget_exhausted: "var(--warning)",
   stale: "var(--purple)",
   cancelled: "var(--text-faint)",
 };
 const statusOrder: ConversationTurnStatus[] = [
-  "running", "queued", "completed", "failed", "stale", "cancelled",
+  "running", "queued", "completed", "failed", "timed_out", "budget_exhausted", "stale", "cancelled",
 ];
 
 /** Token 数在概览卡片里只需量级，超过千时用 k 缩写，避免长数字挤破布局。 */

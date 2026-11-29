@@ -765,7 +765,10 @@ export class GitManager {
    * 启动时清理所有遗留的对话 worktree：重启后不存在运行中的对话轮次，
    * 这些目录都可以按需重建，留着只会长期占用磁盘。镜像保留不动。
    */
-  async removeAllConversationWorkspaces(signal?: AbortSignal): Promise<{ removed: number }> {
+  async removeAllConversationWorkspaces(
+    preserveIds?: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ): Promise<{ removed: number }> {
     let removed = 0;
     for (const projectName of await readdir(this.workspaceRoot)) {
       if (!/^[1-9]\d*$/.test(projectName)) continue;
@@ -775,6 +778,8 @@ export class GitManager {
       const mirror = join(this.mirrorRoot, `${projectName}.git`);
       for (const name of await readdir(projectRoot)) {
         if (!conversationWorkspacePattern.test(name)) continue;
+        // 启动恢复要复用这些会话的 worktree 与会话 ref，不能先删掉。
+        if (preserveIds?.has(name.slice(conversationWorkspacePrefix.length))) continue;
         const workspacePath = join(projectRoot, name);
         const info = await lstat(workspacePath);
         if (!info.isDirectory()) continue;

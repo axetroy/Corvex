@@ -477,6 +477,12 @@ describe("Git workflows", () => {
     // 幂等：目录已不存在时再次删除不应报错。
     await manager.removeConversationWorkspace(advanced);
 
+    // 待恢复会话的 worktree 即使进程重启也要保留，避免丢掉中断前的改动。
+    const preserved = await manager.prepareConversationWorkspace(7, conversationId, repositoryUrl, headSha);
+    expect(await manager.removeAllConversationWorkspaces(new Set([conversationId]))).toMatchObject({ removed: 0 });
+    await expect(lstat(preserved.path)).resolves.toBeDefined();
+    await manager.removeConversationWorkspace(preserved);
+
     // 启动时清扫遗留 worktree，但保留镜像，下次提问可按需重建。
     const recreated = await manager.prepareConversationWorkspace(7, conversationId, repositoryUrl, headSha);
     expect(await manager.removeAllConversationWorkspaces()).toMatchObject({ removed: 1 });

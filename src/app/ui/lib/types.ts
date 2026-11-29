@@ -211,6 +211,9 @@ export const settingGroups: readonly SettingGroup[] = [
       { key: "reasoning_enabled", kind: "boolean", defaultValue: true, labelKey: "settingsReasoningEnabled", hintKey: "settingsReasoningEnabledHint" },
       { key: "task_max_rounds", kind: "number", min: 0, max: 10_000, step: 10, labelKey: "settingsTaskMaxRounds", hintKey: "settingsTaskMaxRoundsHint" },
       { key: "task_max_output_tokens", kind: "number", min: 0, max: 100_000_000, step: 1000, unit: "token", labelKey: "settingsTaskMaxOutputTokens", hintKey: "settingsTaskMaxOutputTokensHint" },
+      { key: "task_max_rounds_hard", kind: "number", min: 0, max: 10_000, step: 10, labelKey: "settingsTaskMaxRoundsHard", hintKey: "settingsTaskMaxRoundsHardHint" },
+      { key: "task_max_output_tokens_hard", kind: "number", min: 0, max: 100_000_000, step: 1000, unit: "token", labelKey: "settingsTaskMaxOutputTokensHard", hintKey: "settingsTaskMaxOutputTokensHardHint" },
+      { key: "max_tool_calls_hard", kind: "number", min: 0, max: 10_000, step: 10, labelKey: "settingsMaxToolCallsHard", hintKey: "settingsMaxToolCallsHardHint" },
       { key: "skill_paths", kind: "list", item: "path", labelKey: "settingsSkillPaths", hintKey: "settingsSkillPathsHint" },
       { key: "project_agents_md", kind: "boolean", defaultValue: true, labelKey: "settingsProjectAgentsMd", hintKey: "settingsProjectAgentsMdHint" },
       { key: "project_agents_md_max_bytes", kind: "number", min: 1024, max: 262144, step: 1024, unit: "byte", defaultValue: 32 * 1024, labelKey: "settingsProjectAgentsMdMaxBytes", hintKey: "settingsProjectAgentsMdMaxBytesHint" },
@@ -244,6 +247,7 @@ export const settingGroups: readonly SettingGroup[] = [
     fields: [
       { key: "agent_request_timeout", kind: "number", min: 1, max: 3_600, step: 10, unit: "second", labelKey: "settingsAgentRequestTimeout", hintKey: "settingsAgentRequestTimeoutHint" },
       { key: "agent_session_timeout", kind: "number", min: 1, max: 86_400, step: 300, unit: "second", labelKey: "settingsAgentSessionTimeout", hintKey: "settingsAgentSessionTimeoutHint" },
+      { key: "agent_session_max_wall_time", kind: "number", min: 0, max: 604_800, step: 300, unit: "second", labelKey: "settingsAgentSessionMaxWallTime", hintKey: "settingsAgentSessionMaxWallTimeHint" },
       { key: "agent_response_stall_timeout", kind: "number", min: 0, max: 3_600, step: 30, unit: "second", labelKey: "settingsResponseStallTimeout", hintKey: "settingsResponseStallTimeoutHint" },
       { key: "agent_commit_trailer", kind: "string", allowEmpty: true, maxLength: 200, labelKey: "settingsCommitTrailer", hintKey: "settingsCommitTrailerHint" },
       { key: "fallback_commit_author_name", kind: "string", maxLength: 120, labelKey: "settingsFallbackAuthorName", hintKey: "settingsFallbackAuthorNameHint" },

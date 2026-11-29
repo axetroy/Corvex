@@ -19,8 +19,9 @@ describe("tool loop detection", () => {
       const notice = recordToolCall(state, "read_file", { path: "a" }, false);
       if (notice) notices.push(notice);
     }
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ reason: "consecutive", count: 4 });
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toMatchObject({ reason: "consecutive", count: 4, hard: false });
+    expect(notices[1]).toMatchObject({ reason: "consecutive", count: 6, hard: true });
   });
 
   it("resets consecutive count when a different call intervenes", () => {
@@ -50,6 +51,17 @@ describe("tool loop detection", () => {
       if (notice) notices.push(notice);
     }
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ reason: "failures", count: 3 });
+    expect(notices[0]).toMatchObject({ reason: "failures", count: 3, hard: false });
+  });
+
+  it("hard-stops repeated failures even with different arguments", () => {
+    const state = createToolLoopState();
+    const notices = [];
+    for (let i = 0; i < 5; i += 1) {
+      const notice = recordToolCall(state, "git_push", { sha: `sha-${i}` }, true);
+      if (notice) notices.push(notice);
+    }
+    expect(notices).toHaveLength(2);
+    expect(notices[1]).toMatchObject({ reason: "failures", count: 5, hard: true });
   });
 });

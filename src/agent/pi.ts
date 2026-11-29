@@ -47,7 +47,7 @@ import { createMicrocompactExtension, resolveMicrocompactPolicy } from "./microc
 import { estimateConservativeTokens } from "./budget.js";
 import { boundSessionEntries, stripImageContent, type SessionEntryLike } from "./session-persistence.js";
 import { createToolLoopState, recordToolCall, type ToolLoopNotice } from "./tool-loop.js";
-import { createTaskBudgetState, observeTaskBudget, wrapUpNotice } from "./task-budget.js";
+import { BudgetExhaustedError, checkToolCallBudget, createTaskBudgetState, observeTaskBudget, wrapUpNotice } from "./task-budget.js";
 import { LocalExecutionBackend, SandboxExecutionBackend, createExecutionExtension, previewCommand, type ExecDelta, type ExecutionBackend, type ExecutionResult } from "./execution/index.js";
 import { createContextInspectExtension } from "./context-inspect.js";
 import type { ContextSnapshot } from "./context-snapshot.js";
@@ -537,13 +537,21 @@ export class PiAgent {
     // 一旦本轮执行过工具就可能已发生外部写入；此时任何失败都不允许整体重试。
     let toolsExecuted = false;
     const markToolExecuted = () => { toolsExecuted = true; };
+    // 空闲超时在每次模型活动时续期；墙钟硬顶不续期，防止长任务无限延长。
     const sessionTimer = timeoutAfter(this.config.agent.sessionTimeout, "agent session");
+    const wallTimeoutMs = this.config.agent.sessionMaxWallTime ?? 0;
+    const wallTimer = wallTimeoutMs > 0 ? timeoutAfter(wallTimeoutMs, "agent session wall time") : undefined;
+    const refreshSessionTimer = () => sessionTimer.refresh();
     try {
       const sessionSignal = signal
-        ? AbortSignal.any([signal, sessionTimer.signal])
-        : sessionTimer.signal;
+        ? AbortSignal.any(wallTimer
+          ? [signal, sessionTimer.signal, wallTimer.signal]
+          : [signal, sessionTimer.signal])
+        : AbortSignal.any(wallTimer
+          ? [sessionTimer.signal, wallTimer.signal]
+          : [sessionTimer.signal]);
       try {
-        response = await this.runSession(request, workingDirectory, sessionSignal, trace, this.config, markToolExecuted);
+        response = await this.runSession(request, workingDirectory, sessionSignal, trace, this.config, markToolExecuted, undefined, refreshSessionTimer);
       } catch (error) {
         // 推理把输出预算吃光时模型没有产出正文，直接判失败太粗暴。
         // 降级思考等级重试一次，确保至少能拿到正文；重试成功后跳过超限分支。
@@ -568,7 +576,7 @@ export class PiAgent {
               from: this.config.agent.thinkingLevel,
               to: lowered,
             });
-            response = await this.runSession(request, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true);
+            response = await this.runSession(request, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true, refreshSessionTimer);
           } else {
             throw error;
           }
@@ -617,7 +625,7 @@ export class PiAgent {
           taskType: request.taskType,
           historyMessages: request.history?.length ?? 0,
         });
-          response = await this.runSession(retry, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true);
+          response = await this.runSession(retry, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true, refreshSessionTimer);
         } else {
           throw error;
         }
@@ -640,6 +648,7 @@ export class PiAgent {
       });
     } finally {
       sessionTimer.dispose();
+      wallTimer?.dispose();
     }
     if (budgetDay) {
       try {
@@ -664,6 +673,7 @@ export class PiAgent {
     config: CorvexConfig = this.config,
     onToolExecuted?: () => void,
     retryInterjections = false,
+    onActivity?: () => void,
   ): Promise<ModelResponse> {
     // 轮次级语言优先于全局配置：UI 按用户语言发送，所有可见提示必须一致使用。
     const noticeLanguage = request.responseLanguage ?? config.agent.responseLanguage;
@@ -743,7 +753,10 @@ export class PiAgent {
       undiciFetch(input as string | URL, { ...init, dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
     // 任意模型活动（响应头、正文、思考、工具调用）都会重置看门狗计时。
     let lastActivityAt = performance.now();
-    const markActivity = () => { lastActivityAt = performance.now(); };
+    const markActivity = () => {
+      lastActivityAt = performance.now();
+      onActivity?.();
+    };
     // 工具执行期间模型本就在等待：工具自带 timeout，不能被"模型无输出"看门狗抢先中止。
     let runningToolCount = 0;
     let activeModelCall: {
@@ -878,7 +891,11 @@ export class PiAgent {
     const taskBudgetLimits = {
       maxRounds: config.agent.taskMaxRounds,
       maxOutputTokens: config.agent.taskMaxOutputTokens,
+      hardMaxRounds: config.agent.taskMaxRoundsHard ?? 0,
+      hardMaxOutputTokens: config.agent.taskMaxOutputTokensHard ?? 0,
+      hardMaxToolCalls: config.agent.maxToolCallsHard ?? 0,
     };
+    let hardStopError: BudgetExhaustedError | undefined;
     const noticeToolLoop = (notice: ToolLoopNotice) => {
       const language = noticeLanguage;
       const detail = notice.reason === "failures"
@@ -1525,19 +1542,21 @@ export class PiAgent {
           activeModelCall.responseHeadersMs,
         );
         activeModelCall = undefined;
-        // 任务级软预算：达到轮次/输出上限时用 steer 要求模型收尾汇报。
-        if (!failed) {
-          const hitRounds = taskBudgetLimits.maxRounds > 0 && taskBudget.rounds + 1 >= taskBudgetLimits.maxRounds;
-          const shouldWrapUp = observeTaskBudget(taskBudget, taskBudgetLimits, message.usage.output);
-          if (shouldWrapUp) {
-            const reason = hitRounds ? "rounds" : "tokens";
-            const value = hitRounds ? taskBudget.rounds : taskBudget.outputTokens;
-            const notice = wrapUpNotice(noticeLanguage, reason, value);
-            void session.steer(notice).catch((error: unknown) => {
-              console.warn("task budget wrap-up notice failed", { error: errorMessage(error) });
-            });
-            emitContextStream({ id: `task-budget-${reason}`, text: notice });
-          }
+        // 任务级预算：软阈值用 steer 要求收尾，硬阈值中止本轮，避免长任务无限推进。
+        const budget = observeTaskBudget(taskBudget, taskBudgetLimits, message.usage.output);
+        if (budget.exhausted) {
+          hardStopError = new BudgetExhaustedError(budget.exhausted.reason, budget.exhausted.value, noticeLanguage);
+          emitContextStream({ id: `task-budget-hard-${budget.exhausted.reason}`, text: hardStopError.message });
+          void session.abort();
+        } else if (!failed && budget.wrapUp) {
+          const hitRounds = taskBudgetLimits.maxRounds > 0 && taskBudget.rounds >= taskBudgetLimits.maxRounds;
+          const reason = hitRounds ? "rounds" : "tokens";
+          const value = hitRounds ? taskBudget.rounds : taskBudget.outputTokens;
+          const notice = wrapUpNotice(noticeLanguage, reason, value);
+          void session.steer(notice).catch((error: unknown) => {
+            console.warn("task budget wrap-up notice failed", { error: errorMessage(error) });
+          });
+          emitContextStream({ id: `task-budget-${reason}`, text: notice });
         }
       } else if (event.type === "tool_execution_start") {
         const traceId = this.startTrace(trace, "tool", event.toolName, "", JSON.stringify(event.args), {
@@ -1572,8 +1591,18 @@ export class PiAgent {
             attempt: trace?.attempt,
           }).catch((error: unknown) => console.warn("tool after hook failed", { error: errorMessage(error) }));
         }
+        taskBudget.toolCalls += 1;
         const loopNotice = recordToolCall(toolLoop, event.toolName, endedToolArgs, event.isError);
         if (loopNotice) noticeToolLoop(loopNotice);
+        const toolBudget = checkToolCallBudget(taskBudget, taskBudgetLimits);
+        const hardReason = loopNotice?.hard
+          ? { reason: "tool_calls" as const, value: loopNotice.count }
+          : toolBudget.exhausted;
+        if (hardReason && !hardStopError) {
+          hardStopError = new BudgetExhaustedError(hardReason.reason, hardReason.value, noticeLanguage);
+          emitContextStream({ id: `task-budget-hard-${hardReason.reason}`, text: hardStopError.message });
+          void session.abort();
+        }
         this.finishTrace(
           active.traceId,
           event.isError ? "failed" : "succeeded",
@@ -1634,6 +1663,40 @@ export class PiAgent {
           }
         }, 1_000)
       : undefined;
+    // 成功、超时、取消或报错都把已积累的会话条目落盘：下一轮用当前提示词重建系统消息，
+    // 只恢复真实的 tool_use/tool_result 链，让中断后仍能接着做而不是只靠文本摘要。
+    const persistSessionEntries = () => {
+      if (!sessionKey) return;
+      try {
+        const manager = session.sessionManager;
+        const header = manager.getHeader();
+        if (!header) return;
+        // 只持久化活动分支；超限时保留压缩点与最近消息链，而不是放弃整个会话。
+        const bounded = boundSessionEntries(
+          header as unknown as Parameters<typeof boundSessionEntries>[0],
+          stripImageContent(manager.getBranch() as unknown as readonly SessionEntryLike[]),
+          maxPersistedSessionBytes,
+        );
+        if (bounded.entries.length > 0) {
+          this.store?.saveConversationSessionEntries(sessionKey, JSON.stringify(bounded.entries));
+          if (bounded.truncated) {
+            console.warn("conversation session bounded to persistence limit", {
+              conversationId: sessionKey,
+              dropped: bounded.dropped,
+              maxBytes: maxPersistedSessionBytes,
+            });
+          }
+        } else {
+          console.warn("conversation session entry exceeds persistence limit", {
+            conversationId: sessionKey, maxBytes: maxPersistedSessionBytes,
+          });
+        }
+      } catch (error) {
+        console.warn("persist conversation session failed", {
+          conversationId: sessionKey, error: errorMessage(error),
+        });
+      }
+    };
     try {
       await session.bindExtensions({});
       if (signal?.aborted) throw new Error(
@@ -1643,6 +1706,8 @@ export class PiAgent {
       await session.prompt(request.userPrompt, request.images?.length
         ? { images: request.images.map(({ data, mimeType }) => ({ type: "image", data, mimeType })) }
         : undefined);
+      // 硬预算熔断优先于「半截文本」判断：它已经有自己的终态与可续跑点。
+      if (hardStopError) throw hardStopError;
       // 外部取消优先：中止后的半截文本不能当作完成结果。
       if (signal?.aborted) throw new Error(
         signal.reason instanceof Error ? signal.reason.message : "Pi agent run was aborted",
@@ -1693,39 +1758,6 @@ export class PiAgent {
         activeCompactionTrigger = undefined;
         console.warn("self-triggered context compaction failed", { error: errorMessage(error) });
       }
-      // 把完整会话（含本轮 tool_use/tool_result 与压缩边界）持久化，供下一轮恢复真实上下文。
-      if (sessionKey) {
-        try {
-          const manager = session.sessionManager;
-          const header = manager.getHeader();
-          if (header) {
-            // 只持久化活动分支；超限时保留压缩点与最近消息链，而不是放弃整个会话。
-            const bounded = boundSessionEntries(
-              header as unknown as Parameters<typeof boundSessionEntries>[0],
-              stripImageContent(manager.getBranch() as unknown as readonly SessionEntryLike[]),
-              maxPersistedSessionBytes,
-            );
-            if (bounded.entries.length > 0) {
-              this.store?.saveConversationSessionEntries(sessionKey, JSON.stringify(bounded.entries));
-              if (bounded.truncated) {
-                console.warn("conversation session bounded to persistence limit", {
-                  conversationId: sessionKey,
-                  dropped: bounded.dropped,
-                  maxBytes: maxPersistedSessionBytes,
-                });
-              }
-            } else {
-              console.warn("conversation session entry exceeds persistence limit", {
-                conversationId: sessionKey, maxBytes: maxPersistedSessionBytes,
-              });
-            }
-          }
-        } catch (error) {
-          console.warn("persist conversation session failed", {
-            conversationId: sessionKey, error: errorMessage(error),
-          });
-        }
-      }
       return {
         content,
         model: `${providerLabel}/${model.id}`,
@@ -1760,8 +1792,12 @@ export class PiAgent {
         );
         activeModelCall = undefined;
       }
-      throw error;
+      // abort 会让 SDK 抛出通用错误；熔断与超时原因必须优先，否则终态退化成普通 failed。
+      const abortReason = signal?.aborted && signal.reason instanceof Error ? signal.reason : undefined;
+      throw hardStopError ?? abortReason ?? error;
     } finally {
+      // 失败路径同样留下续跑点；必须在 session.dispose() 之前读取会话条目。
+      persistSessionEntries();
       signal?.removeEventListener("abort", abort);
       unsubscribe();
       if (stallTimer) clearInterval(stallTimer);

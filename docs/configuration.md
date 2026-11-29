@@ -67,7 +67,8 @@ Corvex creates the database parent directory, mirror directory, and workspace di
 | `agent.api_key` | — | — | Provider API key. Managed in the console on the provider record; it is never returned by the API or written to audit logs. |
 | `agent.auto_context_tune` | `true` | Boolean | On a recognized provider overflow, lower the effective context window for that fresh-session retry only. The stored model configuration is never changed. |
 | `agent.request_timeout` | `120s` | Positive duration when enabled | Maximum time for one model request, including SDK retries. |
-| `agent.session_timeout` | `30m` | Positive duration when enabled | Maximum time for one complete Pi agent session. |
+| `agent.session_timeout` | `30m` | Positive duration when enabled | Idle timeout for one Pi agent session. It resets on model activity, so a progressing long task is not cut off. |
+| `agent.session_max_wall_time` | `0` | 0 or positive duration, max 7 days | Hard wall-clock limit for one turn regardless of activity; `0` disables it. |
 | `agent.response_stall_timeout` | `180s` | 0 or positive duration | Abort a turn when the model produces no output (response headers, text, thinking or tool calls) for this long; a waiting notice is streamed to the console while idle. `0` disables the watchdog. Model requests use a matching undici dispatcher so `request_timeout` also covers response headers. |
 | `agent.max_output_tokens` | `4096` | 1–8192 | Maximum requested model output tokens. Each model stores its own value; this is the fallback. |
 | `agent.daily_token_budget` | `0` | 0–1,000,000,000 | UTC-day token budget; `0` disables budget enforcement. |
@@ -132,7 +133,11 @@ Editable keys (stored in SQLite with these underscored names; the YAML equivalen
 | `reasoning_enabled` | Boolean | Let the model reason between tool calls; default on. |
 | `web_blocked_hosts` | List of hostnames | Additional exact hosts to block (and their subdomains). |
 | `agent_request_timeout` | 1–3,600 seconds | Model request timeout; entered in seconds, stored in milliseconds. |
-| `agent_session_timeout` | 1–86,400 seconds | Full session timeout; entered in seconds, stored in milliseconds. |
+| `agent_session_timeout` | 1–86,400 seconds | Session idle timeout; resets on model activity. Entered in seconds, stored in milliseconds. |
+| `agent_session_max_wall_time` | 0–604,800 seconds | Hard wall-clock limit for one turn; `0` disables it. Entered in seconds, stored in milliseconds. |
+| `task_max_rounds_hard` | 0–10,000 | Stop the turn when model calls reach this limit; `0` disables it. |
+| `task_max_output_tokens_hard` | 0–100,000,000 | Stop the turn when output tokens reach this limit; `0` disables it. |
+| `max_tool_calls_hard` | 0–10,000 | Stop the turn after this many tool calls; `0` disables it. |
 | `agent_response_stall_timeout` | 0–3,600 seconds | Abort a turn when the model produces no output (headers, text or tool calls) for this long; the console shows a waiting notice while idle. `0` disables the watchdog. Default `180`. |
 | `skill_paths` | List of paths | Trusted Skill roots, read at the next session creation. |
 | `web_search_backends` | List of backend ids | Search backends in preference order: `tavily`, `exa`, `you`, `tinyfish`, `wikipedia`, `hackernews`, `duckduckgo`, `searxng`. Actual order is a composite score of source quality, success rate and latency; rate-limited backends cool down. |
