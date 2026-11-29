@@ -645,13 +645,60 @@ export class AppStore {
     return row?.entries;
   }
 
-  /**  upsert 会话的 Pi 会话条目。调用方负责脱敏与大小上限。 */
-  saveConversationSessionEntries(conversationId: string, entries: string): void {
+  /** 旧库补上会话条目对应的基线 SHA 列。 */
+  private migrateConversationSessionHeadSha(): void {
+    const columns = this.db.prepare("PRAGMA table_info(conversation_sessions)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "head_sha")) {
+      this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN head_sha TEXT");
+    }
+  }
+
+  /** upsert 会话的 Pi 会话条目；记录写入时的基线 SHA，供下次恢复判断陈旧。 */
+  saveConversationSessionEntries(conversationId: string, entries: string, headSha?: string): void {
     if (!conversationId || !entries) return;
     this.db.prepare(
-      `INSERT INTO conversation_sessions (conversation_id,entries,updated_at) VALUES (?,?,?)
-       ON CONFLICT(conversation_id) DO UPDATE SET entries=excluded.entries, updated_at=excluded.updated_at`,
-    ).run(conversationId, entries, new Date().toISOString());
+      `INSERT INTO conversation_sessions (conversation_id,entries,updated_at,head_sha) VALUES (?,?,?,?)
+       ON CONFLICT(conversation_id) DO UPDATE SET
+         entries=excluded.entries, updated_at=excluded.updated_at,
+         head_sha=COALESCE(excluded.head_sha, conversation_sessions.head_sha)`,
+    ).run(conversationId, entries, new Date().toISOString(), headSha ?? null);
+  }
+
+  /** 读取会话的 token 增长样本，供自适应压缩阈值跨重启复用。 */
+  getCompactionSamples(conversationId: string): number[] {
+    const row = this.db.prepare(
+      "SELECT samples FROM conversation_compaction_samples WHERE conversation_id=?",
+    ).get(conversationId) as { samples: string } | undefined;
+    if (!row) return [];
+    try {
+      const parsed: unknown = JSON.parse(row.samples);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is number =>
+        typeof item === "number" && Number.isFinite(item) && item >= 0,
+      ).slice(-12);
+    } catch {
+      return [];
+    }
+  }
+
+  /** 覆盖写入会话的 token 增长样本；空数组表示清除。 */
+  saveCompactionSamples(conversationId: string, samples: readonly number[]): void {
+    if (samples.length === 0) {
+      this.db.prepare("DELETE FROM conversation_compaction_samples WHERE conversation_id=?").run(conversationId);
+      return;
+    }
+    this.db.prepare(
+      `INSERT INTO conversation_compaction_samples (conversation_id,samples,updated_at) VALUES (?,?,?)
+       ON CONFLICT(conversation_id) DO UPDATE SET samples=excluded.samples, updated_at=excluded.updated_at`,
+    ).run(conversationId, JSON.stringify(samples.slice(-12)), new Date().toISOString());
+  }
+
+  /** 读取会话条目对应的基线 SHA；没有记录时返回 undefined。 */
+  conversationSessionHead(conversationId: string): string | undefined {
+    const row = this.db.prepare(
+      "SELECT head_sha FROM conversation_sessions WHERE conversation_id=?",
+    ).get(conversationId) as { head_sha: string | null } | undefined;
+    return row?.head_sha ?? undefined;
   }
 
   /** 读取会话上次运行时记录的工具目录；兼容早期只存工具名的版本。 */
@@ -1030,6 +1077,9 @@ export class AppStore {
           .run(...ids);
         this.db
           .prepare(`DELETE FROM conversation_push_compensations WHERE conversation_id IN (${placeholders})`)
+          .run(...ids);
+        this.db
+          .prepare(`DELETE FROM conversation_compaction_samples WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
           .prepare(`DELETE FROM conversation_followups WHERE conversation_id IN (${placeholders})`)
@@ -2719,6 +2769,7 @@ export class AppStore {
       this.db.prepare("DELETE FROM conversation_plans WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_goals WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_push_compensations WHERE conversation_id=?").run(conversationId);
+      this.db.prepare("DELETE FROM conversation_compaction_samples WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_turns WHERE conversation_id=?").run(conversationId);
       return this.db.prepare("DELETE FROM conversations WHERE id=?").run(conversationId).changes === 1;
     });
@@ -3851,6 +3902,9 @@ export class AppStore {
         sha TEXT NOT NULL, branch TEXT NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS conversation_compaction_samples (
+        conversation_id TEXT PRIMARY KEY, samples TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS provider_models (
         id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,
         name TEXT NOT NULL, context_window INTEGER NOT NULL, max_output_tokens INTEGER NOT NULL,
@@ -3907,10 +3961,13 @@ export class AppStore {
       CREATE TABLE IF NOT EXISTS conversation_sessions (
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
         entries TEXT NOT NULL, updated_at TEXT NOT NULL,
-        tool_fingerprint TEXT, tool_names TEXT
+        tool_fingerprint TEXT, tool_names TEXT,
+        /** 写入这些条目时轮次固定的分支头；基线变化后旧工具结果不可当当前观察。 */
+        head_sha TEXT
       );
     `);
     // 旧版「模型列表」把供应商与模型混在一张表，升级时拆成供应商 + 模型。
+    this.migrateConversationSessionHeadSha();
     this.migrateLegacyModelProfiles();
     this.migrateLegacyTraceTable();
     this.migrateFeedbackTable();

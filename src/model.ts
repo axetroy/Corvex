@@ -430,6 +430,18 @@ export interface ConversationFollowUp {
   createdAt: string;
 }
 
+/** 长任务的结构化进度；同一 id 的后续事件替换前面的展示。 */
+export interface ConversationProgress {
+  id: string;
+  round: number;
+  toolCalls: number;
+  outputTokens: number;
+  elapsedMs: number;
+  maxRounds?: number;
+  maxOutputTokens?: number;
+  maxToolCalls?: number;
+}
+
 export type ConversationStreamEvent =
   | { type: "text"; reset: boolean; text: string }
   | { type: "thinking"; reset: boolean; text: string; durationMs?: number }
@@ -450,6 +462,8 @@ export type ConversationStreamEvent =
       truncated?: boolean;
     }
   | { type: "context"; context: ConversationStreamContext }
+  /** 轮次进度：模型轮次、工具调用、输出 token 与预算上限。 */
+  | { type: "progress"; progress: ConversationProgress }
   /** 插话状态：queued=已接收，等当前工具轮结束；delivered=已进入模型上下文。 */
   | { type: "interjection"; turnId: string; status: "queued" | "delivered"; text: string }
   /** 计划任务工具的结构化结果，供对话里渲染可跳转的自定义卡片。 */

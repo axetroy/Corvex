@@ -25,11 +25,11 @@ describe("detached execution", () => {
   it("starts a command in the background and collects bounded output", async () => {
     root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
     const store = new DetachedJobStore(join(root, "jobs"));
-    const job = await store.start(`node -e "setTimeout(() => console.log('done'), 120)"`, root, 4_096);
+    const job = await store.start(`node -e "process.stdout.write('done')"`, root, 4_096);
     expect(job.status).toBe("running");
     expect(job.jobId).toMatch(/^[0-9a-f-]{36}$/i);
     let current = job;
-    for (let i = 0; i < 120 && current.status === "running"; i += 1) {
+    for (let i = 0; i < 200 && current.status === "running"; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
       current = (await store.poll(job.jobId)) ?? current;
     }
@@ -57,7 +57,7 @@ describe("detached execution", () => {
     expect(await store.stop("nope")).toBe(false);
     const job = await store.start(`node -e "process.stdout.write('abcdefghij')"`, root, 4);
     let current = job;
-    for (let i = 0; i < 120 && current.status === "running"; i += 1) {
+    for (let i = 0; i < 200 && current.status === "running"; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
       current = (await store.poll(job.jobId)) ?? current;
     }

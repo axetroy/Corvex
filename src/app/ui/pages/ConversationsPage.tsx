@@ -18,7 +18,7 @@ import { useTurnNotifications } from "../lib/useTurnNotifications.js";
 import { errorMessage } from "../../../errors.js";
 import { formatDate, formatOutputTps, formatTokenCount, formatTraceDuration } from "../lib/format.js";
 import type { Copy, Locale } from "../lib/i18n.js";
-import type { ConversationDetail, ConversationMessage, ConversationSkill, ConversationStreamContext, ConversationStreamEvent, ConversationStreamTool, ScheduledTaskCard } from "../lib/types.js";
+import type { ConversationDetail, ConversationMessage, ConversationProgress, ConversationSkill, ConversationStreamContext, ConversationStreamEvent, ConversationStreamTool, ScheduledTaskCard } from "../lib/types.js";
 import { isTransientContextNotice, type ConversationFollowUp } from "../../../model.js";
 import { welcomePromptGroups, welcomePromptText } from "../lib/conversationPrompts.js";
 import { appendInputHistory, readInputHistory, writeInputHistory } from "../lib/inputHistory.js";
@@ -141,6 +141,7 @@ function MessageContent({
   streaming,
   timeline,
   waitingSince,
+  progress,
   onSuggestion,
   showSuggestions,
   execs,
@@ -160,6 +161,8 @@ function MessageContent({
   streaming?: boolean;
   timeline: readonly ConversationTimelineSegment[];
   waitingSince?: number | null;
+  /** 长任务进度快照；仅在流式期间展示。 */
+  progress?: ConversationProgress;
   onSuggestion?: (text: string) => void;
   /** 命令终端状态：execId → 显示条目；流式期间用实时状态，刷新后从落库输出还原。 */
   execs?: ReadonlyMap<string, ExecDisplay>;
@@ -253,6 +256,11 @@ function MessageContent({
       {/* 放在过程块之后，长过程滚动时仍贴近屏幕底部；每次模型调用都会重新出现。 */}
       {streaming && waitingSince !== null && waitingSince !== undefined ? (
         <ModelWaiting since={waitingSince} copy={copy} />
+      ) : null}
+      {streaming && progress ? (
+        <div className="conversation-progress" role="status" aria-live="off">
+          {`${progress.round}${progress.maxRounds ? `/${progress.maxRounds}` : ""} rounds · ${progress.toolCalls}${progress.maxToolCalls ? `/${progress.maxToolCalls}` : ""} tools · ${progress.outputTokens} tok · ${Math.floor(progress.elapsedMs / 1_000)}s`}
+        </div>
       ) : null}
       {settled ? (
         <div className="conversation-message-actions">
@@ -466,6 +474,8 @@ export function ConversationsPage({
   const [changeSha, setChangeSha] = useState("");
   /** 当前轮正在等待模型输出；null 表示已有内容/工具在执行/轮次结束。 */
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  /** 最近一次结构化进度快照；按轮次替换，轮次结束后清空。 */
+  const [progress, setProgress] = useState<ConversationProgress | undefined>(undefined);
   useEffect(() => {
     let active = true;
     if (!selectedConversationId) {
@@ -685,12 +695,14 @@ export function ConversationsPage({
           setPollToken((value) => value + 1);
         },
         onQueue: () => void loadFollowUps(),
+        onProgress: (snapshot) => setProgress(snapshot),
         onDone: (status) => {
           if (flushTimer !== undefined) window.clearTimeout(flushTimer);
           flushTimer = undefined;
           setWaitingSince((current) => resolveWaitingSince(current, { type: "done" }, Date.now()));
           flush();
           setPollToken((value) => value + 1);
+          setProgress(undefined);
           const userMessages = currentConversation?.messages ?? [];
           const assistantIndex = userMessages.findIndex((item) => item.turnId === activeTurnId);
           const request = assistantIndex > 0 ? userMessages[assistantIndex - 1]?.content ?? "" : "";
@@ -1395,6 +1407,7 @@ export function ConversationsPage({
         streaming={streaming}
         timeline={timeline}
         waitingSince={streaming ? waitingSince : null}
+        progress={streaming ? progress : undefined}
         execs={execs}
         conversationId={selectedConversationId}
         onSuggestion={(text) => applySuggestion(text)}

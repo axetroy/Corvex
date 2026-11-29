@@ -14,9 +14,7 @@
 
 ### P2 其它
 
-- 会话 entries 绑定 pinned SHA：publish 推进 `baseSha` 后把旧工具结果标记为过期或丢弃，避免基于陈旧文件状态决策（`src/agent/pi.ts:678-683`）。
-- 自适应压缩阈值样本持久化到 SQLite；会话条目超过 4 MiB 时分片或提升上限，并记录可见的上下文边界事件。
-- 新增结构化 `progress` / `deadline` / `checkpoint` SSE 事件，UI 头部展示轮次、预算剩余与剩余时间（`src/model.ts`、`src/app/ui/components/ConversationTimeline.tsx`）。
+- 结构化 `deadline` / `checkpoint` SSE 事件与更细的 UI 展示；现有 `progress` 事件已覆盖轮次、工具调用、输出 token 与耗时。
 - 统一其余配置项的校验与运维台数值上限（`agent.session_timeout` 已统一）。
 
 ## GitLab Webhook 驱动的事件（延期）

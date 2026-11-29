@@ -969,6 +969,20 @@
 }
 
 /* 每次模型调用的等待反馈：脉冲圆点 + 已等待秒数 + 底部扫光进度条。 */
+.conversation-progress {
+  margin-bottom: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .conversation-pending {
   position: relative;
   display: flex;

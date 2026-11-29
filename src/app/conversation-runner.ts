@@ -1681,6 +1681,8 @@ export class ConversationRunner {
               // 只读子代理：全新上下文、工具集收窄、深度 1，不写会话消息。
               subagentHooks: this.subagentHooks(turn, agent, workspace, signal, language, gitlab),
               subagentDepth: 0,
+              // 持久化会话条目绑定本轮固定快照，基线前进后旧工具结果按过期处理。
+              headSha: turn.headSha,
               // 工具名与描述都取本轮真实注册结果；描述变化也算工具更新。
               toolCatalogHooks: {
                 load: () => this.store.conversationToolCatalog(turn.conversationId)?.tools,
@@ -1778,6 +1780,7 @@ export class ConversationRunner {
               },
               onScheduleCard: (card) => this.publishStream(turn.turnId, { type: "scheduled_task_card", card }),
               onContextDelta: (context) => this.publishStream(turn.turnId, { type: "context", context }),
+              onProgressDelta: (progress) => this.publishStream(turn.turnId, { type: "progress", progress }),
               onExecStart: (execId, stop) => this.execStops.set(execId, { turnId: turn.turnId, stop }),
               onExecEnd: (execId) => this.execStops.delete(execId),
               onExecDelta: (delta) => this.publishStream(turn.turnId, { type: "exec", ...delta }),

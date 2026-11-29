@@ -1546,4 +1546,23 @@ describe("fork conversation state", () => {
     expect(local.listPushCompensations()).toEqual([]);
     local.close();
   });
+
+  it("binds session entries to a baseline SHA and persists compaction samples", async () => {
+    const local = await AppStore.open(":memory:");
+    const created = local.createConversation({
+      projectId: 7, projectName: "g/p", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const id = created.conversationId;
+    local.saveConversationSessionEntries(id, JSON.stringify([{ type: "session" }]), "b".repeat(40));
+    expect(local.conversationSessionHead(id)).toBe("b".repeat(40));
+    // 不传 SHA 的调用不能抹掉已有基线。
+    local.saveConversationSessionEntries(id, JSON.stringify([{ type: "session" }]));
+    expect(local.conversationSessionHead(id)).toBe("b".repeat(40));
+    local.saveCompactionSamples(id, [100, 200]);
+    expect(local.getCompactionSamples(id)).toEqual([100, 200]);
+    local.saveCompactionSamples(id, []);
+    expect(local.getCompactionSamples(id)).toEqual([]);
+    local.close();
+  });
 });

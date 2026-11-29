@@ -15,7 +15,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import type { AssistantMessageEvent, AssistantMessage, StreamOptions, ThinkingContent, UserMessage } from "@earendil-works/pi-ai";
 import type { CorvexConfig, ResponseLanguage } from "../config/config.js";
 import { errorMessage } from "../errors.js";
-import type { ConversationMode, ConversationStreamContext, ConversationStreamTool, ScheduledTaskCard, ScheduledTaskCardItem, TraceEntry, TraceKind, ModelTaskType, TraceScope, ThinkingLevel } from "../model.js";
+import type { ConversationMode, ConversationProgress, ConversationStreamContext, ConversationStreamTool, ScheduledTaskCard, ScheduledTaskCardItem, TraceEntry, TraceKind, ModelTaskType, TraceScope, ThinkingLevel } from "../model.js";
 import type { AppStore } from "../store.js";
 import { callAsyncHook, type CorvexHooks } from "../app/hooks.js";
 
@@ -81,7 +81,9 @@ export const maxAgentUserPromptBytes = 80 << 10;
 /** 估算用的固定开销：system 提示、工具定义与消息框架。 */
 const framingOverheadTokens = 2_000;
 /** 持久化会话条目的字节上限；超过后跳过写入，避免把 SQLite 撑爆。 */
-const maxPersistedSessionBytes = 4 << 20;
+// 长任务的真实 tool_use/tool_result 链很容易超过 4 MiB；提升到 16 MiB，
+// 仍由 boundSessionEntries 有界裁剪，避免把 SQLite 撑爆。
+const maxPersistedSessionBytes = 16 << 20;
 
 /** 空正文重试时逐级降低思考等级，直到 off（返回 undefined 表示无法再降）。 */
 export function lowerThinkingLevel(level: string): ThinkingLevel | undefined {
@@ -119,7 +121,7 @@ export class EmptyCompletionError extends Error {
 }
 
 /** 解析持久化的 Pi 会话条目；格式异常或超限时按「无会话」处理，不阻断新一轮。 */
-function restoreSessionEntries(raw: string | undefined): FileEntry[] | undefined {
+function restoreSessionEntries(raw: string | undefined, stale = false): FileEntry[] | undefined {
   if (!raw || Buffer.byteLength(raw) > maxPersistedSessionBytes) return undefined;
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -132,7 +134,10 @@ function restoreSessionEntries(raw: string | undefined): FileEntry[] | undefined
     // 本轮始终用当前 systemPrompt + 工具目录重建，故恢复时不保留历史 system 条目。
     const usable = (parsed as FileEntry[]).filter((entry) => {
       const message = (entry as { message?: { role?: string } }).message;
-      return !(entry.type === "message" && message?.role === "system");
+      if (entry.type === "message" && message?.role === "system") return false;
+      // 基线已前进：旧 toolResult 描述的是另一个提交的文件状态，不能当当前观察。
+      if (stale && entry.type === "message" && message?.role === "toolResult") return false;
+      return true;
     });
     return usable;
   } catch {
@@ -348,6 +353,8 @@ export interface ModelRequest {
   subagent?: { name: string; runId: string; allowedTools: readonly string[] };
   /** 当前委派深度；0 为顶层轮次。 */
   subagentDepth?: number;
+  /** 本轮固定的分支头；与持久化条目的基线不同时旧工具结果按过期处理。 */
+  headSha?: string;
   /**
    * 对话轮次的模式；仅 `taskType === "conversation"` 时使用，用于派生工具能力。
    * 省略时按 `defaultConversationMode`（可读可写）处理。
@@ -400,6 +407,8 @@ export interface ModelRequest {
    * 同一 id 的后续事件替换前面的提示（例如「正在压缩」→「已压缩」）。
    */
   onContextDelta?: (context: ConversationStreamContext) => void;
+  /** 长任务进度快照；同一 id 的后续事件替换前面的展示。 */
+  onProgressDelta?: (progress: ConversationProgress) => void;
   /** GitLab 协作模式下当前对话绑定的项目 ID；所有 GitLab 工具都固定到该项目。 */
   conversationProjectId?: number;
   /** 当前对话 ID；用于按对话平滑每轮 token 增长，动态调整压缩阈值。 */
@@ -709,9 +718,23 @@ export class PiAgent {
     const sessionKey = request.taskType === "conversation" && request.conversationId && !request.noTools && !request.subagent
       ? request.conversationId
       : undefined;
+    const savedHeadSha = sessionKey ? this.store?.conversationSessionHead(sessionKey) : undefined;
+    const staleSession = Boolean(sessionKey && savedHeadSha && request.headSha && savedHeadSha !== request.headSha);
     const restoredEntries = sessionKey
-      ? restoreSessionEntries(this.store?.conversationSessionEntries(sessionKey))
+      ? restoreSessionEntries(this.store?.conversationSessionEntries(sessionKey), staleSession)
       : undefined;
+    if (staleSession) {
+      try {
+        request.onContextDelta?.({
+          id: `context-stale-${request.turnId ?? Date.now()}`,
+          text: noticeLanguage === "zh-CN"
+            ? "会话基线已前进：较早的工具结果来自旧提交并已丢弃；请用读取工具重新核实当前文件状态。"
+            : "The session baseline advanced: earlier tool results came from an older commit and were dropped; re-read the current files before relying on them.",
+        });
+      } catch (error) {
+        console.warn("stale session notice failed", { error: errorMessage(error) });
+      }
+    }
     const repositoryRoot = await realpath(workingDirectory);
     // linked worktree 的 `.git` 文件里写的是镜像裸库的 realpath（macOS 上 /var 会被解析到 /private/var），
     // 沙箱必须按同一 realpath 只读挂载，否则容器里的 git 解析不到 gitdir。
@@ -903,6 +926,19 @@ export class PiAgent {
         request.onContextDelta(context);
       } catch (error) {
         console.warn("context stream callback failed", { error: errorMessage(error) });
+      }
+    };
+    const progressId = `progress-${request.turnId ?? "turn"}`;
+    const progressStartedAt = Date.now();
+    const emitProgress = (partial: {
+      round: number; toolCalls: number; outputTokens: number;
+      maxRounds?: number; maxOutputTokens?: number; maxToolCalls?: number;
+    }) => {
+      if (!request.onProgressDelta) return;
+      try {
+        request.onProgressDelta({ id: progressId, ...partial, elapsedMs: Date.now() - progressStartedAt });
+      } catch (error) {
+        console.warn("progress stream callback failed", { error: errorMessage(error) });
       }
     };
     // 每个会话一个循环检测器：同一签名重复或连续失败时提示模型换策略，避免长任务空转。
@@ -1602,6 +1638,14 @@ export class PiAgent {
           });
           emitContextStream({ id: `task-budget-${reason}`, text: notice });
         }
+        emitProgress({
+          round: taskBudget.rounds,
+          toolCalls: taskBudget.toolCalls,
+          outputTokens: taskBudget.outputTokens,
+          ...(taskBudgetLimits.maxRounds > 0 ? { maxRounds: taskBudgetLimits.maxRounds } : {}),
+          ...(taskBudgetLimits.maxOutputTokens > 0 ? { maxOutputTokens: taskBudgetLimits.maxOutputTokens } : {}),
+          ...(taskBudgetLimits.hardMaxToolCalls > 0 ? { maxToolCalls: taskBudgetLimits.hardMaxToolCalls } : {}),
+        });
       } else if (event.type === "tool_execution_start") {
         const traceId = this.startTrace(trace, "tool", event.toolName, "", JSON.stringify(event.args), {
           round: currentRound || undefined,
@@ -1722,7 +1766,7 @@ export class PiAgent {
           maxPersistedSessionBytes,
         );
         if (bounded.entries.length > 0) {
-          this.store?.saveConversationSessionEntries(sessionKey, JSON.stringify(bounded.entries));
+          this.store?.saveConversationSessionEntries(sessionKey, JSON.stringify(bounded.entries), request.headSha);
           if (bounded.truncated) {
             console.warn("conversation session bounded to persistence limit", {
               conversationId: sessionKey,
@@ -1776,7 +1820,9 @@ export class PiAgent {
         if (config.agent.compactionDynamicThreshold && baselineTokens !== undefined) {
           const growth = Math.max(0, tokens - baselineTokens);
           const key = request.conversationId;
-          const previous = key ? this.growthByConversation.get(key) ?? [] : [];
+          const previous = key
+            ? this.store?.getCompactionSamples(key) ?? this.growthByConversation.get(key) ?? []
+            : [];
           const adaptive = resolveAdaptiveCompactionThreshold({
             window: config.agent.contextWindow,
             baseThreshold: selfCompactThreshold,
@@ -1785,7 +1831,10 @@ export class PiAgent {
             previous,
           });
           effectiveThreshold = adaptive.threshold;
-          if (key) this.growthByConversation.set(key, adaptive.samples);
+          if (key) {
+            this.growthByConversation.set(key, adaptive.samples);
+            this.store?.saveCompactionSamples(key, adaptive.samples);
+          }
         }
         if (tokens >= effectiveThreshold) {
           activeCompactionTrigger = {

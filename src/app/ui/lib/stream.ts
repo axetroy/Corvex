@@ -1,5 +1,5 @@
 import { isConversationTurnStatus } from "../../../model.js";
-import type { ConversationStreamContext, ConversationStreamTool, ConversationTurnStatus } from "../../../model.js";
+import type { ConversationProgress, ConversationStreamContext, ConversationStreamTool, ConversationTurnStatus } from "../../../model.js";
 import type { ConversationStreamEvent, ScheduledTaskCard } from "./types.js";
 
 /**
@@ -68,6 +68,15 @@ export function parseSseFrames(buffer: string): {
       if (typeof context.id === "string" && typeof context.text === "string") {
         events.push({ type: "context", context: context as unknown as ConversationStreamContext });
       }
+    } else if (event.type === "progress" && event.progress && typeof event.progress === "object" && !Array.isArray(event.progress)) {
+      const progress = event.progress as Record<string, unknown>;
+      if (
+        typeof progress.id === "string" && typeof progress.round === "number" &&
+        typeof progress.toolCalls === "number" && typeof progress.outputTokens === "number" &&
+        typeof progress.elapsedMs === "number"
+      ) {
+        events.push({ type: "progress", progress: progress as unknown as ConversationProgress });
+      }
     } else if (event.type === "tool" && event.tool && typeof event.tool === "object" && !Array.isArray(event.tool)) {
       const tool = event.tool as Record<string, unknown>;
       if (
@@ -109,6 +118,8 @@ export interface ConversationStreamHandlers {
   onExec?: (event: Extract<ConversationStreamEvent, { type: "exec" }>) => void;
   /** 上下文压缩/裁剪通知；同一 id 的后续事件替换前面的提示。 */
   onContext?: (context: ConversationStreamContext) => void;
+  /** 长任务进度快照；同一 id 的后续事件替换前面的展示。 */
+  onProgress?: (progress: ConversationProgress) => void;
   /** 插话状态：queued=已接收等模型处理，delivered=已进入模型上下文；同时触发详情刷新显示气泡。 */
   onInterjection?: (turnId: string, status: "queued" | "delivered", text: string) => void;
   /** 计划任务工具的结构化结果，供对话里渲染可跳转卡片。 */
@@ -162,6 +173,8 @@ export async function streamConversationTurn(
           handlers.onExec?.(event);
         } else if (event.type === "context") {
           handlers.onContext?.(event.context);
+        } else if (event.type === "progress") {
+          handlers.onProgress?.(event.progress);
         } else if (event.type === "scheduled_task_card") {
           handlers.onScheduledTaskCard?.(event.card);
         } else if (event.type === "interjection") {
