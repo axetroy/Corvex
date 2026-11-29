@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
-import { Select, Tag, Tooltip, Typography } from "antd";
+import { Dropdown, Select, Tooltip, Typography } from "antd";
 import { useNavigate } from "react-router-dom";
 import { fetchJson, sendJson } from "../lib/api.js";
 import { settingsPath } from "../lib/routing.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import type { ModelProviderDetails } from "../lib/types.js";
+import { CheckIcon, SettingsIcon } from "./icons.js";
 import {
   activeModelSelection,
   findModelSelection,
@@ -37,6 +37,7 @@ export function ComposerModelPicker({ copy, disabled }: Props) {
   const [switchingThinking, setSwitchingThinking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
   const [error, setError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
 
@@ -66,37 +67,7 @@ export function ComposerModelPicker({ copy, disabled }: Props) {
   const active = useMemo(() => activeModelSelection(providers), [providers]);
   const activeValue = active ? modelOptionValue(active.provider.id, active.model.id) : undefined;
   const hasModels = groups.length > 0;
-
-  // 分组标题标出系统级供应商；选项同时展示上下文窗口（K）。
-  const selectGroups: Array<{ label: ReactNode; options: Array<{ label: ReactNode; value: string }> }> = groups.map((group) => ({
-    label: (
-      <span className="composer-model-group">
-        <span>{group.label}</span>
-        {group.system ? <Tag className="composer-model-system">{copy.systemProviderBadge}</Tag> : null}
-      </span>
-    ),
-    options: group.options.map((option) => ({
-      value: option.value,
-      label: (
-        <span className="composer-model-option">
-          <span className="composer-model-option-name">{option.label}</span>
-          <span className="composer-model-option-context">{option.context}</span>
-        </span>
-      ),
-    })),
-  }));
-
   const thinkingLabelKey = thinkingLevelOptions.find((option) => option.value === thinkingLevel)?.labelKey ?? "thinkingLevelMedium";
-
-  const activeLabel: ReactNode = active ? (
-    <span className="conversation-composer-model-value">
-      {active.provider.name} / {active.model.name}
-      <span className="composer-model-option-context">{formatContextWindowK(active.model.contextWindow)}</span>
-      {active.provider.ownerUserId === "" ? (
-        <Tag className="composer-model-system">{copy.systemProviderBadge}</Tag>
-      ) : null}
-    </span>
-  ) : copy.composerModelEmpty;
 
   async function switchThinking(value: string) {
     const previous = thinkingLevel;
@@ -139,37 +110,95 @@ export function ComposerModelPicker({ copy, disabled }: Props) {
     }
   }
 
+  // 自定义面板：按供应商分区，选中项用勾选 + 柔和底色，管理入口固定底部。
+  const modelPanel = (
+    <div className="composer-model-panel" role="menu" aria-label={copy.composerModel}>
+      <div className="composer-model-panel-head">
+        <span className="composer-model-panel-title">{copy.composerModel}</span>
+        {active ? (
+          <span className="composer-model-panel-current">{active.provider.name} / {active.model.name}</span>
+        ) : null}
+      </div>
+      <div className="composer-model-panel-list">
+        {groups.map((group) => (
+          <div className="composer-model-section" key={group.label}>
+            <div className="composer-model-section-head">
+              <span>{group.label}</span>
+              {group.system ? <span className="composer-model-system">{copy.systemProviderBadge}</span> : null}
+            </div>
+            {group.options.map((option) => {
+              const selected = option.value === activeValue;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  className={`composer-model-item${selected ? " is-selected" : ""}`}
+                  disabled={disabled || switching}
+                  onClick={() => {
+                    setModelOpen(false);
+                    if (!selected) void switchModel(option.value);
+                  }}
+                >
+                  <span className="composer-model-item-check"><CheckIcon /></span>
+                  <span className="composer-model-item-name">{option.label}</span>
+                  <span className="composer-model-item-context">{option.context}</span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+        {!hasModels ? <div className="composer-model-empty">{copy.composerModelEmpty}</div> : null}
+      </div>
+      <div className="composer-model-panel-foot">
+        <button
+          type="button"
+          className="composer-model-manage"
+          onClick={() => {
+            setModelOpen(false);
+            navigate(settingsPath("model"));
+          }}
+        >
+          <SettingsIcon />
+          <span>{copy.composerModelManage}</span>
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="conversation-composer-model">
       <Tooltip title={copy.composerModelHint}>
         <span className="conversation-composer-model-label">{copy.composerModel}</span>
       </Tooltip>
-      <Select<string>
-        className="conversation-composer-model-select"
-        aria-label={copy.composerModel}
-        variant="borderless"
-        size="small"
-        popupMatchSelectWidth={false}
-        value={hasModels ? activeValue : undefined}
-        placeholder={copy.composerModelEmpty}
-        options={selectGroups}
-        loading={loading || switching}
+      <Dropdown
+        open={modelOpen}
+        onOpenChange={setModelOpen}
+        trigger={["click"]}
+        placement="bottomLeft"
         disabled={disabled || switching}
-        labelRender={() => activeLabel}
-        onChange={(value) => void switchModel(value)}
-        classNames={{ popup: { root: "composer-model-popup" } }}
-        dropdownRender={(menu) => (
-          <>
-            {menu}
-            {/* 没配模型时下拉也要能打开，否则用户到不了配置入口。 */}
-            <div className="composer-model-manage">
-              <button type="button" onClick={() => navigate(settingsPath("model"))}>
-                {copy.composerModelManage}
-              </button>
-            </div>
-          </>
-        )}
-      />
+        popupRender={() => modelPanel}
+        classNames={{ root: "composer-model-popup" }}
+      >
+        <button
+          type="button"
+          className="conversation-composer-model-trigger"
+          aria-label={copy.composerModel}
+          title={active ? `${active.provider.name} / ${active.model.name}` : copy.composerModelEmpty}
+          disabled={disabled || switching}
+        >
+          {active ? (
+            <>
+              <span className="conversation-composer-model-name">{active.model.name}</span>
+              <span className="conversation-composer-model-context">{formatContextWindowK(active.model.contextWindow)}</span>
+            </>
+          ) : (
+            <span className="conversation-composer-model-placeholder">{loading ? "…" : copy.composerModelEmpty}</span>
+          )}
+          <span className="conversation-composer-model-caret" aria-hidden="true">⌄</span>
+        </button>
+      </Dropdown>
       <Tooltip title={reasoningEnabled ? copy.composerThinkingHint : copy.composerThinkingDisabled}>
         <span className="conversation-composer-model-label">{copy.composerThinking}</span>
       </Tooltip>

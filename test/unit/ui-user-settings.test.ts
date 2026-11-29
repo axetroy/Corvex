@@ -23,10 +23,12 @@ describe("user-facing settings entry points", () => {
     const picker = source("src/app/ui/components/ComposerModelPicker.tsx");
     expect(picker).toContain("useNavigate");
     expect(picker).toContain('settingsPath("model")');
-    expect(picker).toContain("dropdownRender");
+    expect(picker).toContain("popupRender");
+    expect(picker).toContain("composer-model-manage");
     expect(picker).toContain("composerModelManage");
-    // 没有模型时也要能打开下拉，否则到不了管理入口。
+    // 没有模型时也要能打开面板，否则到不了管理入口。
     expect(picker).not.toContain("disabled={disabled || switching || !hasModels}");
+    expect(picker).toContain("disabled={disabled || switching}");
     const page = source("src/app/ui/pages/UserSettingsPage.tsx");
     expect(page).toContain("useSearchParams");
     expect(page).toContain('searchParams.get("tab")');

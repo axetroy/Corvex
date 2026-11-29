@@ -2466,11 +2466,62 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
   font-size: 12px;
 }
 
-.conversation-composer-model-select.ant-select {
+/* 模型触发器：轻量胶囊，点到才展开面板，避免把大段文字塞进输入栏。 */
+.conversation-composer-model-trigger {
+  display: inline-flex;
   min-width: 0;
-  max-width: min(200px, 100%);
-  flex: 0 1 auto;
+  max-width: 200px;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--conversation-border);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--conversation-ink);
   font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.conversation-composer-model-trigger:hover {
+  border-color: var(--conversation-border-strong);
+  background: var(--bg-hover);
+}
+
+.conversation-composer-model-trigger:focus-visible {
+  outline: 2px solid var(--conversation-brand);
+  outline-offset: 1px;
+}
+
+.conversation-composer-model-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.conversation-composer-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-composer-model-context {
+  flex: none;
+  color: var(--conversation-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.conversation-composer-model-placeholder {
+  color: var(--conversation-muted);
+}
+
+.conversation-composer-model-caret {
+  flex: none;
+  color: var(--conversation-muted);
+  font-size: 11px;
+  line-height: 1;
 }
 
 /* 思考等级：按当前文案自适应宽度，兼容中文两字与英文更长文案，不写死宽度。 */
@@ -2496,90 +2547,193 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
   font-size: 10px;
 }
 
-.conversation-composer-model-value {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
-  white-space: nowrap;
-}
-
 .conversation-composer-model-error.ant-typography {
   flex: 0 1 auto;
   min-width: 0;
   font-size: 12px;
 }
 
-/* 模型选择器：选项展示上下文窗口，分组标出系统级供应商。 */
-.composer-model-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+/* 模型面板：下拉 portal 到 body，配色变量在 popup 根节点上单独声明。 */
+.composer-model-popup.ant-dropdown {
+  padding: 0;
 }
 
-.composer-model-system.ant-tag {
-  margin-inline-end: 0;
-  padding-inline: 4px;
-  border-color: var(--primary-soft);
-  color: var(--primary-strong);
-  background: var(--primary-soft);
-  font-size: 10px;
-  line-height: 15px;
-  margin-left: 4px;
-  margin-right: 4px;
+.composer-model-popup {
+  --model-panel-ink: var(--conversation-ink, var(--text));
+  --model-panel-muted: var(--conversation-muted, var(--text-muted));
+  --model-panel-border: var(--conversation-border, var(--border));
+  --model-panel-brand: var(--conversation-brand, var(--primary));
+  --model-panel-soft: var(--conversation-brand-soft, var(--primary-soft));
+  --model-panel-hover: var(--bg-hover);
+  --model-panel-surface: var(--bg-panel);
 }
 
-.composer-model-option {
-  display: inline-flex;
-  width: 100%;
-  align-items: center;
+.composer-model-panel {
+  display: flex;
+  width: 296px;
+  max-height: min(70vh, 440px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--model-panel-border);
+  border-radius: 12px;
+  background: var(--model-panel-surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 12%);
+  color: var(--model-panel-ink);
+}
+
+.composer-model-panel-head {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
-.composer-model-option-name {
+.composer-model-panel-title {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.composer-model-panel-current {
   min-width: 0;
+  overflow: hidden;
+  color: var(--model-panel-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-panel-list {
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.composer-model-section + .composer-model-section {
+  margin-top: 6px;
+}
+
+.composer-model-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 4px;
+  color: var(--model-panel-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.composer-model-system {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--model-panel-soft);
+  color: var(--model-panel-brand);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.composer-model-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--model-panel-ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-model-item:hover {
+  background: var(--model-panel-hover);
+}
+
+.composer-model-item.is-selected {
+  background: var(--model-panel-soft);
+  color: var(--model-panel-brand);
+}
+
+.composer-model-item:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.composer-model-item-check {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  color: var(--model-panel-brand);
+}
+
+.composer-model-item:not(.is-selected) .composer-model-item-check {
+  visibility: hidden;
+}
+
+.composer-model-item-check svg {
+  width: 14px;
+  height: 14px;
+}
+
+.composer-model-item-name {
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.composer-model-option-context {
-  flex: 0 0 auto;
-  margin-inline-start: 6px;
-  color: var(--conversation-muted);
+.composer-model-item-context {
+  flex: none;
+  color: var(--model-panel-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
 }
 
-/* 下拉底部的管理入口：下拉 portal 到 body，配色变量在 popup 根节点上单独声明。 */
-.composer-model-popup {
-  --composer-model-manage-ink: var(--conversation-ink, var(--text));
-  --composer-model-manage-border: var(--conversation-border-soft, var(--border-soft));
-  --composer-model-manage-hover: var(--bg-hover);
+.composer-model-item.is-selected .composer-model-item-context {
+  color: var(--model-panel-brand);
+  opacity: 0.8;
+}
+
+.composer-model-empty {
+  padding: 18px 12px;
+  color: var(--model-panel-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.composer-model-panel-foot {
+  padding: 6px;
+  border-top: 1px solid var(--border-soft);
 }
 
 .composer-model-manage {
-  margin-top: 4px;
-  padding: 6px 8px 4px;
-  border-top: 1px solid var(--composer-model-manage-border);
-}
-
-.composer-model-manage button {
+  display: flex;
   width: 100%;
-  padding: 6px 8px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--composer-model-manage-ink);
+  color: var(--model-panel-ink);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
 }
 
-.composer-model-manage button:hover {
-  background: var(--composer-model-manage-hover);
+.composer-model-manage:hover {
+  background: var(--model-panel-hover);
+}
+
+.composer-model-manage svg {
+  width: 15px;
+  height: 15px;
+  color: var(--model-panel-muted);
 }
 
 @media (max-width: 640px) {
