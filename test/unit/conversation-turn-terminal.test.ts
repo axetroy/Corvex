@@ -99,6 +99,40 @@ describe("conversation turn terminal state", () => {
     expect(clearConversationChangesRef).toHaveBeenCalledWith(7, "conv", undefined);
   });
 
+  it("skips the empty checkpoint when a turn only performed git history operations", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-checkpoint-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const saveConversationChanges = vi.fn(async () => undefined);
+    const setConversationTurnCheckpoint = vi.fn(async () => undefined);
+    const target = runner as unknown as {
+      repo: {
+        saveConversationChanges: typeof saveConversationChanges;
+        setConversationTurnCheckpoint: typeof setConversationTurnCheckpoint;
+      };
+      store: { getToolEvidence: (ids: string[]) => Array<{ name: string }> };
+      persistChanges: (workspace: unknown, conversationId: string, turnId: string) => Promise<boolean>;
+    };
+    target.repo = { saveConversationChanges, setConversationTurnCheckpoint } as never;
+    target.store = { getToolEvidence: () => [{ name: "git_rebase" }] } as never;
+
+    await expect(target.persistChanges({}, "conv", "turn")).resolves.toBe(true);
+    expect(saveConversationChanges).toHaveBeenCalledTimes(1);
+    expect(setConversationTurnCheckpoint).not.toHaveBeenCalled();
+
+    // 有文件写入时仍要留检查点。
+    target.store = {
+      getToolEvidence: () => [{ name: "git_rebase" }, { name: "edit_file" }],
+    } as never;
+    await expect(target.persistChanges({}, "conv", "turn")).resolves.toBe(true);
+    expect(setConversationTurnCheckpoint).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a failed change save instead of silently succeeding", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-turn-save-"));
     store = await AppStore.open(":memory:");

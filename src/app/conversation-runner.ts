@@ -473,13 +473,26 @@ export class ConversationRunner {
     return withGitToolBudget(adapter, this.config.agent.gitToolCallLimit);
   }
 
+  /**
+   * 只有 git 历史操作、没有任何文件写入的轮次，不需要再留一个 tree 完全相同的 checkpoint 提交；
+   * 否则每次 rebase/revert 都会在会话 ref 上堆一个空提交。
+   */
+  private isHistoryOnlyTurn(turnId: string): boolean {
+    const historyWrites = new Set(["git_rebase", "git_merge", "git_revert", "git_cherry_pick"]);
+    const fileWrites = new Set(["write_file", "edit_file", "delete_file", "move_file", "copy_file", "install_skill"]);
+    const tools = this.store.getToolEvidence([turnId]);
+    return tools.some((tool) => historyWrites.has(tool.name)) &&
+      !tools.some((tool) => fileWrites.has(tool.name));
+  }
+
   private async persistChanges(
     workspace: Workspace, conversationId: string, turnId: string, signal?: AbortSignal,
   ): Promise<boolean> {
     try {
       const saved = await this.repo.saveConversationChanges(workspace, conversationId, signal, undefined, turnId);
-      // 没有文件改动的轮次也要留下检查点，否则聊天时间线里这一轮没有可还原状态。
-      if (!saved) {
+      // 没有文件改动的轮次也要留下检查点，否则聊天时间线里这一轮没有可还原状态；
+      // 但纯历史操作轮次跳过，避免空提交污染历史。
+      if (!saved && !this.isHistoryOnlyTurn(turnId)) {
         await this.repo.setConversationTurnCheckpoint(
           workspace.projectId, conversationId, turnId, workspace.headSha, signal,
         );
