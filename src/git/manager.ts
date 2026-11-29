@@ -1657,7 +1657,7 @@ export class GitManager {
   }
 
   private validateBranchName(name: string): void {
-    if (!isValidBranchName(name, 128)) throw new Error("invalid branch name");
+    if (!isValidBranchName(name)) throw new Error("invalid branch name");
   }
 
   /** 在 worktree 的当前提交上创建本地分支，不切换 HEAD。 */

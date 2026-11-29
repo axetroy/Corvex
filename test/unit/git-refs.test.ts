@@ -29,6 +29,10 @@ describe("git branch name validation", () => {
       "feature/名字 with space",
       "HEAD@{0}",
       "@",
+      // Git 逐段拒绝：中间段不能以 . 开头或以 .lock 结尾。
+      "foo.lock/bar",
+      "foo/.bar",
+      "foo/bar./baz",
     ]) {
       expect(isValidBranchName(name)).toBe(false);
     }

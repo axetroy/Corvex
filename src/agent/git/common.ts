@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { toWorktreeRelative, virtualizeError } from "../fs/virtual-path.js";
 import type { GitCommitLogResult, GitWorkspaceStatus } from "../../git/manager.js";
-import { branchNamePatternSource } from "../../git/refs.js";
+import { branchNamePatternSource, maxBranchNameLength } from "../../git/refs.js";
 
 /**
  * Git 工具适配器：所有实现都绑定当前会话的项目与 worktree，
@@ -46,13 +46,13 @@ export const limitParam = Type.Optional(Type.Integer({ minimum: 1, maximum: 50 }
 export const pathParam = Type.Optional(Type.String({ minLength: 1, maxLength: 4096 }));
 export const branchNameParam = Type.String({
   minLength: 1,
-  maxLength: 128,
+  maxLength: maxBranchNameLength,
   pattern: branchNamePatternSource,
 });
 /** 变基目标：完整提交 SHA 或本地/远端跟踪分支名。 */
 export const rebaseTargetParam = Type.String({
   minLength: 1,
-  maxLength: 128,
+  maxLength: maxBranchNameLength,
   pattern: `^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64}|${branchNamePatternSource.slice(1, -1)})$`,
 });
 
