@@ -1,6 +1,7 @@
-import { readFile, lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
-import type { ResponseLanguage } from "../config/config.js";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ResponseLanguage } from "../../../config/config.js";
 
 /** 按优先级尝试的项目指导文件名；`override` 优先，与主流 Agent 的发现规则一致。 */
 const candidates = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"] as const;
@@ -81,4 +82,32 @@ export async function readProjectGuidance(
     }
   }
   return empty;
+}
+
+export interface ProjectGuidanceExtensionOptions {
+  worktreeRoot: string;
+  enabled: boolean;
+  maxBytes: number;
+  language: ResponseLanguage;
+  /** 注入完成后的通知回调（字节数与是否截断），由外层接 UI 通道。 */
+  onNotice?: (bytes: number, truncated: boolean) => void;
+}
+
+/**
+ * 项目指导扩展：每轮从固定 SHA 的 worktree 现读 AGENTS.md，框定为不可信数据后
+ * 写入 system prompt 的 project_guidance 段，并把注入情况通知外层。
+ */
+export function createProjectGuidanceExtension(options: ProjectGuidanceExtensionOptions): (pi: ExtensionAPI) => void {
+  return (pi) => {
+    pi.on("before_agent_start", async (event) => {
+      const guidance = await readProjectGuidance(options.worktreeRoot, {
+        enabled: options.enabled,
+        maxBytes: options.maxBytes,
+        language: options.language,
+      });
+      if (guidance.files.length === 0) return;
+      event.systemPromptOptions.sections.project_instructions = guidance.files[0]!.content;
+      options.onNotice?.(guidance.bytes, guidance.truncated);
+    });
+  };
 }

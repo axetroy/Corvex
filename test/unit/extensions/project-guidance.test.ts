@@ -2,7 +2,8 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readProjectGuidance } from "../../src/agent/project-guidance.js";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createProjectGuidanceExtension, readProjectGuidance } from "../../../src/agent/extensions/project-guidance/index.js";
 
 describe("project AGENTS.md guidance", () => {
   let directory = "";
@@ -66,5 +67,54 @@ describe("project AGENTS.md guidance", () => {
     await writeFile(join(directory, "AGENTS.md"), "ignored");
     const result = await readProjectGuidance(directory, { enabled: false, maxBytes: 32_768, language: "en" });
     expect(result.files).toEqual([]);
+  });
+});
+
+describe("project guidance extension", () => {
+  let directory = "";
+
+  afterEach(async () => {
+    if (directory) await rm(directory, { recursive: true, force: true });
+    directory = "";
+  });
+
+  it("injects framed guidance into the system prompt and notifies", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-guidance-ext-"));
+    await writeFile(join(directory, "AGENTS.md"), "Run lint.");
+    const sections: Record<string, string> = {};
+    let handler: ((event: Record<string, unknown>) => Promise<void>) | undefined;
+    const notices: Array<{ bytes: number; truncated: boolean }> = [];
+    const pi = {
+      on: (name: string, fn: (event: Record<string, unknown>) => Promise<void>) => {
+        if (name === "before_agent_start") handler = fn;
+        return () => { handler = undefined; };
+      },
+    } as unknown as ExtensionAPI;
+    createProjectGuidanceExtension({
+      worktreeRoot: directory, enabled: true, maxBytes: 32_768, language: "en",
+      onNotice: (bytes, truncated) => notices.push({ bytes, truncated }),
+    })(pi);
+    await handler?.({ systemPromptOptions: { sections } });
+    expect(sections.project_instructions).toContain("Run lint.");
+    expect(sections.project_instructions).toContain("untrusted repository data");
+    expect(notices).toHaveLength(1);
+  });
+
+  it("does nothing when disabled", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-guidance-ext-"));
+    await writeFile(join(directory, "AGENTS.md"), "ignored");
+    const sections: Record<string, string> = {};
+    let handler: ((event: Record<string, unknown>) => Promise<void>) | undefined;
+    const pi = {
+      on: (name: string, fn: (event: Record<string, unknown>) => Promise<void>) => {
+        if (name === "before_agent_start") handler = fn;
+        return () => { handler = undefined; };
+      },
+    } as unknown as ExtensionAPI;
+    createProjectGuidanceExtension({
+      worktreeRoot: directory, enabled: false, maxBytes: 32_768, language: "en",
+    })(pi);
+    await handler?.({ systemPromptOptions: { sections } });
+    expect(sections.project_instructions).toBeUndefined();
   });
 });

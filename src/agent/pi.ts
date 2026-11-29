@@ -32,7 +32,7 @@ import { timeoutAfter } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension, type SkillCommandCatalog, type SkillInstallToolOptions } from "./extensions/skill/index.js";
 import { createFollowupsExtension, type ParsedFollowups } from "./extensions/followups/index.js";
 import { redactSensitiveText } from "../redact.js";
-import { readProjectGuidance } from "./project-guidance.js";
+import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./extensions/plan/index.js";
 import { createGoalExtension } from "./extensions/goal/index.js";
@@ -884,18 +884,6 @@ export class PiAgent {
     } | undefined;
     const tokenCounter = createProviderTokenCounter(config.agent.baseUrl);
     const contextObservation: { before?: ContextSnapshot; failures?: number } = {};
-    // 项目指导每轮从固定 SHA 的 worktree 现读，不缓存；只注入一条最高优先级文件。
-    const projectGuidance = await readProjectGuidance(repositoryRoot, {
-      enabled: config.agent.projectAgentsMd,
-      maxBytes: config.agent.projectAgentsMdMaxBytes,
-      language: noticeLanguage,
-    });
-    if (projectGuidance.files.length > 0) {
-      emitContextStream({
-        id: `project-guidance-${request.conversationId ?? "turn"}`,
-        text: projectGuidanceNoticeText(noticeLanguage, projectGuidance.bytes, projectGuidance.truncated),
-      });
-    }
     // 命令输出流桥接：定义在扩展工厂之前，便于 run_command 工具在注册时捕获。
     const emitExecStream = (delta: ExecDelta) => {
       if (!request.onExecDelta) return;
@@ -939,13 +927,24 @@ export class PiAgent {
     const resourceLoader = new DefaultResourceLoader({
       cwd: agentDir,
       agentDir,
-      // 不自动读取 agent 目录的 context 文件；项目指导完全由下面的 override 提供。
       noContextFiles: true,
       noThemes: true,
       noPromptTemplates: true,
-      agentsFilesOverride: () => ({ agentsFiles: projectGuidance.files }),
       additionalSkillPaths: skillPathsResolved,
       extensionFactories: [
+        // 项目指导：每轮从固定 SHA 的 worktree 现读，框定后注入 system prompt。
+        createProjectGuidanceExtension({
+          worktreeRoot: repositoryRoot,
+          enabled: config.agent.projectAgentsMd,
+          maxBytes: config.agent.projectAgentsMdMaxBytes,
+          language: noticeLanguage,
+          onNotice: (bytes, truncated) => {
+            emitContextStream({
+              id: `project-guidance-${request.conversationId ?? "turn"}`,
+              text: projectGuidanceNoticeText(noticeLanguage, bytes, truncated),
+            });
+          },
+        }),
         // UI 流桥接：正文/思考/工具/计划卡片，独立于 trace 与循环检测。
         createStreamBridgeExtension({
           onText: request.onTextDelta,
