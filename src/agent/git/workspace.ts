@@ -34,8 +34,8 @@ export function createGitWorkspaceExtension(git: GitToolAdapter): (pi: Extension
       name: "git_checkout",
       label: "Checkout branch",
       executionMode: "sequential",
-      description: "Check out a branch in the bound worktree. Switches to an existing local branch, or creates and tracks a local branch from origin/<name> when it does not exist locally. No arbitrary remote URLs and no force operations. Use this to prepare a branch before creating a merge request.",
-      promptSnippet: "git_checkout: Switch to a local branch or track origin/<name> to prepare for a merge request.",
+      description: "Check out a branch in the bound worktree. Switches to an existing local branch, or creates and tracks a local branch from origin/<name> when it does not exist locally. No arbitrary remote URLs and no force operations. Use this to prepare a branch before pushing it.",
+      promptSnippet: "git_checkout: Switch to a local branch or track origin/<name> before pushing it.",
       parameters: Type.Object({ name: branchNameParam }),
       execute: async (_id, params) => gitResult(git.checkout(params.name)),
     });
@@ -52,8 +52,8 @@ export function createGitWorkspaceExtension(git: GitToolAdapter): (pi: Extension
       name: "git_sync",
       label: "Sync remote branches",
       executionMode: "sequential",
-      description: "Refresh the bound project's mirror from GitLab so remote branch tips become available as origin/<branch> in the worktree. Use this when a push was rejected as non-fast-forward or before rebasing onto an updated branch. Uses the signed-in user's GitLab token; no arbitrary remote or force option.",
-      promptSnippet: "git_sync: Refresh GitLab branch tips in the mirror (origin/<branch>) before rebasing or after a non-fast-forward push.",
+      description: "Refresh remote branch tips into the local mirror so they become available as origin/<branch> in the worktree. Use this before rebasing onto an updated branch or after a push was rejected as non-fast-forward. No arbitrary remote URLs and no force option; authentication uses the signed-in user's credentials.",
+      promptSnippet: "git_sync: Refresh remote branch tips (origin/<branch>) before rebasing or after a non-fast-forward push.",
       parameters: Type.Object({}),
       execute: async () => gitResult(git.sync()),
     });

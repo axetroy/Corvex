@@ -5,7 +5,7 @@ describe("claim verification", () => {
   it("flags a comment claim when no note tool was called", () => {
     const result = verifyAnswerClaims(
       "审核报告已发布到 MR 评论中（note #2263）。",
-      ["create_merge_request", "git_publish"],
+      ["create_merge_request", "git_push"],
       "zh-CN",
     );
     expect(result.unverified).toContain("comment");
@@ -24,7 +24,7 @@ describe("claim verification", () => {
   it("honors verified actions performed by the system outside Pi tools", () => {
     const result = verifyAnswerClaims(
       "I published the change and created the MR.",
-      ["git_publish"],
+      ["git_push"],
       "en",
       new Set(["publish"]),
     );

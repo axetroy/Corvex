@@ -24,22 +24,18 @@ export interface GitToolAdapter {
   checkout(name: string): Promise<{ name: string; sha: string; fromRemote: boolean }>;
   /** 从已配置的本地镜像抓取对象；不自动改变固定快照。 */
   pull(): Promise<{ sha: string; fetched: boolean }>;
-  /** 从 GitLab 刷新镜像里的远端分支指针，供 rebase/merge 使用。 */
+  /** 从配置的远端刷新镜像里的分支指针，供 rebase/merge 使用。 */
   sync(): Promise<{ projectId: number; branches: string[] }>;
   /**
    * 合并已知 ref：no-ff（默认）始终生成合并提交；ff-only 只允许快进，适合已发布分支。
    */
   merge(ref: string, mode?: "no-ff" | "ff-only"): Promise<{ sha: string; ref: string }>;
   commit(message: string): Promise<{ sha: string; paths: string[] } | undefined>;
-  /** 把当前改动写入项目镜像里的会话 ref；没有远端推送或强制更新。 */
-  push(): Promise<{ ref: string; sha: string } | undefined>;
   /**
-   * 把镜像中已有的提交快进推到 GitLab 具名分支；需要用户明确要求与写令牌。
-   * newBranch 用于 rebase 改写历史后发布到全新分支，原 branch 保持不动。
+   * 真正的 `git push`：把本项目提交快进推到远端具名分支；需要用户明确要求与凭据。
+   * sha 省略时推送当前 HEAD；newBranch 用于 rebase 改写历史后发布到全新分支。
    */
-  pushBranch(sha: string, branch: string, newBranch?: string): Promise<{ branch: string; sha: string }>;
-  /** 一步保存当前改动并快进推送到 GitLab 分支，不需要在工具之间传递 SHA。 */
-  publish(branch: string, message?: string, newBranch?: string): Promise<{ branch: string; sha: string; committed: boolean }>;
+  push(branch: string, sha?: string, newBranch?: string): Promise<{ branch: string; sha: string }>;
   revert(sha: string): Promise<{ sha: string; revertedSha: string }>;
   /** 变基到指定本地分支/完整提交；只接受已存在的目标，冲突时自动中止。 */
   rebase(onto: string): Promise<{ sha: string; onto: string }>;

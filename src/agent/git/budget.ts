@@ -43,8 +43,6 @@ export function withGitToolBudget(adapter: GitToolAdapter, limit: number): GitTo
     merge: guard(adapter.merge.bind(adapter)),
     commit: guard(adapter.commit.bind(adapter)),
     push: guard(adapter.push.bind(adapter)),
-    pushBranch: guard(adapter.pushBranch.bind(adapter)),
-    publish: guard(adapter.publish.bind(adapter)),
     revert: guard(adapter.revert.bind(adapter)),
     rebase: guard(adapter.rebase.bind(adapter)),
     cherryPick: guard(adapter.cherryPick.bind(adapter)),

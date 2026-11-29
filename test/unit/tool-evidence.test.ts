@@ -17,14 +17,14 @@ describe("tool evidence", () => {
     const text = buildToolEvidence([
       entry("turn-1", "create_merge_request", "succeeded", '{"iid":2}', JSON.stringify({ content: [{ type: "text", text: '{"iid":2,"webUrl":"http://gitlab/mr/2"}' }] })),
       entry("turn-1", "post_mr_note", "failed", '{"iid":2}', "403 Forbidden"),
-      entry("turn-2", "git_publish", "succeeded", '{"branch":"fix"}', '{"branch":"fix","sha":"abc"}'),
+      entry("turn-2", "git_push", "succeeded", '{"branch":"fix"}', '{"branch":"fix","sha":"abc"}'),
     ]);
     expect(text).toContain("turn turn-1");
     expect(text).toContain("create_merge_request");
     expect(text).toContain("webUrl");
     expect(text).toContain("post_mr_note");
     expect(text).toContain("failed 403 Forbidden");
-    expect(text).toContain("git_publish");
+    expect(text).toContain("git_push");
   });
 
   it("marks an empty record explicitly", () => {

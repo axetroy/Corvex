@@ -17,9 +17,9 @@ interface ClaimRule {
 const rules: readonly ClaimRule[] = [
   {
     kind: "publish",
-    zh: [/(?:发布|推送)(?:到|至)\s*(?:GitLab|分支|远端|远程)/i, /已(?:成功)?(?:调用|执行)\s*git_publish/, /git_publish\s*(?:成功|完成)/i],
-    en: [/\bI\s+(?:have\s+)?(?:published|pushed)\b/i, /\b(?:published|pushed)\s+(?:to\s+)?(?:GitLab|a branch|the remote)\b/i],
-    tools: ["git_publish", "git_push_branch", "publish", "pushBranch", "push"],
+    zh: [/(?:发布|推送)(?:到|至)\s*(?:分支|远端|远程)/i, /已(?:成功)?(?:调用|执行)\s*git_push/, /git_push\s*(?:成功|完成)/i],
+    en: [/\bI\s+(?:have\s+)?(?:published|pushed)\b/i, /\b(?:published|pushed)\s+(?:to\s+)?(?:a branch|the remote)\b/i],
+    tools: ["git_push", "push"],
   },
   {
     kind: "comment",

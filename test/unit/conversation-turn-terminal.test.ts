@@ -82,28 +82,28 @@ describe("conversation turn terminal state", () => {
       agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
-    const publishToGitLabBranch = vi.fn(async () => ({ branch: "fresh", sha: "c".repeat(40), committed: true }));
+    const pushBranchToGitLab = vi.fn(async () => ({ branch: "fresh", sha: "c".repeat(40) }));
     const clearConversationChangesRef = vi.fn(async () => undefined);
     const setConversationBaseSha = vi.fn();
     const target = runner as unknown as {
       repo: {
-        publishToGitLabBranch: typeof publishToGitLabBranch;
+        pushBranchToGitLab: typeof pushBranchToGitLab;
         clearConversationChangesRef: typeof clearConversationChangesRef;
       };
       store: { setConversationBaseSha: typeof setConversationBaseSha };
       gitTools: (...args: unknown[]) => {
-        publish: (branch: string, message?: string, newBranch?: string) => Promise<{ branch: string }>;
+        push: (branch: string, sha?: string, newBranch?: string) => Promise<{ branch: string }>;
       };
     };
-    target.repo = { publishToGitLabBranch, clearConversationChangesRef } as never;
+    target.repo = { pushBranchToGitLab, clearConversationChangesRef } as never;
     target.store = { setConversationBaseSha } as never;
     const adapter = target.gitTools(
       { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "fix/xss", {}, undefined, "rebase 后推送",
     );
 
-    await expect(adapter.publish("fix/xss", undefined, "fresh")).resolves.toMatchObject({ branch: "fresh" });
-    expect(publishToGitLabBranch).toHaveBeenCalledTimes(1);
-    expect(publishToGitLabBranch.mock.calls[0]?.at(-1)).toBe("fresh");
+    await expect(adapter.push("fix/xss", undefined, "fresh")).resolves.toMatchObject({ branch: "fresh" });
+    expect(pushBranchToGitLab).toHaveBeenCalledTimes(1);
+    expect(pushBranchToGitLab.mock.calls[0]?.at(-1)).toBe("fresh");
   });
 
   it("allows publishing to the conversation's bound branch without naming it in the message", async () => {
@@ -115,25 +115,25 @@ describe("conversation turn terminal state", () => {
       agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
-    const publishToGitLabBranch = vi.fn(async () => ({ branch: "fix/xss", sha: "c".repeat(40) }));
+    const pushBranchToGitLab = vi.fn(async () => ({ branch: "fix/xss", sha: "c".repeat(40) }));
     const clearConversationChangesRef = vi.fn(async () => undefined);
     const setConversationBaseSha = vi.fn();
     const target = runner as unknown as {
       repo: {
-        publishToGitLabBranch: typeof publishToGitLabBranch;
+        pushBranchToGitLab: typeof pushBranchToGitLab;
         clearConversationChangesRef: typeof clearConversationChangesRef;
       };
       store: { setConversationBaseSha: typeof setConversationBaseSha };
-      gitTools: (...args: unknown[]) => { publish: (branch: string) => Promise<unknown> };
+      gitTools: (...args: unknown[]) => { push: (branch: string) => Promise<unknown> };
     };
-    target.repo = { publishToGitLabBranch, clearConversationChangesRef } as never;
+    target.repo = { pushBranchToGitLab, clearConversationChangesRef } as never;
     target.store = { setConversationBaseSha } as never;
     const adapter = target.gitTools(
       { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "fix/xss", {}, undefined, "推送到远端",
     );
 
-    await expect(adapter.publish("fix/xss")).resolves.toMatchObject({ branch: "fix/xss" });
-    expect(publishToGitLabBranch).toHaveBeenCalledTimes(1);
+    await expect(adapter.push("fix/xss")).resolves.toMatchObject({ branch: "fix/xss" });
+    expect(pushBranchToGitLab).toHaveBeenCalledTimes(1);
   });
 
   it("finalizes a successful publish even when the turn signal is aborted", async () => {
@@ -146,19 +146,19 @@ describe("conversation turn terminal state", () => {
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const clearConversationChangesRef = vi.fn(async () => undefined);
-    const publishToGitLabBranch = vi.fn(async () => ({ branch: "feature/x", sha: "c".repeat(40) }));
+    const pushBranchToGitLab = vi.fn(async () => ({ branch: "feature/x", sha: "c".repeat(40) }));
     const target = runner as unknown as {
-      repo: { clearConversationChangesRef: typeof clearConversationChangesRef; publishToGitLabBranch: typeof publishToGitLabBranch };
-      gitTools: (...args: unknown[]) => { publish: (branch: string) => Promise<unknown> };
+      repo: { clearConversationChangesRef: typeof clearConversationChangesRef; pushBranchToGitLab: typeof pushBranchToGitLab };
+      gitTools: (...args: unknown[]) => { push: (branch: string) => Promise<unknown> };
     };
-    target.repo = { clearConversationChangesRef, publishToGitLabBranch } as never;
+    target.repo = { clearConversationChangesRef, pushBranchToGitLab } as never;
     const controller = new AbortController();
     controller.abort();
     const adapter = target.gitTools(
-      { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "main", {}, controller.signal, "publish to feature/x",
+      { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "main", {}, controller.signal, "push to feature/x",
     );
 
-    await adapter.publish("feature/x");
+    await adapter.push("feature/x");
     expect(clearConversationChangesRef).toHaveBeenCalledWith(7, "conv", undefined);
   });
 

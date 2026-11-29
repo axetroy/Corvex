@@ -122,6 +122,25 @@ export class ConversationRunner {
         console.warn("context snapshot could not be stored", { error: errorMessage(error) });
       }
     });
+    // 远端 push 成功后的默认保存：Git 工具本身只负责推送，状态保存走 hook。
+    // 不在这里创建 MR：MR 必须由用户在消息里明确要求后调用 GitLab 工具创建。
+    this.hooks.gitAfterPush.tapPromise({ name: "post-push-state", stage: 100 }, async (context) => {
+      try {
+        this.store.setConversationBaseSha(context.conversationId, context.sha, context.branch);
+      } catch (error) {
+        console.warn("advance conversation base SHA failed", {
+          turnId: context.turnId, error: errorMessage(error),
+        });
+      }
+      // 推送成功后不再接受取消信号，否则会话 ref 未清会让改动重复出现。
+      try {
+        await this.repo.clearConversationChangesRef(context.projectId, context.conversationId, undefined);
+      } catch (error) {
+        console.warn("clear conversation changes ref failed", {
+          turnId: context.turnId, error: errorMessage(error),
+        });
+      }
+    });
     // 会话删除时的默认清理：先释放 Git ref/工作区，再清掉按轮次的内存流状态。
     // 每个 tap 独立捕获错误写入 context.errors，调用方据此决定 HTTP 状态，
     // 同时保证一个资源清理失败不会阻断其余 tap（插件同样可追加自己的清理）。
@@ -418,22 +437,6 @@ export class ConversationRunner {
         );
       }
     };
-    const onPublished = async (sha: string, branch: string): Promise<void> => {
-      try {
-        // 不管推到哪个分支，发布出去的提交都是新的同步基线：本轮后续 commit 以它为父提交。
-        this.store.setConversationBaseSha(conversationId, sha, branch);
-        workspace.headSha = sha;
-        // 改动已经进入 GitLab，不再是未发布改动：清掉会话 ref，Changes 视图回到空状态。
-        // 写入成功后不再接受取消信号，否则用户取消会让基线停在旧值并与远端状态不一致。
-        await this.repo.clearConversationChangesRef(workspace.projectId, conversationId, undefined);
-      } catch (error) {
-        // 发布本身已经成功，基线同步失败只记日志，不把成功报成失败。
-        console.warn("advance conversation base SHA failed", {
-          conversationId, branch, sha, error: errorMessage(error),
-        });
-      }
-      await this.ensureMergeRequest(turnId, conversationId, workspace.projectId, branch, targetBranch, sha, gitlab, undefined);
-    };
     const adapter: GitToolAdapter = {
       status: () => this.repo.getWorkspaceStatus(workspace, signal),
       log: (limit, path, ref) => this.repo.getCommitLog(workspace, limit, path, signal, ref),
@@ -456,25 +459,26 @@ export class ConversationRunner {
       },
       merge: (ref, mode) => this.repo.mergeRef(workspace, ref, signal, mode),
       commit: (message) => this.repo.saveConversationChanges(workspace, conversationId, signal, message, turnId),
-      push: async () => {
-        const result = await this.repo.saveConversationChanges(workspace, conversationId, signal, undefined, turnId);
-        return result ? { ref: `refs/conversations/${conversationId}`, sha: result.sha } : undefined;
-      },
-      pushBranch: async (sha, branch, newBranch) => {
+      /**
+       * 对应 `git push`：把本项目的提交快进推到 GitLab 具名分支。
+       * 推送成功后通过 gitAfterPush hook 完成会话 ref 清理与基线推进；
+       * MR 不在这里创建，必须由用户明确要求后调用 GitLab 工具。
+       */
+      push: async (branch, sha, newBranch) => {
         checkPublishBranch(branch);
         const result = await this.repo.pushBranchToGitLab(
-          workspace.projectId, sha, branch, signal, authToken(), newBranch,
+          workspace.projectId, sha ?? workspace.headSha, branch, signal, authToken(), newBranch,
         );
-        // 发布到新分支时 MR 应从新分支指向原分支；基线跟随实际发布的分支。
-        await onPublished(result.sha, result.branch);
-        return result;
-      },
-      publish: async (branch, message, newBranch) => {
-        checkPublishBranch(branch);
-        const result = await this.repo.publishToGitLabBranch(
-          workspace.projectId, conversationId, workspace, branch, message, signal, authToken(), newBranch,
-        );
-        await onPublished(result.sha, result.branch);
+        workspace.headSha = result.sha;
+        await callAsyncHook(this.hooks.gitAfterPush, {
+          conversationId,
+          turnId,
+          projectId: workspace.projectId,
+          branch: result.branch,
+          targetBranch,
+          sha: result.sha,
+          workspaceHeadSha: workspace.headSha,
+        });
         return result;
       },
       rebase: (onto) => this.repo.rebaseWorktree(workspace, onto, signal),
@@ -1283,56 +1287,6 @@ export class ConversationRunner {
       // 最终回答在消息正文里已有，过程块不再重复；中间回复照常保留。
       return !(answer && entry.kind === "text" && entry.text.trim() === answer);
     });
-  }
-
-  /**
-   * 首次发布到功能分支后创建（或复用）MR。失败只记日志，绝不影响已经成功的 publish。
-   * 复用判断按 source/target 分支匹配已打开的 MR，避免模型随后再建一个重复 MR。
-   */
-  private async ensureMergeRequest(
-    turnId: string,
-    conversationId: string,
-    projectId: number,
-    sourceBranch: string,
-    targetBranch: string,
-    sha: string,
-    gitlab: GitLabClient,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    if (!this.config.agent.autoCreateMergeRequest || sourceBranch === targetBranch) return;
-    try {
-      const open = await gitlab.listMergeRequests(projectId, { state: "opened", perPage: 100 }, signal);
-      if (open.some((mr) => mr.sourceBranch === sourceBranch && mr.targetBranch === targetBranch)) return;
-      const title = this.store.getConversation(conversationId)?.title?.trim() || `Corvex: ${sourceBranch}`;
-      const created = await gitlab.createMergeRequest(projectId, {
-        title,
-        sourceBranch,
-        targetBranch,
-        description: `Opened automatically by Corvex after publishing ${sha.slice(0, 12)}.\nConversation: ${conversationId}`,
-      }, signal);
-      const text = this.config.agent.responseLanguage === "zh-CN"
-        ? `已将 ${sha.slice(0, 12)} 发布到 ${sourceBranch}，并自动创建合并请求 ${created.webUrl}（目标分支 ${targetBranch}）。`
-        : `Published ${sha.slice(0, 12)} to ${sourceBranch} and opened merge request ${created.webUrl} (target ${targetBranch}).`;
-      this.publishStream(turnId, {
-        type: "context",
-        context: { id: `${turnId}-merge-request-${sha.slice(0, 8)}`, text },
-      });
-    } catch (error) {
-      const reason = errorMessage(error);
-      console.warn("auto create merge request failed", {
-        conversationId, sourceBranch, targetBranch, error: reason,
-      });
-      // 模型已被告知不要自己建 MR，因此失败必须告诉操作人员，避免没人发现没有 MR。
-      this.publishStream(turnId, {
-        type: "context",
-        context: {
-          id: `${turnId}-merge-request-failed-${sha.slice(0, 8)}`,
-          text: this.config.agent.responseLanguage === "zh-CN"
-            ? `已发布到 ${sourceBranch}，但自动创建合并请求失败：${reason}。请检查权限或手动创建。`
-            : `Published to ${sourceBranch}, but automatic merge request creation failed: ${reason}. Check permissions or create it manually.`,
-        },
-      });
-    }
   }
 
   /**

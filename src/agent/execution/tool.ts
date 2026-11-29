@@ -66,7 +66,7 @@ function rejectCommitCommand(command: string): string | undefined {
     if (subcommand && !readOnlyGitSubcommands.has(subcommand)) {
       return [
         "command: rejected",
-        "reason: only read-only git inspection is allowed through run_command. Commits, history rewrites, pushes and git config changes must use the bound git tools (git_commit / git_publish) so the commit carries the user identity and attribution.",
+        "reason: only read-only git inspection is allowed through run_command. Commits, history rewrites, pushes and git config changes must use the bound git tools (git_commit / git_push) so the commit carries the user identity and attribution.",
         `command: ${previewCommand(command)}`,
       ].join("\n");
     }
@@ -186,7 +186,7 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
         "Use it to run typechecks, linters, tests or git inspection. " +
         `The command is limited to ${maxCommandCharacters} characters, a ${options.maxTimeoutMs}ms timeout and ${options.maxOutputBytes} output bytes. ` +
         "Output is redacted and bounded; report only what the tool actually returned. " +
-        "Only read-only git inspection is allowed here: git commit, history rewrites, push and git config changes are rejected. Use git_commit or git_publish instead so commits carry the user identity and attribution.",
+        "Only read-only git inspection is allowed here: git commit, history rewrites, push and git config changes are rejected. Use git_commit or git_push instead so commits carry the user identity and attribution.",
       promptSnippet:
         `run_command: Run a bounded command in the pinned worktree (${options.backend.kind} backend).`,
       parameters: Type.Object({

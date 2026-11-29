@@ -17,7 +17,7 @@ export function createGitChangesExtension(
       name: "git_commit",
       label: "Commit worktree changes",
       executionMode: "sequential",
-      description: "Commit the current worktree changes with a message. Only available when the user's current message explicitly asks to commit; otherwise the call is refused. Inspect git_status and git_diff first. Commits are saved to this conversation's ref in the local mirror, not to the checked-out GitLab branch; a repeated commit with the same message usually means there is nothing new to save.",
+      description: "Commit the current worktree changes with a message. Only available when the user's current message explicitly asks to commit; otherwise the call is refused. Inspect git_status and git_diff first. Commits are saved to this conversation's ref in the local mirror, not to a remote branch; a repeated commit with the same message usually means there is nothing new to save.",
       promptSnippet: "git_commit: Commit worktree changes to the conversation ref; do not repeat a commit with the same message.",
       parameters: Type.Object({ message: Type.String({ minLength: 1, maxLength: 2_000 }) }),
       execute: async (_id, params) => !options.allowGitWrites ? refused() : text(
@@ -29,34 +29,19 @@ export function createGitChangesExtension(
     });
     pi.registerTool({
       name: "git_push",
-      label: "Save changes to conversation ref",
+      label: "Push commits to remote",
       executionMode: "sequential",
-      description: "Write the current worktree changes to this conversation's ref in the project mirror so they survive worktree cleanup. There is no remote push, force update or arbitrary branch target.",
-      promptSnippet: "git_push: Persist worktree changes to the conversation ref; no remote push.",
-      parameters: Type.Object({}),
-      execute: async () => text((await git.push()) ?? { saved: false, reason: "no changes in the worktree" }),
-    });
-    pi.registerTool({
-      name: "git_push_branch",
-      label: "Push commit to GitLab branch",
-      executionMode: "sequential",
-      description: "Fast-forward a commit from this project's local mirror to a named GitLab branch so merge requests can see the changes. Only available when the user's current message explicitly asks to push or publish; otherwise the call is refused. Never force-push. Uses the signed-in user's GitLab token. The branch must be a valid name and the push is rejected if it would rewrite the remote branch. If a rebase rewrote an already-published branch, set newBranch to publish the result to a fresh branch instead; the original branch is left untouched and becomes the merge-request target. A successful push advances the sync baseline: later commits in this turn are based on the published commit.",
-      promptSnippet: "git_push_branch: Publish a commit to a GitLab branch (fast-forward only); after a rebase on a published branch, pass newBranch to publish to a fresh branch instead of force-pushing.",
-      parameters: Type.Object({ sha: iidSha, branch: branchNameParam, newBranch: optionalNewBranchParam }),
-      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.pushBranch(params.sha, params.branch, params.newBranch)),
-    });
-    pi.registerTool({
-      name: "git_publish",
-      label: "Publish changes to a GitLab branch",
-      executionMode: "sequential",
-      description: "Save the current worktree changes and fast-forward them to a GitLab branch in one step, so a merge request can show a real diff. Only available when the user's current message explicitly asks to commit, push or publish; otherwise the call is refused. Prefer this over git_commit + git_push_branch: it returns the exact commit SHA and never requires you to remember or guess one. No force push is ever performed. If the branch was already published and a rebase rewrote its commits, set newBranch to publish the result to a fresh branch instead; the original branch is untouched and becomes the merge-request target. A successful push advances the sync baseline, so you can commit and publish again in the same turn without rebasing.",
-      promptSnippet: "git_publish: Commit and push to a GitLab branch in one call; after rebase on a published branch, pass newBranch to publish to a fresh branch without force-pushing.",
+      description: "Push a commit to a named remote branch: the equivalent of `git push origin <sha>:refs/heads/<branch>`, fast-forward only. Only available when the user's current message explicitly asks to push; otherwise refused. sha defaults to the current HEAD. No force option and no arbitrary remote URL: a push that would rewrite the remote branch is rejected. If a rebase rewrote an already-pushed branch, pass newBranch to push the result to a fresh branch while leaving the old one untouched.",
+      promptSnippet: "git_push: Fast-forward the current HEAD (or an explicit sha) to a remote branch; use newBranch after rewriting history.",
       parameters: Type.Object({
         branch: branchNameParam,
-        message: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000 })),
+        // 省略时推送当前 HEAD，避免模型必须记住/拼接 SHA。
+        sha: Type.Optional(iidSha),
         newBranch: optionalNewBranchParam,
       }),
-      execute: async (_id, params) => !options.allowGitWrites ? refused() : gitResult(git.publish(params.branch, params.message, params.newBranch)),
+      execute: async (_id, params) => !options.allowGitWrites
+        ? refused()
+        : gitResult(git.push(params.branch, params.sha, params.newBranch)),
     });
     pi.registerTool({
       name: "git_rebase",

@@ -830,7 +830,7 @@ describe("Git workflows", () => {
     await expect(manager.cherryPickWorktree(workspace, "short")).rejects.toThrow("full commit SHA");
   });
 
-  it("refuses to publish when there are no changes and no saved conversation commit", async () => {
+  it("refuses to push a commit that is not available in the local mirror", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-publish-empty-"));
     const root = join(directory, "storage");
     await mkdir(join(root, "mirrors"), { recursive: true });
@@ -844,11 +844,10 @@ describe("Git workflows", () => {
     await execFile("git", ["-C", workspacePath, "add", "a.txt"]);
     await execFile("git", ["-C", workspacePath, "commit", "-q", "-m", "base"]);
     const headSha = (await execFile("git", ["-C", workspacePath, "rev-parse", "HEAD"], { encoding: "utf8" })).stdout.trim();
-    const conversationId = "00000000-0000-4000-8000-000000000000";
-    const workspace: Workspace = { projectId: 7, workspaceName: `conversation-${conversationId}`, path: workspacePath, headSha };
+    await execFile("git", ["--git-dir", join(root, "mirrors", "7.git"), "remote", "add", "origin", "https://gitlab.example.com/group/project.git"]);
     const manager = new GitManager(root, "https://gitlab.example.com");
-    await expect(manager.publishToGitLabBranch(7, conversationId, workspace, "fix/a", undefined)).rejects.toThrow(
-      "no changes to publish and no saved conversation commit",
+    await expect(manager.pushBranchToGitLab(7, headSha, "fix/a", undefined, "token")).rejects.toThrow(
+      "commit is not available in the project mirror",
     );
   });
 

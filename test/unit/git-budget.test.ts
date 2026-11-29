@@ -17,9 +17,7 @@ function fakeAdapter(): GitToolAdapter {
     sync: vi.fn(async () => ({ projectId: 7, branches: ["main"] })),
     merge: vi.fn(async () => ({ sha: "b".repeat(40), ref: "main" })),
     commit: vi.fn(async () => ({ sha: "b".repeat(40), paths: ["a.ts"] })),
-    push: vi.fn(async () => ({ ref: "refs/conversations/c1", sha: "b".repeat(40) })),
-    pushBranch: vi.fn(async () => ({ branch: "fix", sha: "b".repeat(40) })),
-    publish: vi.fn(async () => ({ branch: "fix", sha: "b".repeat(40), committed: true })),
+    push: vi.fn(async () => ({ branch: "fix", sha: "b".repeat(40) })),
     revert: vi.fn(async () => ({ sha: "c".repeat(40), revertedSha: "b".repeat(40) })),
     rebase: vi.fn(async () => ({ sha: "c".repeat(40), onto: "origin/main" })),
     cherryPick: vi.fn(async () => ({ sha: "c".repeat(40), pickedSha: "b".repeat(40) })),
@@ -45,13 +43,13 @@ describe("Git tool call budget", () => {
 
   it("counts failed calls toward the budget", async () => {
     const adapter = fakeAdapter();
-    vi.mocked(adapter.pushBranch).mockRejectedValueOnce(new Error("non-fast-forward"));
+    vi.mocked(adapter.push).mockRejectedValueOnce(new Error("non-fast-forward"));
     const guarded = withGitToolBudget(adapter, 2);
 
-    await expect(guarded.pushBranch("a".repeat(40), "fix")).rejects.toThrow("non-fast-forward");
+    await expect(guarded.push("fix")).rejects.toThrow("non-fast-forward");
     await guarded.sync();
-    await expect(guarded.publish("fix")).rejects.toBeInstanceOf(GitToolBudgetExceededError);
-    expect(adapter.publish).not.toHaveBeenCalled();
+    await expect(guarded.push("other")).rejects.toBeInstanceOf(GitToolBudgetExceededError);
+    expect(adapter.push).toHaveBeenCalledTimes(1);
   });
 
   it("treats 0 and invalid limits as unlimited", async () => {

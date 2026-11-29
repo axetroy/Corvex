@@ -23,9 +23,7 @@ function fakeAdapter(): GitToolAdapter {
     sync: vi.fn(async () => ({ projectId: 7, branches: ["fix/security"] })),
     merge: vi.fn(async () => ({ sha: "b".repeat(40), ref: "main" })),
     commit: vi.fn(async () => ({ sha: "b".repeat(40), paths: ["a.ts"] })),
-    push: vi.fn(async () => ({ ref: "refs/conversations/c1", sha: "b".repeat(40) })),
-    pushBranch: vi.fn(async () => ({ branch: "fix/security", sha: "b".repeat(40) })),
-    publish: vi.fn(async () => ({ branch: "fix/security", sha: "b".repeat(40), committed: true })),
+    push: vi.fn(async () => ({ branch: "fix/security", sha: "b".repeat(40) })),
     revert: vi.fn(async () => ({ sha: "c".repeat(40), revertedSha: "b".repeat(40) })),
     rebase: vi.fn(async () => ({ sha: "d".repeat(40), onto: "main" })),
     cherryPick: vi.fn(async () => ({ sha: "e".repeat(40), pickedSha: "a".repeat(40) })),
@@ -48,17 +46,14 @@ describe("git write consent gate", () => {
     return { adapter, tool: (name: string) => registered.find((item) => item.name === name)! };
   }
 
-  it("refuses commit, publish and branch push without explicit user consent", async () => {
+  it("refuses commit and push without explicit user consent", async () => {
     const { adapter, tool } = await toolWithConsent(false);
     const commit = await tool("git_commit").execute("1", { message: "auto" });
     expect(commit.content[0]!.text).toContain("did not explicitly ask");
     expect(adapter.commit).not.toHaveBeenCalled();
-    const publish = await tool("git_publish").execute("2", { branch: "feature/test" });
-    expect(publish.content[0]!.text).toContain("did not explicitly ask");
-    expect(adapter.publish).not.toHaveBeenCalled();
-    const push = await tool("git_push_branch").execute("3", { sha: "a".repeat(40), branch: "feature/test" });
+    const push = await tool("git_push").execute("2", { branch: "feature/test" });
     expect(push.content[0]!.text).toContain("did not explicitly ask");
-    expect(adapter.pushBranch).not.toHaveBeenCalled();
+    expect(adapter.push).not.toHaveBeenCalled();
   });
 
   it("allows the same tools when consent is granted", async () => {
@@ -73,7 +68,7 @@ describe("consolidated Git tools", () => {
     const names = collect(fakeAdapter()).map((tool) => tool.name);
     expect(names.sort()).toEqual([
       "git_branches", "git_checkout", "git_clone", "git_commit", "git_diff", "git_log",
-      "git_merge", "git_pull", "git_sync", "git_push", "git_push_branch", "git_publish", "git_rebase", "git_cherry_pick", "git_revert", "git_show", "git_status", "git_branch",
+      "git_merge", "git_pull", "git_sync", "git_push", "git_rebase", "git_cherry_pick", "git_revert", "git_show", "git_status", "git_branch",
     ].sort());
   });
 
@@ -95,12 +90,12 @@ describe("consolidated Git tools", () => {
     expect(adapter.merge).toHaveBeenCalledWith("main", undefined);
     await find("git_commit").execute("4", { message: "fix" });
     expect(adapter.commit).toHaveBeenCalledWith("fix");
-    await find("git_push_branch").execute("4b", { sha: "b".repeat(40), branch: "fix/security" });
-    expect(adapter.pushBranch).toHaveBeenCalledWith("b".repeat(40), "fix/security", undefined);
-    await find("git_publish").execute("4c", { branch: "fix/security", message: "fix" });
-    expect(adapter.publish).toHaveBeenCalledWith("fix/security", "fix", undefined);
-    await find("git_publish").execute("4d", { branch: "fix/security", newBranch: "fix/security-v2" });
-    expect(adapter.publish).toHaveBeenCalledWith("fix/security", undefined, "fix/security-v2");
+    await find("git_push").execute("4b", { branch: "fix/security" });
+    expect(adapter.push).toHaveBeenCalledWith("fix/security", undefined, undefined);
+    await find("git_push").execute("4c", { branch: "fix/security", sha: "b".repeat(40) });
+    expect(adapter.push).toHaveBeenCalledWith("fix/security", "b".repeat(40), undefined);
+    await find("git_push").execute("4d", { branch: "fix/security", newBranch: "fix/security-v2" });
+    expect(adapter.push).toHaveBeenCalledWith("fix/security", undefined, "fix/security-v2");
     await find("git_rebase").execute("5a", { onto: "main" });
     expect(adapter.rebase).toHaveBeenCalledWith("main");
     await find("git_cherry_pick").execute("5b", { sha: "a".repeat(40) });
@@ -126,15 +121,14 @@ describe("consolidated Git tools", () => {
   it("returns an explicit result when there is nothing to commit or save", async () => {
     const adapter = fakeAdapter();
     adapter.commit = vi.fn(async () => undefined);
-    adapter.push = vi.fn(async () => undefined);
     const registered = collect(adapter);
     const find = (name: string) => registered.find((tool) => tool.name === name)!;
 
     const commit = await find("git_commit").execute("1", { message: "noop" });
     expect(commit.content[0]?.text).toContain('"committed":false');
     expect(commit.content[0]?.text).toContain('Do not call git_commit again');
-    const push = await find("git_push").execute("2", {});
-    expect(push.content[0]?.text).toBe('{"saved":false,"reason":"no changes in the worktree"}');
+    const push = await find("git_push").execute("2", { branch: "feature/test" });
+    expect(push.content[0]?.text).toContain('"branch":"fix/security"');
     expect(commit.content[0]?.text).toBeTypeOf("string");
     expect(push.content[0]?.text).toBeTypeOf("string");
   });

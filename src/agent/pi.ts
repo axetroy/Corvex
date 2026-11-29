@@ -393,7 +393,7 @@ export interface ModelRequest {
   actorId?: number;
   /** 绑定当前会话 worktree 的 Git 工具集；只在对话轮次中提供。 */
   gitTools?: GitToolAdapter;
-  /** 当前用户消息是否明确要求提交/推送；未授权时 git_commit/git_publish 等直接拒绝。 */
+  /** 当前用户消息是否明确要求提交/推送；未授权时 git_commit/git_push 直接拒绝。 */
   allowGitWrites?: boolean;
   deniedGitWriteMessage?: string;
   /** 个人技能安装能力；由 Runner 绑定会话拥有者后注入。 */

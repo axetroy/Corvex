@@ -43,6 +43,23 @@ export interface ToolResultHookContext extends ToolHookContext {
   durationMs: number;
 }
 
+/**
+ * 远端推送成功后的上下文。Git 工具只负责 push，后续的会话 ref 清理、基线推进
+ * 等状态保存由默认 tap 在这里完成；插件可以在同一节点追加审计或通知。
+ */
+export interface GitPushHookContext {
+  conversationId: string;
+  turnId: string;
+  projectId: number;
+  /** 实际推送到的分支（newBranch 时是新分支）。 */
+  branch: string;
+  /** 会话原本的目标分支，供后续 MR 使用。 */
+  targetBranch: string;
+  sha: string;
+  /** 已推进到发布提交的 worktree 快照。 */
+  workspaceHeadSha: string;
+}
+
 /** 存储清理上下文：各清理步骤把结果写回这里，最后统一落一条清理记录。 */
 export interface StorageCleanupContext {
   source: "startup" | "retention";
@@ -94,6 +111,8 @@ export interface CorvexHooks {
   toolBefore: AsyncSeriesHook<[ToolHookContext]>;
   /** 自定义工具返回之后；用于记录调用结果与耗时，参数已按轨迹规则脱敏。 */
   toolAfter: AsyncSeriesHook<[ToolResultHookContext]>;
+  /** 远端推送成功之后；默认 tap 负责清理会话 ref 与推进同步基线。 */
+  gitAfterPush: AsyncSeriesHook<[GitPushHookContext]>;
   /** 每次模型请求前的上下文快照；默认 tap 负责有界落库，插件可追加分析。 */
   contextSnapshot: AsyncSeriesHook<[ContextSnapshotData]>;
   /**
@@ -155,6 +174,7 @@ export function createCorvexHooks(): CorvexHooks {
     agentAfterModel: new AsyncSeriesHook(["request", "response"]),
     toolBefore: new AsyncSeriesHook(["context"]),
     toolAfter: new AsyncSeriesHook(["context"]),
+    gitAfterPush: new AsyncSeriesHook(["context"]),
     contextSnapshot: new AsyncSeriesHook(["snapshot"]),
     conversationDelete: new AsyncSeriesHook(["context"]),
   };
