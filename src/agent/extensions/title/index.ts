@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ResponseLanguage } from "../../../config/config.js";
 import { normalizeConversationTitle, type TraceScope } from "../../../model.js";
-import type { ModelRequest, TraceContext } from "../../pi.js";
+import type { ModelRequest, TraceContext } from "../../pi-types.js";
 import { getConversationTitleSystemPrompt } from "../../prompts.js";
 
 export interface TitleRefineOptions {

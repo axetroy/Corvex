@@ -13,37 +13,37 @@ import {
 import { createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import type { AssistantMessageEvent, AssistantMessage, StreamOptions, UserMessage } from "@earendil-works/pi-ai";
-import type { CorvexConfig, ResponseLanguage } from "../config/config.js";
+import type { CorvexConfig } from "../config/config.js";
 import { errorMessage } from "../errors.js";
-import type { ConversationMode, ConversationProgress, ConversationStreamContext, ConversationStreamTool, ScheduledTaskCard, TraceEntry, TraceKind, ModelTaskType, TraceScope, ThinkingLevel } from "../model.js";
+import type { ConversationStreamContext, TraceEntry, TraceKind, TraceScope, ThinkingLevel } from "../model.js";
 import type { AppStore } from "../store.js";
 import { callAsyncHook, type CorvexHooks } from "../app/hooks.js";
 
-import type { Workspace } from "../git/types.js";
+
 import type { GitManager } from "../git/manager.js";
 import { estimateTokens, isContextOverflowError, nextOverflowRetryContextWindow } from "./budget.js";
 import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
-import { createToolCatalogExtension, type ToolCatalogHooks } from "./extensions/tool-catalog/index.js";
+import { createToolCatalogExtension } from "./extensions/tool-catalog/index.js";
 import { createStreamBridgeExtension } from "./extensions/stream-bridge/index.js";
 import { createTaskObserveExtension } from "./extensions/task-observe/index.js";
 import { createDateTimeExtension } from "./extensions/datetime/index.js";
 import { timeoutAfter } from "./timeout.js";
-import { buildSkillCatalogSection, createSkillExtension, type SkillCommandCatalog, type SkillInstallToolOptions } from "./extensions/skill/index.js";
-import { createFollowupsExtension, type ParsedFollowups } from "./extensions/followups/index.js";
-import { createClaimVerificationExtension, type ClaimVerificationResult } from "./extensions/claim-verification/index.js";
+import { buildSkillCatalogSection, createSkillExtension } from "./extensions/skill/index.js";
+import { createFollowupsExtension } from "./extensions/followups/index.js";
+import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
 import { createTitleExtension } from "./extensions/title/index.js";
 import { redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./extensions/plan/index.js";
 import { createGoalExtension } from "./extensions/goal/index.js";
-import { createSubagentExtension, filterSubagentTools, maxSubagentDepth, type SubagentHooks } from "./extensions/subagent/index.js";
+import { createSubagentExtension, filterSubagentTools, maxSubagentDepth } from "./extensions/subagent/index.js";
 import { createScheduledTaskExtension } from "./extensions/scheduled-task/index.js";
-import { createTurnToolsExtension, type TurnToolAdapter } from "./extensions/turn-tools/index.js";
-import { createFsWriteExtension, type WorkspaceFs } from "./fs/index.js";
+import { createTurnToolsExtension } from "./extensions/turn-tools/index.js";
+import { createFsWriteExtension } from "./fs/index.js";
 import { createGitLabExtension } from "./extensions/gitlab/index.js";
-import { createGitExtension, type GitToolAdapter } from "./extensions/git/index.js";
+import { createGitExtension } from "./extensions/git/index.js";
 import type { GitLabClient } from "../gitlab/client.js";
 import { buildContextSnapshot, createContextObserveExtension, messagesToText } from "./extensions/context-observe/index.js";
 import { createProviderTokenCounter } from "./token-counter.js";
@@ -53,7 +53,10 @@ import { estimateConservativeTokens } from "./budget.js";
 import { boundSessionEntries, stripImageContent, type SessionEntryLike } from "./session-persistence.js";
 import { createToolLoopState } from "./tool-loop.js";
 import { BudgetExhaustedError, createTaskBudgetState, type BudgetExhaustedReason } from "./task-budget.js";
-import { LocalExecutionBackend, SandboxExecutionBackend, createExecutionExtension, previewCommand, type ExecDelta, type ExecutionBackend, type ExecutionResult } from "./execution/index.js";
+import { LocalExecutionBackend } from "./execution/local.js";
+import { SandboxExecutionBackend } from "./execution/sandbox.js";
+import type { ExecutionBackend, ExecutionResult } from "./execution/types.js";
+import { createExecutionExtension, previewCommand, type ExecDelta } from "./extensions/execution/index.js";
 import { DetachedJobStore } from "./execution/detached.js";
 import { createContextInspectExtension } from "./extensions/context-inspect/index.js";
 import type { ContextSnapshot } from "./extensions/context-observe/index.js";
@@ -70,8 +73,10 @@ import {
 import { createWebReadExtension } from "./extensions/web-read/index.js";
 import { createWebDownloadExtension } from "./extensions/web-download/index.js";
 import { createWebSearchExtension } from "./extensions/web-search/index.js";
-import type { SearchHealth } from "./search-health.js";
 
+
+import type { ModelRequest, ModelResponse, SteerChannel, SteerStatus, TraceContext } from "./pi-types.js";
+export type { ModelRequest, ModelResponse, SteerChannel, SteerDisposition, SteerStatus, TraceContext } from "./pi-types.js";
 export { getAgentToolAccess } from "./tool-access.js";
 
 /** 128K-token 窗口下的保守请求字节下限；窗口更大时由 `resolveMaxPromptBytes` 放大。 */
@@ -186,30 +191,6 @@ function seedHistoryMessages(
       });
 }
 
-export type SteerDisposition = "handled" | "queued" | "buffered" | "unavailable";
-
-/** 插话状态：等待当前工具轮结束 / 已进入模型上下文。 */
-export type SteerStatus = "queued" | "delivered";
-
-/**
- * 轮次内插话通道：会话句柄只在 runSession 内部存在，Runner 通过它把用户的补充
- * 消息送进当前会话，而不必直接接触 Pi SDK 的 session。
- */
-export interface SteerChannel {
-  /** 会话就绪后绑定投递函数；可重复绑定（上下文超限会在新会话里重试）。 */
-  bind(steer: (text: string) => Promise<"handled" | "queued">): void;
-  /** 投递一条插话；会话未就绪时缓冲，轮次已结束时返回 unavailable。 */
-  send(text: string): Promise<SteerDisposition>;
-  /** 轮次终结时关闭并返回尚未投递的缓冲，交给上层降级为排队消息，避免丢失。 */
-  close(): readonly string[];
-  /** 已投递的文本；上下文超限重试时重新注入新会话，避免补充丢失。 */
-  delivered(): readonly string[];
-  /** 注册状态回调：排队（等当前工具轮结束）与送达（已进入模型上下文）。 */
-  onStatus(listener: (status: SteerStatus) => void): void;
-  /** 由 SDK 的 queue_update 事件驱动：pending 文本减少即视为已送达。 */
-  markDelivered(pendingSteering: readonly string[]): void;
-}
-
 /** 创建一个与模型会话生命周期解耦的插话通道。 */
 export function createSteerChannel(): SteerChannel {
   let deliver: ((text: string) => Promise<"handled" | "queued">) | undefined;
@@ -281,160 +262,6 @@ export function createSteerChannel(): SteerChannel {
       }
     },
   };
-}
-
-export interface ModelRequest {
-  taskType: ModelTaskType;
-  systemPrompt: string;
-  userPrompt: string;
-  /** 本轮用户可见提示的语言；缺省时回落到全局配置。 */
-  responseLanguage?: ResponseLanguage;
-  /** 工具目录变化钩子；由 Runner 绑定当前会话的持久化存储。 */
-  toolCatalogHooks?: ToolCatalogHooks;
-  /**
-   * 对话历史，按时间升序。提供时按独立消息注入会话，让模型与 SDK 的压缩逻辑
-   * 都能识别轮次边界；不提供时只发送 `userPrompt`。
-   */
-  history?: { role: "user" | "assistant"; content: string }[];
-  /** 子代理执行钩子；仅顶层轮次提供，子代理自身不再携带。 */
-  subagentHooks?: SubagentHooks;
-  /** 子代理标记：跳过父会话重放，工具集按 allowedTools 收窄。 */
-  subagent?: { name: string; runId: string; allowedTools: readonly string[] };
-  /** 当前委派深度；0 为顶层轮次。 */
-  subagentDepth?: number;
-  /** 本轮固定的分支头；与持久化条目的基线不同时旧工具结果按过期处理。 */
-  headSha?: string;
-  /**
-   * 对话轮次的模式；仅 `taskType === "conversation"` 时使用，用于派生工具能力。
-   * 省略时按 `defaultConversationMode`（可读可写）处理。
-   */
-  conversationMode?: ConversationMode;
-  /** 只发文本、不注册任何工具；用于标题等不应读取仓库的模型调用。 */
-  noTools?: boolean;
-  /** 对话的本地文件写入能力；由 Runner 限定到当前 worktree 后传入。 */
-  fs?: WorkspaceFs;
-  /** 当前登录用户的 GitLab 客户端；仅对话轮次提供，用于以该用户令牌访问 GitLab。 */
-  gitlab?: GitLabClient;
-  /**
-   * 本轮上传附件（ID + 内部物理目录）；仅对话轮次提供。物理路径只用于构造只读根，
-   * 模型侧只看到 upload://<id>/<filename>，不接触宿主机路径。
-   */
-  uploads?: { id: string; rootPath: string }[];
-  /**
-   * 本轮图片附件：data 必须是裸 Base64（SDK 自己拼 data URL），仅视觉模型提供。
-   */
-  images?: { data: string; mimeType: string; filename: string }[];
-  /**
-   * 助手正文的流式回调。模型每开始一轮输出回调一次 `reset: true`，随后携带该轮
-   * 已累计的正文；用累计值而不是增量，客户端漏事件后仍能自愈。仅对话轮次使用，
-   * 其余任务省略即可。
-   */
-  onTextDelta?: (update: { reset: boolean; text: string }) => void;
-  /**
-   * 助手思考过程的流式回调，语义与 `onTextDelta` 相同：每轮开始先 `reset: true`，
-   * 之后是该轮累计的思考文本。思考内容只用于展示，不落库、不参与输出校验；
-   * 被服务端安全策略遮蔽的思考块不会推送。
-   */
-  onThinkingDelta?: (update: { reset: boolean; text: string; durationMs?: number }) => void;
-  /**
-   * 工具开始/结束的流式回调，用于把每次工具调用按发生顺序穿插在思考过程之间。
-   * 参数沿用轨迹的脱敏与限长结果；与正文、思考一样只用于展示，不影响执行。
-   */
-  onToolDelta?: (tool: ConversationStreamTool) => void;
-  /** 插话状态变化（排队 / 已进入模型上下文），供控制台提示用户。 */
-  onSteerStatus?: (status: SteerStatus) => void;
-  /** 计划任务工具的结构化结果，供对话里渲染可跳转卡片。 */
-  onScheduleCard?: (card: ScheduledTaskCard) => void;
-  /** 命令开始：登记独立停止回调（只停该命令，不取消整轮）。 */
-  onExecStart?: (execId: string, stop: (reason: string) => void) => void;
-  /** 命令结束：注销停止回调。 */
-  onExecEnd?: (execId: string) => void;
-  /** 命令输出增量与终态，供 SSE 终端展示。 */
-  onExecDelta?: (delta: ExecDelta) => void;
-  /**
-   * 上下文压缩/裁剪通知，用于对话控制台把变化以消息形式展示。
-   * 同一 id 的后续事件替换前面的提示（例如「正在压缩」→「已压缩」）。
-   */
-  onContextDelta?: (context: ConversationStreamContext) => void;
-  /** 长任务进度快照；同一 id 的后续事件替换前面的展示。 */
-  onProgressDelta?: (progress: ConversationProgress) => void;
-  /** 最终回答的建议块解析结果；扩展解析后回传，避免外层重复处理。 */
-  onFollowupsParsed?: (result: ParsedFollowups, source: string) => void;
-  /** 未验证声明的校验结果；扩展自行累积工具证据后回传。 */
-  onClaimVerification?: (result: ClaimVerificationResult) => void;
-  /** 首轮标题精炼：从用户消息派生的标题请求；由 Runner 提供。 */
-  titleRequest?: string;
-  /** 是否首轮；只有首轮注册标题扩展。 */
-  isFirstTurn?: boolean;
-  /** 标题精炼结果回写；由 Runner 负责落库。 */
-  onTitle?: (title: string) => void;
-  /** 无进展剩余时间；活动续期后剩余时间会重新变大。 */
-  onDeadlineDelta?: (deadline: { id: string; limitMs: number; remainingMs: number }) => void;
-  /** 会话条目与基线已落盘，形成可续跑点。 */
-  onCheckpointDelta?: (checkpoint: { id: string; sha?: string; at: string }) => void;
-  /** GitLab 协作模式下当前对话绑定的项目 ID；所有 GitLab 工具都固定到该项目。 */
-  conversationProjectId?: number;
-  /** 当前对话 ID；用于按对话平滑每轮 token 增长，动态调整压缩阈值。 */
-  conversationId?: string;
-  /** 当前对话轮次 ID；上下文快照按轮次归属。 */
-  turnId?: string;
-  /** 操作者 ID（审计用）；仅对话轮次提供。 */
-  actorId?: number;
-  /** 绑定当前会话 worktree 的 Git 工具集；只在对话轮次中提供。 */
-  gitTools?: GitToolAdapter;
-  /** 当前用户消息是否明确要求提交/推送；未授权时 git_commit/git_push 直接拒绝。 */
-  allowGitWrites?: boolean;
-  deniedGitWriteMessage?: string;
-  /** 个人技能安装能力；由 Runner 绑定会话拥有者后注入。 */
-  skillInstall?: SkillInstallToolOptions;
-  /** 当前会话历史的只读查询能力；只在对话轮次中提供。 */
-  turnTools?: TurnToolAdapter;
-  /** 当前会话可见的技能命令目录；只在启用执行环境的对话轮次中提供。 */
-  skillCommandCatalog?: SkillCommandCatalog;
-  /** 共享搜索健康分；管理页展示各后端综合评分。 */
-  searchHealth?: SearchHealth;
-  /** 托管技能根（全局与个人）：进入 Pi 发现与 skill:// 只读根；只由 Runner 注入。 */
-  managedSkillRoots?: Array<{ path: string; alias: string }>;
-  /** 模型可见的技能元数据；正文按需用 skill:// 读取，不在此注入。 */
-  managedSkills?: Array<{
-    name: string;
-    commandName: string;
-    description: string;
-    skillFile: string;
-    alias: string;
-    scope: "global" | "personal";
-    disableModelInvocation: boolean;
-    allowedTools?: string;
-  }>;
-  /**
-   * 轮次内插话通道；由 Runner 创建，PiAgent 在会话就绪后绑定。仅对话轮次提供，
-   * 其余任务省略即可。
-   */
-  steer?: SteerChannel;
-}
-
-export interface ModelUsage {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  /** 本轮命中缓存的输入 token；缓存 token 不计入 inputTokens。 */
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-}
-
-export interface ModelResponse {
-  content: string;
-  model: string;
-  usage: ModelUsage;
-  /** 本轮若发生压缩，SDK 生成的摘要可直接作为下一轮的滚动摘要，避免重复摘要。 */
-  compactionSummary?: string;
-}
-
-export interface TraceContext {
-  scope: TraceScope;
-  attempt: number;
-  taskType: ModelTaskType;
-  workspace?: Workspace;
 }
 
 function hasGeneratedOutput(event: AssistantMessageEvent): boolean {
