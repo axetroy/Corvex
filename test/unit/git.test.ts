@@ -1205,7 +1205,7 @@ describe("Git workflows", () => {
     expect(parent).toBe(upstreamSha);
   }, 30_000);
 
-  it("preserves the original author when adopting native history commits", async () => {
+  it("adopts native history commits without rewriting identity", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-git-identity-"));
     const root = join(directory, "storage");
     const bare = join(directory, "origin.git");
@@ -1240,7 +1240,7 @@ describe("Git workflows", () => {
     const saved = await manager.saveConversationChanges(workspace, conversationId);
     expect(saved).toBeDefined();
 
-    // revert 是 Corvex 执行的新动作：使用中立身份，冒充会话拥有者。
+    // revert 是 Corvex 执行的新动作：使用中立身份，不冒充会话拥有者。
     const reverted = await manager.revertWorktreeCommit(workspace, saved!.sha);
     const nativeIdentity = await git(workspace.path, "log", "-1", "--format=%an <%ae>%n%B", reverted.sha);
     expect(nativeIdentity).toContain("Corvex <no.reply@corvex-agent.com>");
