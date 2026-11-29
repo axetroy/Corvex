@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationRunner } from "../../src/app/conversation-runner.js";
 import { createCorvexHooks } from "../../src/app/hooks.js";
 import type { CorvexConfig } from "../../src/config/config.js";
@@ -45,5 +45,26 @@ describe("conversation turn terminal state", () => {
     await expect(runner.runTurn(created.turnId, new AbortController().signal, gitlab, "en", false)).resolves.toBe(true);
     expect(store.getConversationTurn(created.conversationId, created.turnId)?.status).toBe("failed");
     expect(runner.activeTurnId(created.conversationId)).toBeUndefined();
+  });
+
+  it("reports a failed change save instead of silently succeeding", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-save-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const target = runner as unknown as {
+      repo: { saveConversationChanges: ReturnType<typeof vi.fn> };
+      publishStream: ReturnType<typeof vi.fn>;
+      persistChanges: (workspace: unknown, conversationId: string, turnId: string) => Promise<boolean>;
+    };
+    target.repo.saveConversationChanges = vi.fn().mockRejectedValue(new Error("disk full"));
+    target.publishStream = vi.fn();
+
+    await expect(target.persistChanges({}, "conversation-1", "turn-1")).resolves.toBe(false);
+    expect(target.publishStream).toHaveBeenCalledWith("turn-1", expect.objectContaining({ type: "context" }));
   });
 });

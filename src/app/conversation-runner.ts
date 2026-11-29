@@ -452,7 +452,9 @@ export class ConversationRunner {
     return withGitToolBudget(adapter, this.config.agent.gitToolCallLimit);
   }
 
-  private async persistChanges(workspace: Workspace, conversationId: string, turnId: string, signal?: AbortSignal): Promise<void> {
+  private async persistChanges(
+    workspace: Workspace, conversationId: string, turnId: string, signal?: AbortSignal,
+  ): Promise<boolean> {
     try {
       const saved = await this.repo.saveConversationChanges(workspace, conversationId, signal, undefined, turnId);
       // 没有文件改动的轮次也要留下检查点，否则聊天时间线里这一轮没有可还原状态。
@@ -461,11 +463,23 @@ export class ConversationRunner {
           workspace.projectId, conversationId, turnId, workspace.headSha, signal,
         );
       }
+      return true;
     } catch (error) {
+      const reason = errorMessage(error);
       console.warn("save conversation workspace changes failed", {
         conversationId,
-        error: errorMessage(error),
+        error: reason,
       });
+      this.publishStream(turnId, {
+        type: "context",
+        context: {
+          id: `save-failed-${turnId}`,
+          text: this.config.agent.responseLanguage === "zh-CN"
+            ? `本轮改动未能保存到会话快照，工作区被回收后可能丢失：${reason}`
+            : `This turn's changes could not be saved to the conversation snapshot and may be lost when the workspace is recycled: ${reason}`,
+        },
+      });
+      return false;
     }
   }
 
@@ -1643,7 +1657,10 @@ export class ConversationRunner {
           claims: claim.unverified,
         });
       }
-      await this.persistChanges(workspace, turn.conversationId, turn.turnId, signal);
+      // 保存失败必须让轮次以失败结束，不能报 completed 却在 worktree 回收时丢失改动。
+      if (!await this.persistChanges(workspace, turn.conversationId, turn.turnId, signal)) {
+        throw new Error("conversation changes could not be saved to the session ref");
+      }
       const parsed = this.config.agent.followupsEnabled
         ? parseFollowups(answer.content, this.config.agent.followupsCount)
         : { content: answer.content, suggestions: [] };
