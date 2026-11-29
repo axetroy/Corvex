@@ -1631,12 +1631,21 @@ export class GitManager {
     return { diff: result.stdout.toString("utf8"), truncated: result.truncated };
   }
 
-  /** 列出 worktree 中的本地分支及当前 HEAD。 */
-  async listBranches(workspace: Workspace, signal?: AbortSignal): Promise<{ branches: string[]; head: string }> {
+  /**
+   * 列出 worktree 中的分支及当前 HEAD。remote=true 时额外列出 `origin/*` 跟踪分支，
+   * 方便在 rebase/merge 前确认远端分支是否已同步到本地镜像。
+   */
+  async listBranches(
+    workspace: Workspace,
+    signal?: AbortSignal,
+    /** 是否包含远端跟踪分支（以 origin/ 前缀展示）。 */
+    remote = false,
+  ): Promise<{ branches: string[]; head: string }> {
     this.validateWorkspace(workspace);
+    const prefixes = remote ? ["refs/heads/", "refs/remotes/origin/"] : ["refs/heads/"];
     const result = await this.run(
       workspace.path,
-      ["for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+      ["for-each-ref", "--format=%(refname:short)", ...prefixes],
       undefined,
       1 << 16,
       signal,
@@ -1913,8 +1922,17 @@ export class GitManager {
     };
   }
 
-  /** 把本地分支或完整 SHA 合并进当前 worktree；冲突时直接中止，不留下半合并状态。 */
-  async mergeRef(workspace: Workspace, ref: string, signal?: AbortSignal): Promise<{ sha: string; ref: string }> {
+  /**
+   * 把本地分支或完整 SHA 合并进当前 worktree；冲突时直接中止，不留下半合并状态。
+   * mode=no-ff（默认）始终创建合并提交；mode=ff-only 只允许快进，无法快进时报错，
+   * 适合已发布分支——合并结果推回远端仍是快进，不需要改写历史。
+   */
+  async mergeRef(
+    workspace: Workspace,
+    ref: string,
+    signal?: AbortSignal,
+    mode: "no-ff" | "ff-only" = "no-ff",
+  ): Promise<{ sha: string; ref: string }> {
     this.validateWorkspace(workspace);
     if (!shaPattern.test(ref)) this.validateBranchName(ref);
     const status = await this.getWorkspaceStatus(workspace, signal);
@@ -1926,7 +1944,11 @@ export class GitManager {
     try {
       await this.run(
         workspace.path,
-        [...this.nativeHistoryArgs(), "merge", "--no-edit", "--no-ff", ref],
+        [
+          ...this.nativeHistoryArgs(), "merge", "--no-edit",
+          ...(mode === "ff-only" ? ["--ff-only"] : ["--no-ff"]),
+          ref,
+        ],
         undefined,
         maxErrorOutput,
         signal,

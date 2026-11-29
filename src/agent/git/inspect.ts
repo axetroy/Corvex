@@ -45,10 +45,13 @@ export function createGitInspectExtension(git: GitToolAdapter): (pi: ExtensionAP
       name: "git_branches",
       label: "List Git branches",
       executionMode: "parallel",
-      description: "List local branches in the bound worktree and show the current HEAD. No arguments.",
-      promptSnippet: "git_branches: List local branches before creating or switching one.",
-      parameters: Type.Object({}),
-      execute: async () => gitResult(git.branches()),
+      description: "List branches in the bound worktree and show the current HEAD. Set remote=true to also list origin/* tracking branches, which is useful before rebasing or merging onto an updated remote branch.",
+      promptSnippet: "git_branches: List local branches; pass remote=true to see origin/* tracking branches.",
+      parameters: Type.Object({
+        // 可选：是否同时列出远端跟踪分支；默认只看本地，避免刷屏。
+        remote: Type.Optional(Type.Boolean()),
+      }),
+      execute: async (_id, params) => gitResult(git.branches(params.remote === true)),
     });
   };
 }

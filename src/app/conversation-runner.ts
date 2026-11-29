@@ -442,7 +442,7 @@ export class ConversationRunner {
       // worktree 已由 Runner 准备到同步基线；这里只返回当前位置，不克隆任意 URL。
       // 只回虚拟根，绝不把宿主机 worktree 绝对路径交给模型。
       clone: async () => ({ path: "worktree://", headSha: workspace.headSha }),
-      branches: () => this.repo.listBranches(workspace, signal),
+      branches: (remote) => this.repo.listBranches(workspace, signal, remote),
       createBranch: (name) => this.repo.createBranch(workspace, name, signal),
       switchBranch: (name) => this.repo.switchBranch(workspace, name, signal),
       checkout: (name) => this.repo.checkoutBranch(workspace, name, signal),
@@ -454,7 +454,7 @@ export class ConversationRunner {
         await this.repo.fetchFromMirror(workspace, signal, authToken());
         return synced;
       },
-      merge: (ref) => this.repo.mergeRef(workspace, ref, signal),
+      merge: (ref, mode) => this.repo.mergeRef(workspace, ref, signal, mode),
       commit: (message) => this.repo.saveConversationChanges(workspace, conversationId, signal, message, turnId),
       push: async () => {
         const result = await this.repo.saveConversationChanges(workspace, conversationId, signal, undefined, turnId);

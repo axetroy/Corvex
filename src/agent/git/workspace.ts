@@ -59,10 +59,14 @@ export function createGitWorkspaceExtension(git: GitToolAdapter): (pi: Extension
       name: "git_merge",
       label: "Merge local ref",
       executionMode: "sequential",
-      description: "Merge a local branch or full commit SHA into the bound worktree. Only refs already present in this repository are accepted; conflicts abort the merge. No remote merge or force option is available.",
-      promptSnippet: "git_merge: Merge a local branch or full SHA into the current worktree; conflicts abort.",
-      parameters: Type.Object({ ref: Type.Union([branchNameParam, iidSha]) }),
-      execute: async (_id, params) => gitResult(git.merge(params.ref)),
+      description: "Merge a local branch or full commit SHA into the bound worktree. Only refs already present in this repository are accepted; conflicts abort the merge. mode=no-ff (default) always creates a merge commit; mode=ff-only only allows a fast-forward and fails otherwise — use it for an already-published branch so the result stays pushable without rewriting history. No remote merge or force option is available.",
+      promptSnippet: "git_merge: Merge a local branch or full SHA; use mode=ff-only on published branches to avoid rewriting history.",
+      parameters: Type.Object({
+        ref: Type.Union([branchNameParam, iidSha]),
+        // 合并模式：默认 no-ff；已发布分支应传 ff-only，保证合并后仍可快进推送。
+        mode: Type.Optional(Type.Union([Type.Literal("no-ff"), Type.Literal("ff-only")])),
+      }),
+      execute: async (_id, params) => gitResult(git.merge(params.ref, params.mode)),
     });
   };
 }

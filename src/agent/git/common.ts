@@ -14,7 +14,8 @@ export interface GitToolAdapter {
   diff(path?: string): Promise<{ diff: string; truncated: boolean }>;
   /** 准备/重建当前绑定快照的 worktree（对应 clone）。 */
   clone(): Promise<{ path: string; headSha: string }>;
-  branches(): Promise<{ branches: string[]; head: string }>;
+  /** remote=true 时同时列出 origin/* 跟踪分支。 */
+  branches(remote?: boolean): Promise<{ branches: string[]; head: string }>;
   createBranch(name: string): Promise<{ name: string; sha: string }>;
   switchBranch(name: string): Promise<{ name: string; sha: string }>;
   checkout(name: string): Promise<{ name: string; sha: string; fromRemote: boolean }>;
@@ -22,7 +23,10 @@ export interface GitToolAdapter {
   pull(): Promise<{ sha: string; fetched: boolean }>;
   /** 从 GitLab 刷新镜像里的远端分支指针，供 rebase/merge 使用。 */
   sync(): Promise<{ projectId: number; branches: string[] }>;
-  merge(ref: string): Promise<{ sha: string; ref: string }>;
+  /**
+   * 合并已知 ref：no-ff（默认）始终生成合并提交；ff-only 只允许快进，适合已发布分支。
+   */
+  merge(ref: string, mode?: "no-ff" | "ff-only"): Promise<{ sha: string; ref: string }>;
   commit(message: string): Promise<{ sha: string; paths: string[] } | undefined>;
   /** 把当前改动写入项目镜像里的会话 ref；没有远端推送或强制更新。 */
   push(): Promise<{ ref: string; sha: string } | undefined>;

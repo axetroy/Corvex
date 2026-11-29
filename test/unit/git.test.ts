@@ -1170,6 +1170,51 @@ describe("Git workflows", () => {
     await expect(manager.showCommit(workspace, rebased.sha)).resolves.toMatchObject({ sha: rebased.sha });
   }, 30_000);
 
+  it("supports ff-only and no-ff merge modes", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-git-merge-mode-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(source);
+    await git(source, "init", "--initial-branch=main");
+    await git(source, "config", "user.name", "Upstream");
+    await git(source, "config", "user.email", "upstream@example.test");
+    await writeFile(join(source, "a.txt"), "base\n");
+    await git(source, "add", "a.txt");
+    await git(source, "commit", "-m", "base");
+    const baseSha = await git(source, "rev-parse", "HEAD");
+    await execFile("git", ["init", "--bare", bare]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "origin", "main"]);
+
+    const mirror = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "--mirror", bare, mirror]);
+    await execFile("git", ["--git-dir", mirror, "remote", "set-url", "origin", "http://127.0.0.1:1/project.git"]);
+    const manager = new GitManager(root, "http://127.0.0.1:1");
+    await manager.initialize();
+    const conversationId = "1f2e3d4c-5b6a-7980-8a9b-0c1d2e3f4a5b";
+    const workspace = await manager.prepareConversationWorkspace(7, conversationId, "http://127.0.0.1:1/project.git", baseSha);
+
+    // 在当前 HEAD 上先造一个可快进的后继提交，放到本地分支 ff-target。
+    await writeFile(join(workspace.path, "a.txt"), "advanced\n");
+    await git(workspace.path, "add", "a.txt");
+    await git(workspace.path, "-c", "user.name=Corvex", "-c", "user.email=no.reply@corvex-agent.com", "commit", "-m", "advanced");
+    const advancedSha = await git(workspace.path, "rev-parse", "HEAD");
+    await git(workspace.path, "branch", "ff-target", advancedSha);
+    await git(workspace.path, "reset", "--hard", baseSha);
+
+    const fast = await manager.mergeRef(workspace, "ff-target", undefined, "ff-only");
+    expect(fast.sha).toBe(advancedSha);
+    const fastParents = (await git(workspace.path, "rev-list", "--parents", "-n", "1", fast.sha)).split(/\s+/);
+    expect(fastParents).toHaveLength(2); // 快进不会产生合并提交，只有一个父提交
+
+    await git(workspace.path, "reset", "--hard", baseSha);
+    const withMerge = await manager.mergeRef(workspace, "ff-target", undefined, "no-ff");
+    const parents = (await git(workspace.path, "rev-list", "--parents", "-n", "1", withMerge.sha)).split(/\s+/);
+    expect(parents).toHaveLength(3); // sha + 两个父提交
+  }, 30_000);
+
   it("prefers the newer origin ref when rebasing onto a bare branch name", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-git-rebase-origin-"));
     const root = join(directory, "storage");
