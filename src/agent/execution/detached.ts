@@ -1,0 +1,188 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { open, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { errorMessage } from "../../errors.js";
+
+/**
+ * 脱离前台等待的命令执行：长构建/测试超时后不必被 kill，模型可以先做别的，
+ * 再用 wait_exec 取结果。输出落盘，因此进程重启后也能查询已启动的 job。
+ *
+ * 安全边界与同步 run_command 一致：命令仍来自受控工具参数，只在这里换执行方式；
+ * 本地后端本身不是沙箱，沙箱后端不提供该能力（见 tool.ts 的显式拒绝）。
+ */
+
+export type DetachedJobStatus = "running" | "completed" | "stopped";
+
+interface DetachedJobMeta {
+  jobId: string;
+  command: string;
+  cwd: string;
+  pid: number | undefined;
+  startedAt: string;
+  maxOutputBytes: number;
+  status: DetachedJobStatus;
+  exitCode: number | null;
+  reason?: string;
+}
+
+export interface DetachedJobSnapshot {
+  jobId: string;
+  command: string;
+  status: DetachedJobStatus;
+  exitCode: number | null;
+  stdout: string;
+  truncated: boolean;
+  durationMs: number;
+  reason?: string;
+}
+
+/** env 白名单，与 local.ts 保持一致：不注入凭据或代理变量。 */
+function sanitizeEnv(): NodeJS.ProcessEnv {
+  const allow = new Set([
+    "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ",
+    "CI", "NODE_ENV", "NODE_PATH", "USER", "LOGNAME", "SHELL", "TERM",
+  ]);
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of allow) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  env.HOME = process.env.TMPDIR ?? "/tmp";
+  return env;
+}
+
+export class DetachedJobStore {
+  private readonly children = new Map<string, ChildProcess>();
+
+  constructor(private readonly root: string) {}
+
+  private metaPath(jobId: string): string {
+    return join(this.root, `${jobId}.json`);
+  }
+
+  private outputPath(jobId: string): string {
+    return join(this.root, `${jobId}.out`);
+  }
+
+  /** 启动一条脱离进程；stdout 与 stderr 合并写入输出文件，保留有界字节。 */
+  async start(command: string, cwd: string, maxOutputBytes: number): Promise<DetachedJobSnapshot> {
+    await mkdir(this.root, { recursive: true, mode: 0o750 });
+    const jobId = randomUUID();
+    const file = await open(this.outputPath(jobId), "w", 0o600);
+    const child = spawn(command, {
+      cwd,
+      env: sanitizeEnv(),
+      shell: true,
+      stdio: ["ignore", file.fd, file.fd],
+      detached: process.platform !== "win32",
+    });
+    file.close();
+    const meta: DetachedJobMeta = {
+      jobId,
+      command,
+      cwd,
+      pid: child.pid,
+      startedAt: new Date().toISOString(),
+      maxOutputBytes,
+      status: "running",
+      exitCode: null,
+    };
+    await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
+    this.children.set(jobId, child);
+    const persist = async (update: Partial<DetachedJobMeta>) => {
+      Object.assign(meta, update);
+      try {
+        await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
+      } catch (error) {
+        console.warn("detached job state could not be persisted", { jobId, error: errorMessage(error) });
+      }
+    };
+    child.on("error", (error) => {
+      void persist({ status: "stopped", reason: errorMessage(error) });
+    });
+    child.on("close", (code) => {
+      void persist({ status: "completed", exitCode: code });
+      this.children.delete(jobId);
+    });
+    child.unref();
+    return this.snapshot(jobId, meta);
+  }
+
+  /** 读取当前状态与输出；进程重启后通过 PID 存活检查推断是否仍在运行。 */
+  async poll(jobId: string): Promise<DetachedJobSnapshot | undefined> {
+    if (!/^[0-9a-f-]{36}$/i.test(jobId)) return undefined;
+    let meta: DetachedJobMeta;
+    try {
+      meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
+    } catch {
+      return undefined;
+    }
+    if (meta.status === "running" && !this.isAlive(meta)) {
+      meta.status = "completed";
+      meta.exitCode = null;
+    }
+    return this.snapshot(jobId, meta);
+  }
+
+  /** 停止后台命令；非 Windows 用负 PID 杀掉整个进程组。 */
+  async stop(jobId: string): Promise<boolean> {
+    const child = this.children.get(jobId);
+    let meta: DetachedJobMeta | undefined;
+    try {
+      meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
+    } catch {
+      return false;
+    }
+    if (!child && !this.isAlive(meta)) return false;
+    try {
+      if (process.platform !== "win32" && meta.pid) {
+        process.kill(-meta.pid, "SIGKILL");
+      } else if (meta.pid) {
+        // Windows 上 shell 的子进程不会随父进程一起退出，必须杀整棵树。
+        spawn("taskkill", ["/PID", String(meta.pid), "/T", "/F"], { shell: false, stdio: "ignore" });
+      } else if (child) {
+        child.kill("SIGKILL");
+      }
+    } catch {
+      // 进程可能已经退出。
+    }
+    meta.status = "stopped";
+    meta.reason = "stopped by user";
+    await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
+    this.children.delete(jobId);
+    return true;
+  }
+
+  private isAlive(meta: DetachedJobMeta): boolean {
+    if (!meta.pid) return false;
+    try {
+      process.kill(meta.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async snapshot(jobId: string, meta: DetachedJobMeta): Promise<DetachedJobSnapshot> {
+    let stdout = "";
+    let truncated = false;
+    try {
+      const content = await readFile(this.outputPath(jobId));
+      const budget = Math.max(0, Math.min(meta.maxOutputBytes, content.length));
+      stdout = content.subarray(0, budget).toString("utf8");
+      truncated = content.length > budget;
+    } catch {
+      // 输出文件还没落盘时按空输出处理。
+    }
+    return {
+      jobId,
+      command: meta.command,
+      status: meta.status,
+      exitCode: meta.exitCode,
+      stdout,
+      truncated,
+      durationMs: Math.max(0, Date.now() - Date.parse(meta.startedAt)),
+      ...(meta.reason ? { reason: meta.reason } : {}),
+    };
+  }
+}

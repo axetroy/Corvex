@@ -50,6 +50,7 @@ import { boundSessionEntries, stripImageContent, type SessionEntryLike } from ".
 import { createToolLoopState, recordToolCall, type ToolLoopNotice } from "./tool-loop.js";
 import { BudgetExhaustedError, checkToolCallBudget, createTaskBudgetState, observeTaskBudget, wrapUpNotice } from "./task-budget.js";
 import { LocalExecutionBackend, SandboxExecutionBackend, createExecutionExtension, previewCommand, type ExecDelta, type ExecutionBackend, type ExecutionResult } from "./execution/index.js";
+import { DetachedJobStore } from "./execution/detached.js";
 import { createContextInspectExtension } from "./context-inspect.js";
 import type { ContextSnapshot } from "./context-snapshot.js";
 import { createFsReadExtension } from "./fs/index.js";
@@ -1024,6 +1025,10 @@ export class PiAgent {
                 signal,
                 maxTimeoutMs: executionLimits.timeoutMs,
                 maxOutputBytes: executionLimits.maxOutputBytes,
+                // 后台长命令只在本地后端提供；沙箱后端不脱离容器，保持原有超时 kill 语义。
+                ...(execution.backend === "local"
+                  ? { detached: new DetachedJobStore(join(resolve(config.storage.root), "exec-jobs")) }
+                  : {}),
                 onExecStart: (execId: string, stop: (reason: string) => void) => request.onExecStart?.(execId, stop),
                 onExecEnd: (execId: string) => request.onExecEnd?.(execId),
                 onExecDelta: emitExecStream,

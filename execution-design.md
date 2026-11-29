@@ -28,9 +28,12 @@ run_command({
   command: string,        // 自由命令字符串
   reason?: string,        // 模型给出的执行理由（展示与审计用）
   timeoutMs?: number,     // 可选，受配置上限约束，不能超过配置值
-  maxOutputBytes?: number // 可选，同上
+  maxOutputBytes?: number,// 可选，同上
+  background?: boolean    // 可选：长命令立即返回 jobId，不因超时被 kill
 })
 ```
+
+配套工具 `wait_exec({ jobId, timeoutMs? })`：轮询后台命令，返回脱敏、限长的输出；仍在运行时返回当前输出并保持 job 运行。后台作业元数据与合并输出写在 `<storage.root>/exec-jobs/`，因此进程重启后仍可查询；后台模式仅本地后端提供，沙箱后端显式拒绝（不脱离容器）。
 
 技能命令工具 `run_skill_command` 复用同一执行链路，但模型只选择技能名与命令名：
 
@@ -142,7 +145,7 @@ CORVEX_EXECUTION_SANDBOX_SOCKET=/var/run/docker.sock
 
 - **授权模型**：用户请求即授权本轮执行命令（与现有 Git 写工具一致）；但"执行什么、在哪执行、执行多久"由配置决定，模型只能提交命令字符串。
 - **审计**：每次执行写 `audit_events`：`actor / conversationId / turnId / command 前 N 字符 / backend / exitCode / durationMs`。不记录完整命令中的敏感值；输出经脱敏后才入轨迹。
-- **取消**：轮次中断信号透传到执行子进程；超时与取消都会 kill 整个进程组。
+- **取消**：同步执行的轮次中断信号透传到执行子进程；超时与取消都会 kill 整个进程组。`background=true` 的命令故意不走这条路径：它脱离等待并把输出写盘，由 `wait_exec` 取结果、由调用方显式停止；轮次取消时不会自动 kill 后台作业，需在结果里告知模型 jobId 供后续处理。
 - **提示词约束**：明确告知模型命令只在沙箱内运行、不要尝试逃逸或访问宿主凭据；这是行为引导，不是权限边界。
 
 ## 7. 与完成判定的联动

@@ -1,0 +1,67 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { DetachedJobStore } from "../../src/agent/execution/detached.js";
+
+let root: string | undefined;
+
+afterEach(async () => {
+  if (root) {
+    // Windows 上被杀进程可能短暂持有输出文件句柄，重试几次再清理临时目录。
+    for (let i = 0; i < 5; i += 1) {
+      try {
+        await rm(root, { recursive: true, force: true });
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  }
+  root = undefined;
+});
+
+describe("detached execution", () => {
+  it("starts a command in the background and collects bounded output", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    const job = await store.start(`node -e "setTimeout(() => console.log('done'), 120)"`, root, 4_096);
+    expect(job.status).toBe("running");
+    expect(job.jobId).toMatch(/^[0-9a-f-]{36}$/i);
+    let current = job;
+    for (let i = 0; i < 60 && current.status === "running"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      current = (await store.poll(job.jobId)) ?? current;
+    }
+    expect(current.status).toBe("completed");
+    expect(current.exitCode).toBe(0);
+    expect(current.stdout).toContain("done");
+    expect(current.truncated).toBe(false);
+  });
+
+  it("stops a running job", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    const job = await store.start(`node -e "setTimeout(() => {}, 30000)"`, root, 1_024);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(await store.stop(job.jobId)).toBe(true);
+    const current = await store.poll(job.jobId);
+    expect(current?.status).toBe("stopped");
+    expect(current?.reason).toContain("stopped by user");
+  });
+
+  it("rejects unknown job ids and bounds output", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    expect(await store.poll("nope")).toBeUndefined();
+    expect(await store.stop("nope")).toBe(false);
+    const job = await store.start(`node -e "process.stdout.write('abcdefghij')"`, root, 4);
+    let current = job;
+    for (let i = 0; i < 60 && current.status === "running"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      current = (await store.poll(job.jobId)) ?? current;
+    }
+    expect(current.stdout.length).toBeLessThanOrEqual(4);
+    expect(current.truncated).toBe(true);
+  });
+});

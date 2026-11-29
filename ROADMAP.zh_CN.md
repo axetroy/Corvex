@@ -8,13 +8,6 @@
 
 把「短对话生命周期」升级为「长任务生命周期」：进度写成可恢复的状态机，无进展变成硬停止条件，验证交给干净上下文。下面列出仍未完成的部分。
 
-### P1-3 `run_command` 超时转后台
-
-- **问题**：`executeBoundedCommand` 同步等待，超时直接 kill 整个进程组（`src/agent/execution/tool.ts`、`execution-design.md:145`）；一个 10 分钟构建会阻塞整轮，让长命令更容易撞上会话超时。
-- **方案**：新增 detached 执行：`run_command` 可返回 jobId 立即继续，`wait_exec` / SSE `exec` 事件回填结果；超时转后台而非 kill；新增任务表与跨重启恢复。
-- **涉及文件**：`src/agent/execution/tool.ts`、`src/store.ts`、`src/model.ts`、`src/app/ui/components/ConversationTimeline.tsx`。
-- **验收**：超过超时的长命令不丢结果，后台完成后能唤醒会话；进程重启后能重新接管未完成 job。
-
 ### P1-4 只读子代理
 
 详见 [subagent-design.md](subagent-design.md)（中文）。P0：管理员定义 agent、`spawn_subagent` 工具、全新上下文、只读工具子集、深度 1 与旁路轨迹；P1：管理界面、恢复与并发 / token 预算；P2：后台完成通知与 worktree 隔离的写入型子代理。

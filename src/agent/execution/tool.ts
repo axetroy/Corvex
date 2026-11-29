@@ -1,8 +1,10 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "../../errors.js";
 import { redactModelFacingText, redactSensitiveText } from "../../redact.js";
 import type { ExecStream, ExecutionBackend, ExecutionResult } from "./types.js";
+import type { DetachedJobStore } from "./detached.js";
 
 /** 一条命令的流式事件；execId 即工具调用 ID，逐段追加输出，done 带终态。 */
 export interface ExecDelta {
@@ -95,6 +97,8 @@ export interface RunCommandToolOptions {
   onExecEnd?: (execId: string) => void;
   /** 命令输出增量与终态，供 SSE 终端实时展示。 */
   onExecDelta?: (delta: ExecDelta) => void;
+  /** 后台执行存储；提供时 run_command 可用 background 参数启动长命令。 */
+  detached?: DetachedJobStore;
 }
 
 /** 截断并脱敏命令，用于审计与展示。 */
@@ -174,6 +178,31 @@ export async function executeBoundedCommand(
  * 注册 run_command：自由命令在受控后端执行，模型不接触 shell。
  * 只注册在显式启用 execution 的对话轮次里（由 pi.ts 按配置决定）。
  */
+/** 把后台命令快照格式化成模型可读的有界文本。 */
+function formatDetachedJob(job: {
+  jobId: string;
+  status: string;
+  exitCode: number | null;
+  durationMs: number;
+  stdout: string;
+  truncated: boolean;
+  reason?: string;
+}): string {
+  return [
+    `jobId: ${job.jobId}`,
+    `status: ${job.status}`,
+    `exitCode: ${job.exitCode ?? "null"}${job.reason ? ` (${job.reason})` : ""}`,
+    `durationMs: ${job.durationMs}`,
+    job.truncated ? "output: TRUNCATED" : "",
+    "--- stdout ---",
+    redactModelFacingText(job.stdout),
+  ].filter(Boolean).join("\n");
+}
+
+/**
+ * 注册 run_command 与 wait_exec：前者可在受控后端同步执行，或对长命令启用
+ * background 模式立刻返回 jobId；后者轮询后台命令结果。两者共用命令白名单与上限。
+ */
 export function createExecutionExtension(options: RunCommandToolOptions): (pi: ExtensionAPI) => void {
   return (pi) => {
     pi.registerTool({
@@ -185,23 +214,85 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
         "Shell syntax (pipes, redirects, &&) is supported; execution is isolated by the configured backend. " +
         "Use it to run typechecks, linters, tests or git inspection. " +
         `The command is limited to ${maxCommandCharacters} characters, a ${options.maxTimeoutMs}ms timeout and ${options.maxOutputBytes} output bytes. ` +
+        "Set background=true for long builds/tests that may exceed the timeout; the call returns a jobId immediately and you later call wait_exec for the result. " +
         "Output is redacted and bounded; report only what the tool actually returned. " +
         "Only read-only git inspection is allowed here: git commit, history rewrites, push and git config changes are rejected. Use git_commit or git_push instead so commits carry the user identity and attribution.",
       promptSnippet:
-        `run_command: Run a bounded command in the pinned worktree (${options.backend.kind} backend).`,
+        `run_command: Run a bounded command in the pinned worktree (${options.backend.kind} backend); background=true for long jobs.`,
       parameters: Type.Object({
         command: Type.String({ minLength: 1, maxLength: maxCommandCharacters }),
         reason: Type.Optional(Type.String({ maxLength: 500 })),
         timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: options.maxTimeoutMs })),
         maxOutputBytes: Type.Optional(Type.Integer({ minimum: 1, maximum: options.maxOutputBytes })),
+        background: Type.Optional(Type.Boolean()),
       }),
       execute: async (toolCallId, params) => {
+        const rejected = rejectCommitCommand(params.command);
+        if (rejected) return { content: [{ type: "text" as const, text: rejected }], details: {} };
+        if (params.background) {
+          if (!options.detached || options.backend.kind !== "local") {
+            return { content: [{ type: "text" as const, text:
+              "background execution is only available with the local execution backend; with the sandbox backend keep the command within its timeout." }], details: {} };
+          }
+          const job = await options.detached.start(
+            params.command,
+            options.cwd,
+            Math.min(params.maxOutputBytes ?? options.maxOutputBytes, options.maxOutputBytes),
+          );
+          try {
+            options.onExecDelta?.({
+              execId: toolCallId,
+              stream: "stdout",
+              chunk: `background job ${job.jobId} started\n`,
+              done: true,
+              reason: "background",
+            });
+          } catch (error) {
+            console.warn("exec background notice failed", { error: errorMessage(error) });
+          }
+          return { content: [{ type: "text" as const, text:
+            `Command started in background (not killed on timeout).\njobId: ${job.jobId}\ncommand: ${previewCommand(params.command)}\nCall wait_exec with this jobId to collect the result; you may do other work first.` }], details: {} };
+        }
         const body = await executeBoundedCommand(options, toolCallId, {
           command: params.command,
           ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
           ...(params.maxOutputBytes !== undefined ? { maxOutputBytes: params.maxOutputBytes } : {}),
         });
         return { content: [{ type: "text" as const, text: body }], details: {} };
+      },
+    });
+    pi.registerTool({
+      name: "wait_exec",
+      label: "Wait for background command",
+      executionMode: "sequential",
+      description:
+        "Poll a background command started with run_command(background=true). Returns the bounded output when it finishes; if it is still running when the wait timeout elapses, returns the current output and the job stays running.",
+      promptSnippet: "wait_exec: Collect the result of a background run_command job.",
+      parameters: Type.Object({
+        jobId: Type.String({ minLength: 1, maxLength: 36 }),
+        timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: options.maxTimeoutMs })),
+      }),
+      execute: async (_toolCallId, params) => {
+        if (!options.detached) {
+          return { content: [{ type: "text" as const, text: "background execution is not available" }], details: {} };
+        }
+        const deadline = Date.now() + (params.timeoutMs ?? options.maxTimeoutMs);
+        let job = await options.detached.poll(params.jobId);
+        if (!job) {
+          return { content: [{ type: "text" as const, text: `unknown jobId: ${params.jobId}` }], details: {} };
+        }
+        while (job.status === "running" && Date.now() < deadline) {
+          await delay(250);
+          job = await options.detached.poll(params.jobId);
+          if (!job) break;
+        }
+        if (!job) {
+          return { content: [{ type: "text" as const, text: `job ${params.jobId} disappeared` }], details: {} };
+        }
+        const text = job.status === "running"
+          ? `${formatDetachedJob(job)}\nstill running; call wait_exec again later.`
+          : formatDetachedJob(job);
+        return { content: [{ type: "text" as const, text }], details: {} };
       },
     });
   };
