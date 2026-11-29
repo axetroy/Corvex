@@ -1162,6 +1162,12 @@ describe("Git workflows", () => {
     // rebase 保留原 author；committer 是中立系统身份，不需要宿主 git config。
     expect(identity).toContain("Session Owner <owner@users.noreply.example.test>");
     expect(identity).toContain("Corvex <no.reply@corvex-agent.com>");
+    // 绑定快照随历史操作前进，工具读到的日志与新 HEAD 一致。
+    expect(workspace.headSha).toBe(rebased.sha);
+    await expect(manager.getCommitLog(workspace, 3)).resolves.toMatchObject({
+      commits: expect.arrayContaining([expect.objectContaining({ sha: rebased.sha })]),
+    });
+    await expect(manager.showCommit(workspace, rebased.sha)).resolves.toMatchObject({ sha: rebased.sha });
   }, 30_000);
 
   it("prefers the newer origin ref when rebasing onto a bare branch name", async () => {

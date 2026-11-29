@@ -403,11 +403,14 @@ export class ConversationRunner {
   ): GitToolAdapter {
     // 令牌在每次 Git 网络操作时现读，避免长轮次里后台刷新后仍用旧 token。
     const authToken = () => gitlab.authToken;
-    // 直推会话目标分支或 main/master 需要用户在当前消息里点名该分支，避免「提交」被理解成直推主干。
+    /**
+     * 发布分支门禁：会话绑定的目标分支就是本对话的工作分支，用户说了「推送」即视为授权，
+     * 不要求消息里逐字重复分支名；main/master 这类主干分支仍需明确点名，避免误推。
+     */
     const checkPublishBranch = (branch: string): void => {
-      const protectedBranches = new Set([targetBranch.toLowerCase(), "main", "master"]);
+      if (branch.toLowerCase() === targetBranch.toLowerCase()) return;
       if (
-        protectedBranches.has(branch.toLowerCase()) &&
+        ["main", "master"].includes(branch.toLowerCase()) &&
         !userRequest.toLowerCase().includes(branch.toLowerCase())
       ) {
         throw new Error(

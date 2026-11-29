@@ -73,6 +73,36 @@ describe("conversation turn terminal state", () => {
     expect(store.getConversationTurn(created.conversationId, created.turnId)?.status).toBe("queued");
   });
 
+  it("allows publishing to the conversation's bound branch without naming it in the message", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-publish-bound-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const publishToGitLabBranch = vi.fn(async () => ({ branch: "fix/xss", sha: "c".repeat(40) }));
+    const clearConversationChangesRef = vi.fn(async () => undefined);
+    const setConversationBaseSha = vi.fn();
+    const target = runner as unknown as {
+      repo: {
+        publishToGitLabBranch: typeof publishToGitLabBranch;
+        clearConversationChangesRef: typeof clearConversationChangesRef;
+      };
+      store: { setConversationBaseSha: typeof setConversationBaseSha };
+      gitTools: (...args: unknown[]) => { publish: (branch: string) => Promise<unknown> };
+    };
+    target.repo = { publishToGitLabBranch, clearConversationChangesRef } as never;
+    target.store = { setConversationBaseSha } as never;
+    const adapter = target.gitTools(
+      { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "fix/xss", {}, undefined, "推送到远端",
+    );
+
+    await expect(adapter.publish("fix/xss")).resolves.toMatchObject({ branch: "fix/xss" });
+    expect(publishToGitLabBranch).toHaveBeenCalledTimes(1);
+  });
+
   it("finalizes a successful publish even when the turn signal is aborted", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-turn-publish-"));
     store = await AppStore.open(":memory:");

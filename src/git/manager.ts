@@ -1712,6 +1712,8 @@ export class GitManager {
       throw error;
     }
     const head = (await this.run(workspace.path, ["rev-parse", "HEAD"], undefined, maxErrorOutput, signal)).stdout.toString().trim();
+    // 历史操作真的推进了 HEAD：同步绑定快照，让后续 git_log/git_show 看到新提交。
+    workspace.headSha = head;
     return { sha: head, revertedSha: sha };
   }
 
@@ -1775,6 +1777,8 @@ export class GitManager {
       throw error;
     }
     const sha = (await this.run(workspace.path, ["rev-parse", "HEAD"], undefined, maxErrorOutput, signal)).stdout.toString().trim();
+    // rebase 重写了提交；更新绑定快照，避免 git_log/git_show 仍读旧链。
+    workspace.headSha = sha;
     return { sha, onto: target };
   }
 
@@ -1798,6 +1802,7 @@ export class GitManager {
       throw error;
     }
     const head = (await this.run(workspace.path, ["rev-parse", "HEAD"], undefined, maxErrorOutput, signal)).stdout.toString().trim();
+    workspace.headSha = head;
     return { sha: head, pickedSha: sha };
   }
 
@@ -1920,6 +1925,7 @@ export class GitManager {
       throw error;
     }
     const sha = (await this.run(workspace.path, ["rev-parse", "HEAD"], undefined, maxErrorOutput, signal)).stdout.toString().trim();
+    workspace.headSha = sha;
     return { sha, ref };
   }
 
@@ -2004,7 +2010,9 @@ export class GitManager {
       "log",
       `--max-count=${limit}`,
       "--format=%H%x00%an%x00%aI%x00%s%x00",
-      workspace.headSha,
+      // 读真实 HEAD 而不是创建轮次时的快照：rebase/merge 之后历史已前进，
+      // 旧快照会让模型看到与新 HEAD 不一致的日志。
+      "HEAD",
       ...(requestedPath ? ["--", `:(literal)${requestedPath}`] : []),
     ];
     const result = await this.run(
