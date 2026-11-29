@@ -24,7 +24,7 @@ import type { GitManager } from "../git/manager.js";
 import { estimateTokens, isContextOverflowError, nextOverflowRetryContextWindow } from "./budget.js";
 import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
-import { createToolCatalogExtension } from "./tool-catalog.js";
+import { createToolCatalogExtension, type ToolCatalogHooks } from "./tool-catalog.js";
 import { createDateTimeExtension } from "./datetime-tool.js";
 import { timeoutAfter } from "./timeout.js";
 import { createSkillInstallExtension, type SkillInstallToolOptions } from "./skill-install-tool.js";
@@ -125,7 +125,13 @@ function restoreSessionEntries(raw: string | undefined): FileEntry[] | undefined
       return undefined;
     }
     if (parsed[0]?.type !== "session") return undefined;
-    return parsed as FileEntry[];
+    // 旧会话的 system 条目带着当时的工具目录与提示词；代码升级后会误导模型。
+    // 本轮始终用当前 systemPrompt + 工具目录重建，故恢复时不保留历史 system 条目。
+    const usable = (parsed as FileEntry[]).filter((entry) => {
+      const message = (entry as { message?: { role?: string } }).message;
+      return !(entry.type === "message" && message?.role === "system");
+    });
+    return usable;
   } catch {
     return undefined;
   }
@@ -326,6 +332,8 @@ export interface ModelRequest {
   userPrompt: string;
   /** 本轮用户可见提示的语言；缺省时回落到全局配置。 */
   responseLanguage?: ResponseLanguage;
+  /** 工具目录变化钩子；由 Runner 绑定当前会话的持久化存储。 */
+  toolCatalogHooks?: ToolCatalogHooks;
   /**
    * 对话历史，按时间升序。提供时按独立消息注入会话，让模型与 SDK 的压缩逻辑
    * 都能识别轮次边界；不提供时只发送 `userPrompt`。
@@ -929,7 +937,7 @@ export class PiAgent {
       extensionFactories: [
         // 把本轮真实注册的全部工具写进系统提示词：SDK 在自定义 systemPrompt 下不会
         // 自动生成 tools 段，模型只能看到函数 schema，无法在能力类提问中感知全部工具。
-        createToolCatalogExtension(noticeLanguage),
+        createToolCatalogExtension(noticeLanguage, request.toolCatalogHooks),
         // 当前日期以服务端时钟为准；noTools 会话会被 SDK 整体禁用，无需特殊分支。
         createDateTimeExtension(),
         ...(managedSkillSection ? [createSkillCatalogExtension(managedSkillSection)] : []),

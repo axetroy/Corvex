@@ -1,5 +1,21 @@
+import { createHash } from "node:crypto";
 import type { ExtensionAPI, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { ResponseLanguage } from "../model.js";
+
+/** 依据本轮真实活跃工具计算指纹；不同开关下的工具集自然得到不同指纹。 */
+export function fingerprintToolNames(names: readonly string[]): string {
+  return createHash("sha256").update([...names].sort().join(",")).digest("hex").slice(0, 16);
+}
+
+/** 对比两次工具集，给出新增与移除的工具名。 */
+export function diffToolNames(previous: readonly string[], current: readonly string[]): { added: string[]; removed: string[] } {
+  const before = new Set(previous);
+  const after = new Set(current);
+  return {
+    added: [...after].filter((name) => !before.has(name)).sort(),
+    removed: [...before].filter((name) => !after.has(name)).sort(),
+  };
+}
 
 /** 单条工具描述在提示词里最多保留的字符数，避免目录本身挤占上下文。 */
 const maxDescriptionChars = 140;
@@ -40,18 +56,40 @@ export function buildToolCatalogSection({ activeNames, allTools, language }: Too
   return `${heading}\n${lines || (language === "zh-CN" ? "（无）" : "(none)")}`;
 }
 
+/** 工具目录变化钩子；由 Runner 用会话存储实现，工具名始终取自本轮真实活跃集合。 */
+export interface ToolCatalogHooks {
+  /** 读取会话上次观察到的工具名；首次运行时为空。 */
+  load(): readonly string[] | undefined;
+  /** 保存本次观察到的工具名（含指纹）。 */
+  save(names: readonly string[]): void;
+  /** 工具集发生变化时通知，供对话里展示新增/移除清单。 */
+  onChange(diff: { added: string[]; removed: string[] }): void;
+}
+
 /**
  * 在每个模型回合开始前，把当前活跃工具目录写入系统提示词的独立段落。
  * `before_agent_start` 只影响本回合的提示词且可被后续 handler 观察，不会污染历史。
  */
-export function createToolCatalogExtension(language: ResponseLanguage): (pi: ExtensionAPI) => void {
+export function createToolCatalogExtension(language: ResponseLanguage, hooks?: ToolCatalogHooks): (pi: ExtensionAPI) => void {
   return (pi) => {
     pi.on("before_agent_start", (event) => {
+      const names = pi.getActiveTools();
       event.systemPromptOptions.sections.available_tools = buildToolCatalogSection({
-        activeNames: pi.getActiveTools(),
+        activeNames: names,
         allTools: pi.getAllTools(),
         language,
       });
+      if (!hooks) return;
+      const previous = hooks.load();
+      if (!previous) {
+        hooks.save(names);
+        return;
+      }
+      const diff = diffToolNames(previous, names);
+      if (diff.added.length > 0 || diff.removed.length > 0) {
+        hooks.save(names);
+        hooks.onChange(diff);
+      }
     });
   };
 }

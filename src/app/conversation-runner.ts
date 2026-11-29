@@ -5,6 +5,7 @@ import type { CorvexConfig } from "../config/config.js";
 import { errorMessage } from "../errors.js";
 import { applyActiveModel } from "../config/settings.js";
 import { conversationCapabilities, isTransientContextNotice, normalizeConversationTitle } from "../model.js";
+import { fingerprintToolNames } from "../agent/tool-catalog.js";
 import type { Conversation, ConversationFollowUp, ConversationProcessEntry, ConversationSkill, ConversationStreamEvent, ConversationTurnContext, ConversationTurnStatus, ResponseLanguage } from "../model.js";
 import type { AppStore } from "../store.js";
 import { traceExecutionStep } from "../execution.js";
@@ -1532,6 +1533,27 @@ export class ConversationRunner {
             {
               taskType: "conversation",
               responseLanguage: language,
+              // 工具名取本轮真实活跃集合，避免硬编码清单与配置开关脱节。
+              toolCatalogHooks: {
+                load: () => this.store.conversationToolCatalog(turn.conversationId)?.names,
+                save: (names) => this.store.saveConversationToolCatalog(
+                  turn.conversationId, fingerprintToolNames(names), names,
+                ),
+                onChange: ({ added, removed }) => {
+                  const parts: string[] = [];
+                  if (added.length) parts.push(`+${added.join(", ")}`);
+                  if (removed.length) parts.push(`-${removed.join(", ")}`);
+                  this.publishStream(turn.turnId, {
+                    type: "context",
+                    context: {
+                      id: `tool-catalog-${turn.turnId}`,
+                      text: language === "zh-CN"
+                        ? `工具集已更新：${parts.join("；")}。本轮起按最新工具目录执行，历史对话保留不变。`
+                        : `Tool set updated: ${parts.join("; ")}. This turn uses the current catalog; earlier messages are unchanged.`,
+                    },
+                  });
+                },
+              },
               conversationMode: turn.mode,
               conversationProjectId: turn.projectId,
               conversationId: turn.conversationId,

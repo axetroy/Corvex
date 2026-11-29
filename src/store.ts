@@ -637,6 +637,30 @@ export class AppStore {
     ).run(conversationId, entries, new Date().toISOString());
   }
 
+  /** 读取会话上次运行时记录的工具集；旧库没有记录时返回 undefined。 */
+  conversationToolCatalog(conversationId: string): { fingerprint: string; names: string[] } | undefined {
+    const row = this.db.prepare(
+      "SELECT tool_fingerprint, tool_names FROM conversation_sessions WHERE conversation_id=?",
+    ).get(conversationId) as { tool_fingerprint: string | null; tool_names: string | null } | undefined;
+    if (!row?.tool_fingerprint || !row.tool_names) return undefined;
+    try {
+      const names: unknown = JSON.parse(row.tool_names);
+      if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) return undefined;
+      return { fingerprint: row.tool_fingerprint, names: names as string[] };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 记录会话本次运行时看到的工具集，供下轮比对。 */
+  saveConversationToolCatalog(conversationId: string, fingerprint: string, names: readonly string[]): void {
+    this.db.prepare(
+      `INSERT INTO conversation_sessions (conversation_id,entries,updated_at,tool_fingerprint,tool_names)
+       VALUES (?,?,?,?,?)
+       ON CONFLICT(conversation_id) DO UPDATE SET tool_fingerprint=excluded.tool_fingerprint, tool_names=excluded.tool_names`,
+    ).run(conversationId, "", new Date().toISOString(), fingerprint, JSON.stringify(names));
+  }
+
   /** 删除会话的持久化 Pi 会话条目；对话删除时由 ON DELETE CASCADE 兜底。 */
   deleteConversationSessionEntries(conversationId: string): void {
     this.db.prepare("DELETE FROM conversation_sessions WHERE conversation_id=?").run(conversationId);
@@ -3779,7 +3803,8 @@ export class AppStore {
       -- 完整 Pi 会话条目（含 tool_use/tool_result），跨轮恢复真实会话而不是只注入文本历史。
       CREATE TABLE IF NOT EXISTS conversation_sessions (
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
-        entries TEXT NOT NULL, updated_at TEXT NOT NULL
+        entries TEXT NOT NULL, updated_at TEXT NOT NULL,
+        tool_fingerprint TEXT, tool_names TEXT
       );
     `);
     // 旧版「模型列表」把供应商与模型混在一张表，升级时拆成供应商 + 模型。
@@ -3808,6 +3833,12 @@ export class AppStore {
       (this.db.prepare("PRAGMA table_info(execution_steps)").all() as { name: string }[]).map((column) => column.name),
     );
     if (!stepColumns.has("turn_id")) this.db.exec("ALTER TABLE execution_steps ADD COLUMN turn_id TEXT");
+    // 会话记录工具集指纹，代码升级导致工具变化时触发 session 重建。
+    const sessionColumns = new Set(
+      (this.db.prepare("PRAGMA table_info(conversation_sessions)").all() as { name: string }[]).map((column) => column.name),
+    );
+    if (!sessionColumns.has("tool_fingerprint")) this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN tool_fingerprint TEXT");
+    if (!sessionColumns.has("tool_names")) this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN tool_names TEXT");
     // 运行时设置记录修改者，便于回答「谁把窗口改小了」；旧库留空。
     const runtimeColumns = new Set(
       (this.db.prepare("PRAGMA table_info(runtime_settings)").all() as { name: string }[]).map((column) => column.name),
