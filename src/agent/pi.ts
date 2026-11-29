@@ -12,10 +12,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import type { AssistantMessageEvent, AssistantMessage, StreamOptions, ThinkingContent, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessageEvent, AssistantMessage, StreamOptions, UserMessage } from "@earendil-works/pi-ai";
 import type { CorvexConfig, ResponseLanguage } from "../config/config.js";
 import { errorMessage } from "../errors.js";
-import type { ConversationMode, ConversationProgress, ConversationStreamContext, ConversationStreamTool, ScheduledTaskCard, ScheduledTaskCardItem, TraceEntry, TraceKind, ModelTaskType, TraceScope, ThinkingLevel } from "../model.js";
+import type { ConversationMode, ConversationProgress, ConversationStreamContext, ConversationStreamTool, ScheduledTaskCard, TraceEntry, TraceKind, ModelTaskType, TraceScope, ThinkingLevel } from "../model.js";
 import type { AppStore } from "../store.js";
 import { callAsyncHook, type CorvexHooks } from "../app/hooks.js";
 
@@ -25,10 +25,11 @@ import { estimateTokens, isContextOverflowError, nextOverflowRetryContextWindow 
 import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension, type ToolCatalogHooks } from "./tool-catalog.js";
+import { createStreamBridgeExtension } from "./extensions/stream-bridge.js";
 import { createDateTimeExtension } from "./datetime-tool.js";
 import { timeoutAfter } from "./timeout.js";
 import { createSkillInstallExtension, type SkillInstallToolOptions } from "./skill-install-tool.js";
-import { redactModelFacingText, redactSensitiveText } from "../redact.js";
+import { redactSensitiveText } from "../redact.js";
 import { readProjectGuidance } from "./project-guidance.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./plan.js";
@@ -283,57 +284,6 @@ export function createSteerChannel(): SteerChannel {
   };
 }
 
-/** 工具结果只取 text 片段，避免图片 Base64 之类的大负载进入过程/界面。 */
-function readToolResultText(result: unknown): string | null {
-  if (result === undefined || result === null) return null;
-  let text = "";
-  if (result && typeof result === "object") {
-    const content = (result as Record<string, unknown>).content;
-    if (Array.isArray(content)) {
-      text = content.flatMap((part) => {
-        if (!part || typeof part !== "object") return [];
-        const item = part as Record<string, unknown>;
-        return item.type === "text" && typeof item.text === "string" ? [item.text] : [];
-      }).join("\n");
-    }
-  }
-  if (!text) {
-    try {
-      text = JSON.stringify(result) ?? "";
-    } catch {
-      text = String(result);
-    }
-  }
-  const safe = redactModelFacingText(text);
-  return safe.length > 4_096 ? `${safe.slice(0, 4_096)}…` : safe;
-}
-
-/** 工具结果里的 details 是不可信边界数据，逐字段校验后才交给前端渲染。 */
-function parseScheduleCard(value: unknown): ScheduledTaskCard | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const envelope = value as Record<string, unknown>;
-  if (envelope.type !== "scheduled_task_card") return undefined;
-  const card = envelope.card;
-  if (!card || typeof card !== "object") return undefined;
-  const raw = card as Record<string, unknown>;
-  const isItem = (item: unknown): item is ScheduledTaskCardItem => {
-    if (!item || typeof item !== "object") return false;
-    const value = item as Record<string, unknown>;
-    return typeof value.id === "string" && typeof value.prompt === "string" &&
-      (value.kind === "once" || value.kind === "cron") && typeof value.cron === "string" &&
-      typeof value.runAt === "string" && typeof value.timezone === "string" &&
-      typeof value.nextRunAt === "string" && typeof value.status === "string";
-  };
-  if (raw.type === "created" && isItem(raw.task)) return { type: "created", task: raw.task };
-  if (raw.type === "list" && Array.isArray(raw.tasks) && raw.tasks.every(isItem)) {
-    return { type: "list", tasks: raw.tasks };
-  }
-  if (raw.type === "cancelled" && typeof raw.taskId === "string" && typeof raw.found === "boolean") {
-    return { type: "cancelled", taskId: raw.taskId, found: raw.found };
-  }
-  return undefined;
-}
-
 export interface ModelRequest {
   taskType: ModelTaskType;
   systemPrompt: string;
@@ -476,25 +426,6 @@ export interface TraceContext {
   attempt: number;
   taskType: ModelTaskType;
   workspace?: Workspace;
-}
-
-/**
- * 取助手消息中已累计的正文。思考块与工具调用参数不算正文：控制台只把用户可见的
- * 回答逐字展示，工具调用另有「调用记录」呈现。
- */
-function assistantText(message: AssistantMessage): string {
-  return message.content
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .join("");
-}
-
-/** 取助手消息中的思考文本；被安全过滤遮蔽的内容没有可读正文，直接跳过。 */
-function assistantThinking(message: AssistantMessage): string {
-  return message.content
-    .filter((part): part is ThinkingContent => part.type === "thinking" && !part.redacted)
-    .map((part) => part.thinking)
-    .join("");
 }
 
 function hasGeneratedOutput(event: AssistantMessageEvent): boolean {
@@ -1013,6 +944,13 @@ export class PiAgent {
       agentsFilesOverride: () => ({ agentsFiles: projectGuidance.files }),
       additionalSkillPaths: skillPathsResolved,
       extensionFactories: [
+        // UI 流桥接：正文/思考/工具/计划卡片，独立于 trace 与循环检测。
+        createStreamBridgeExtension({
+          onText: request.onTextDelta,
+          onThinking: request.onThinkingDelta,
+          onTool: request.onToolDelta,
+          onScheduleCard: request.onScheduleCard,
+        }),
         // 把本轮真实注册的全部工具写进系统提示词：SDK 在自定义 systemPrompt 下不会
         // 自动生成 tools 段，模型只能看到函数 schema，无法在能力类提问中感知全部工具。
         createToolCatalogExtension(noticeLanguage, request.toolCatalogHooks),
@@ -1347,46 +1285,11 @@ export class PiAgent {
     let lastAssistantError: string | undefined;
     let lastCompactionSummary: string | undefined;
     // 流式正文、思考与工具调用只做展示，不参与判定；回调异常不能影响模型执行。
-    let streamedAssistantText = "";
-    let streamedAssistantThinking = "";
-    /** 当前模型输出的思考起止时间，结束时把耗时随最后一条 thinking 增量交给 UI。 */
-    let thinkingStartedAt: number | undefined;
-    // SDK 的 tool_execution_end 事件不带 args，这里从 start 缓存原始入参供展示、hook 与循环检测共用。
-    // 必须存原始对象而不是 JSON 字符串，否则 toolSignature 的稳定序列化会被绕过（键顺序影响签名）。
+    // SDK 的 tool_execution_end 事件不带 args，缓存原始入参供 hook 与循环检测共用。
+    // 必须存原始对象而不是 JSON 字符串，否则 toolSignature 的稳定序列化会被绕过。
     const streamToolInputs = new Map<string, unknown>();
     let endedToolArgs: unknown = null;
-    const emitStream = (
-      callback: ((update: { reset: boolean; text: string; durationMs?: number }) => void) | undefined,
-      label: string,
-      reset: boolean,
-      text: string,
-      durationMs?: number,
-    ) => {
-      if (!callback) return;
-      try {
-        callback({ reset, text, ...(durationMs !== undefined ? { durationMs } : {}) });
-      } catch (error) {
-        console.warn(`${label} stream callback failed`, { error: errorMessage(error) });
-      }
-    };
-    const emitToolStream = (tool: ConversationStreamTool) => {
-      if (!request.onToolDelta) return;
-      try {
-        request.onToolDelta(tool);
-      } catch (error) {
-        console.warn("tool stream callback failed", { error: errorMessage(error) });
-      }
-    };
-    const emitScheduleCard = (details: unknown) => {
-      if (!request.onScheduleCard) return;
-      const card = parseScheduleCard(details);
-      if (!card) return;
-      try {
-        request.onScheduleCard(card);
-      } catch (error) {
-        console.warn("schedule card callback failed", { error: errorMessage(error) });
-      }
-    };
+    // 正文/思考/工具流与计划卡片由 createStreamBridgeExtension 独立桥接，不在这里重复处理。
     let activeCompaction: {
       streamId: string;
       traceId?: number;
@@ -1487,51 +1390,12 @@ export class PiAgent {
         }
         return;
       }
-      if (event.type === "message_start" && event.message.role === "assistant") {
-        streamedAssistantText = "";
-        streamedAssistantThinking = "";
-        thinkingStartedAt = performance.now();
-        emitStream(request.onTextDelta, "assistant text", true, "");
-        emitStream(request.onThinkingDelta, "assistant thinking", true, "");
-      } else if (event.type === "message_update" && event.message.role === "assistant") {
-        // 同一条增量里同时带思考与正文时先推思考，保持流里「先思考、后回答」的顺序。
-        const thinking = assistantThinking(event.message);
-        if (thinking !== streamedAssistantThinking) {
-          streamedAssistantThinking = thinking;
-          emitStream(request.onThinkingDelta, "assistant thinking", false, thinking);
-        }
-        const text = assistantText(event.message);
-        if (text !== streamedAssistantText) {
-          streamedAssistantText = text;
-          emitStream(request.onTextDelta, "assistant text", false, text);
-        }
-      }
-      // 工具事件发生在两轮模型输出之间，先于轨迹落库推送，界面才能按
-      // 「思考 → 工具 → 下一轮思考」的真实顺序逐条渲染。
+      // 工具入参缓存仍由本订阅维护：hook 与循环检测在同一次回调的后半段读取。
+      // 展示用的流桥接已抽到 createStreamBridgeExtension，那里有独立缓存。
       if (event.type === "tool_execution_start") {
         streamToolInputs.set(event.toolCallId, event.args);
-        emitToolStream({
-          id: event.toolCallId,
-          name: event.toolName,
-          input: JSON.stringify(event.args) ?? null,
-          status: "running",
-          durationMs: null,
-        });
       } else if (event.type === "tool_execution_end") {
-        // 删除缓存前先取出入参：后面的 hook 与循环检测都在同一个回调的后半段读取。
         endedToolArgs = streamToolInputs.get(event.toolCallId) ?? null;
-        const output = event.isError ? null : readToolResultText(event.result);
-        emitToolStream({
-          id: event.toolCallId,
-          name: event.toolName,
-          input: JSON.stringify(endedToolArgs) ?? null,
-          status: event.isError ? "failed" : "succeeded",
-          durationMs: event.durationMs ?? null,
-          ...(output ? { output } : {}),
-        });
-        if (!event.isError) {
-          emitScheduleCard((event.result as { details?: unknown } | undefined)?.details);
-        }
         streamToolInputs.delete(event.toolCallId);
       }
       if (event.type === "message_end" && event.message.role === "assistant") {
@@ -1589,14 +1453,6 @@ export class PiAgent {
         }
       } else if (event.type === "message_end" && event.message.role === "assistant") {
         const message = event.message;
-        // 思考耗时在消息结束时确定，作为最后一条增量下发；没有思考内容则不发。
-        if (streamedAssistantThinking.trim()) {
-          const durationMs = thinkingStartedAt === undefined
-            ? undefined
-            : Math.max(0, performance.now() - thinkingStartedAt);
-          emitStream(request.onThinkingDelta, "assistant thinking", false, streamedAssistantThinking, durationMs);
-        }
-        thinkingStartedAt = undefined;
         // 模型一旦产出工具调用就可能已执行外部写入；无论执行事件是否到达都禁止整轮重试。
         if (!activeModelCall) return;
         cacheReadTokens += message.usage.cacheRead ?? 0;
