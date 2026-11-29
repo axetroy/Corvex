@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildHistoryUploadIndex, buildUploadContext, maxUploadBytes, sanitizeUploadFilename, uploadUrl, validateUpload } from "../../src/app/upload.js";
 import { detectUploadKind } from "../../src/app/upload-magic.js";
@@ -88,7 +89,8 @@ describe("buildUploadContext", () => {
     const result = buildUploadContext([upload()], "/storage", "en");
     expect(result.uploads).toEqual([{
       id: "u1", mime: "text/plain", filename: "notes.txt",
-      rootPath: "/storage/uploads/c1/u1", filePath: "/storage/uploads/c1/u1/notes.txt",
+      rootPath: resolve("/storage", "uploads", "c1", "u1"),
+      filePath: resolve("/storage", "uploads", "c1", "u1", "notes.txt"),
     }]);
     expect(result.manifest).toContain("untrusted data");
     expect(result.manifest).toContain("upload://u1/notes.txt");

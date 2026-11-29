@@ -8,7 +8,7 @@ describe("execution stream", () => {
     const backend = new LocalExecutionBackend();
     const chunks: Array<{ stream: string; text: string }> = [];
     const result = await backend.run(
-      { command: "printf 'hello\\n'", cwd: process.cwd(), timeoutMs: 5_000, maxOutputBytes: 1_024 },
+      { command: `node -e "process.stdout.write('hello\\n')"`, cwd: process.cwd(), timeoutMs: 5_000, maxOutputBytes: 1_024 },
       undefined,
       (stream, text) => chunks.push({ stream, text }),
     );
@@ -21,7 +21,7 @@ describe("execution stream", () => {
     const backend = new LocalExecutionBackend();
     const controller = new AbortController();
     const pending = backend.run(
-      { command: "node -e 'setTimeout(() => {}, 5000)'", cwd: process.cwd(), timeoutMs: 5_000, maxOutputBytes: 1_024 },
+      { command: `node -e "setTimeout(() => {}, 5000)"`, cwd: process.cwd(), timeoutMs: 5_000, maxOutputBytes: 1_024 },
       controller.signal,
     );
     controller.abort(USER_STOPPED_REASON);

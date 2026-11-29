@@ -163,12 +163,17 @@ export class SandboxExecutionBackend implements ExecutionBackend {
   }
 }
 
-/** Node 在非 Windows 的 detached 子进程需用负 PID kill 整组。 */
+/** 超时/取消时杀掉整棵进程树：POSIX 用负 PID，Windows 需要 taskkill /T。 */
 function kill(child: ChildProcess): void {
   if (child.killed || child.exitCode !== null) return;
   try {
-    if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
-    else child.kill("SIGKILL");
+    if (process.platform !== "win32" && child.pid) {
+      process.kill(-child.pid, "SIGKILL");
+    } else if (child.pid) {
+      spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { shell: false, stdio: "ignore" });
+    } else {
+      child.kill("SIGKILL");
+    }
   } catch {
     // 进程可能已退出。
   }

@@ -29,7 +29,14 @@ describe("pruneEmptyUploadDirs", () => {
       await mkdir(join(base, "uploads", "c1", "u2"), { recursive: true });
       await writeFile(join(base, "uploads", "c1", "u1", "a.txt"), "x");
       await mkdir(join(base, "uploads", "drafts", "owner", "d1"), { recursive: true });
-      await symlink(join(base, "uploads", "c1", "u1"), join(base, "uploads", "link"), "dir");
+      let hasSymlink = true;
+      try {
+        await symlink(join(base, "uploads", "c1", "u1"), join(base, "uploads", "link"), "dir");
+      } catch (error) {
+        // Windows 未开启开发者模式时无法创建符号链接；其余断言仍然有效。
+        if (error instanceof Error && /EPERM|EACCES/.test(error.message)) hasSymlink = false;
+        else throw error;
+      }
 
       const removed = await pruneEmptyUploadDirs(base);
       expect(removed).toBeGreaterThanOrEqual(2);
@@ -37,7 +44,7 @@ describe("pruneEmptyUploadDirs", () => {
         "c1/",
         "c1/u1/",
         "c1/u1/a.txt",
-        "link",
+        ...(hasSymlink ? ["link"] : []),
       ]);
     } finally {
       await rm(base, { recursive: true, force: true });

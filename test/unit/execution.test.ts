@@ -89,7 +89,7 @@ describe("local execution backend", () => {
     await writeFile(join(directory, "file.txt"), "hello\n");
     const backend = new LocalExecutionBackend();
     const result = await backend.run({
-      command: "echo ok && cat file.txt",
+      command: `node -e "console.log('ok')" && node -e "process.stdout.write(require('fs').readFileSync('file.txt','utf8'))"`,
       cwd: directory,
       timeoutMs: 5_000,
       maxOutputBytes: 1_024,
@@ -103,7 +103,7 @@ describe("local execution backend", () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-exec-"));
     const backend = new LocalExecutionBackend();
     const result = await backend.run({
-      command: "node -e 'process.stdout.write(\"x\".repeat(100))'",
+      command: `node -e "process.stdout.write('x'.repeat(100))"`,
       cwd: directory,
       timeoutMs: 5_000,
       maxOutputBytes: 10,
@@ -116,7 +116,7 @@ describe("local execution backend", () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-exec-"));
     const backend = new LocalExecutionBackend();
     const result = await backend.run({
-      command: "node -e 'setTimeout(() => {}, 5000)'",
+      command: `node -e "setTimeout(() => {}, 5000)"`,
       cwd: directory,
       timeoutMs: 100,
       maxOutputBytes: 1_024,
@@ -130,7 +130,7 @@ describe("local execution backend", () => {
     const backend = new LocalExecutionBackend();
     const controller = new AbortController();
     const pending = backend.run({
-      command: "node -e 'setTimeout(() => {}, 5000)'",
+      command: `node -e "setTimeout(() => {}, 5000)"`,
       cwd: directory,
       timeoutMs: 5_000,
       maxOutputBytes: 1_024,

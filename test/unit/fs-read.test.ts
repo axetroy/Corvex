@@ -64,8 +64,8 @@ describe("readAllowedFile", () => {
     await expect(readAllowedFile(outside, [root, skills])).rejects.toThrow(
       "outside the configured read-only roots",
     );
-    // 绝对路径本身不是放行条件：realpath 后必须仍落在允许根内。
-    await expect(readAllowedFile("/etc/passwd", [root, skills])).rejects.toThrow(
+    // 含 .. 的绝对路径本身不是放行条件：realpath 后必须仍落在允许根内。
+    await expect(readAllowedFile(join(skills, "..", "outside.txt"), [root, skills])).rejects.toThrow(
       "outside the configured read-only roots",
     );
     await expect(readAllowedFile("../outside.txt", [root, skills])).rejects.toThrow(
@@ -271,15 +271,24 @@ describe("readAllowedFile", () => {
     await writeFile(join(root, "src", "a.ts"), "a");
     await writeFile(join(root, "src", "nested", "b.ts"), "b");
     await writeFile(join(root, "node_modules", "ignored.ts"), "ignored");
-    await symlink(join(root, "src"), join(root, "linked"));
+    let hasSymlink = true;
+    try {
+      await symlink(join(root, "src"), join(root, "linked"));
+    } catch (error) {
+      // Windows 未开启开发者模式时无法创建符号链接；仍验证其余树结构。
+      if (!(error instanceof Error && /EPERM|EACCES/.test(error.message))) throw error;
+      hasSymlink = false;
+    }
 
     const result = await readAllowedTree(".", [root], { maxDepth: 3 });
     expect(result.path).toBe(".");
     expect(result.entries.map((entry) => entry.name)).toEqual([
-      "linked", "README.md", "src", "a.ts", "nested", "b.ts",
+      ...(hasSymlink ? ["linked"] : []), "README.md", "src", "a.ts", "nested", "b.ts",
     ]);
     expect(result.entries.some((entry) => entry.name === "node_modules")).toBe(false);
-    expect(result.entries.find((entry) => entry.name === "linked")).toMatchObject({ type: "symlink", depth: 1 });
+    if (hasSymlink) {
+      expect(result.entries.find((entry) => entry.name === "linked")).toMatchObject({ type: "symlink", depth: 1 });
+    }
     expect(result.entries.find((entry) => entry.name === "b.ts")).toMatchObject({ depth: 3 });
     expect(result.truncated).toBe(false);
     const rendered = renderDirectoryTree(result);
