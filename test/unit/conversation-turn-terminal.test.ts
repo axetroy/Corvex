@@ -47,6 +47,32 @@ describe("conversation turn terminal state", () => {
     expect(runner.activeTurnId(created.conversationId)).toBeUndefined();
   });
 
+  it("does not claim a turn whose abort signal is already set", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-aborted-"));
+    store = await AppStore.open(":memory:");
+    const created = store.createConversation({
+      projectId: 7,
+      projectName: "group/project",
+      targetBranch: "main",
+      headSha: "a".repeat(40),
+      actorId: 0,
+      request: "Fix the parser",
+    });
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(runner.runTurn(
+      created.turnId, controller.signal, {} as unknown as GitLabClient, "en", false,
+    )).resolves.toBe(false);
+    expect(store.getConversationTurn(created.conversationId, created.turnId)?.status).toBe("queued");
+  });
+
   it("reports a failed change save instead of silently succeeding", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-turn-save-"));
     store = await AppStore.open(":memory:");

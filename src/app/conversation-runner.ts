@@ -184,11 +184,15 @@ export class ConversationRunner {
     responseLanguage?: ResponseLanguage,
     drainFollowUps = true,
   ): Promise<boolean> {
+    // 关闭期间恢复的排队轮次可能带着已经 aborted 的信号；此时不能领取，
+    // 否则监听器不会触发，轮次仍会准备 worktree 甚至执行外部写入。
+    if (signal.aborted) return false;
     const turn = this.store.claimConversationTurn(turnId);
     if (!turn) return false;
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
     const steer = createSteerChannel();
     this.running.set(turnId, { controller, conversationId: turn.conversationId, steer });
     try {
