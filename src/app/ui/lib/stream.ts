@@ -102,7 +102,7 @@ export interface ConversationStreamHandlers {
   /** 当前轮已累计的正文；`reset` 为真时表示模型开始了新一轮输出。 */
   onText: (text: string, reset: boolean) => void;
   /** 当前轮已累计的思考过程，语义与 `onText` 相同。 */
-  onThinking?: (text: string, reset: boolean) => void;
+  onThinking?: (text: string, reset: boolean, durationMs?: number) => void;
   /** 工具开始/结束事件，按发生顺序与思考事件交替出现。 */
   onTool?: (tool: ConversationStreamTool) => void;
   /** 命令输出增量与终态，供终端逐段追加。 */
@@ -155,7 +155,7 @@ export async function streamConversationTurn(
         if (event.type === "text") {
           handlers.onText(event.text, event.reset);
         } else if (event.type === "thinking") {
-          handlers.onThinking?.(event.text, event.reset);
+          handlers.onThinking?.(event.text, event.reset, event.durationMs);
         } else if (event.type === "tool") {
           handlers.onTool?.(event.tool);
         } else if (event.type === "exec") {

@@ -362,7 +362,7 @@ export interface ModelRequest {
    * 之后是该轮累计的思考文本。思考内容只用于展示，不落库、不参与输出校验；
    * 被服务端安全策略遮蔽的思考块不会推送。
    */
-  onThinkingDelta?: (update: { reset: boolean; text: string }) => void;
+  onThinkingDelta?: (update: { reset: boolean; text: string; durationMs?: number }) => void;
   /**
    * 工具开始/结束的流式回调，用于把每次工具调用按发生顺序穿插在思考过程之间。
    * 参数沿用轨迹的脱敏与限长结果；与正文、思考一样只用于展示，不影响执行。
@@ -1240,19 +1240,22 @@ export class PiAgent {
     // 流式正文、思考与工具调用只做展示，不参与判定；回调异常不能影响模型执行。
     let streamedAssistantText = "";
     let streamedAssistantThinking = "";
+    /** 当前模型输出的思考起止时间，结束时把耗时随最后一条 thinking 增量交给 UI。 */
+    let thinkingStartedAt: number | undefined;
     // SDK 的 tool_execution_end 事件不带 args，这里从 start 缓存原始入参供展示、hook 与循环检测共用。
     // 必须存原始对象而不是 JSON 字符串，否则 toolSignature 的稳定序列化会被绕过（键顺序影响签名）。
     const streamToolInputs = new Map<string, unknown>();
     let endedToolArgs: unknown = null;
     const emitStream = (
-      callback: ((update: { reset: boolean; text: string }) => void) | undefined,
+      callback: ((update: { reset: boolean; text: string; durationMs?: number }) => void) | undefined,
       label: string,
       reset: boolean,
       text: string,
+      durationMs?: number,
     ) => {
       if (!callback) return;
       try {
-        callback({ reset, text });
+        callback({ reset, text, ...(durationMs !== undefined ? { durationMs } : {}) });
       } catch (error) {
         console.warn(`${label} stream callback failed`, { error: errorMessage(error) });
       }
@@ -1378,6 +1381,7 @@ export class PiAgent {
       if (event.type === "message_start" && event.message.role === "assistant") {
         streamedAssistantText = "";
         streamedAssistantThinking = "";
+        thinkingStartedAt = performance.now();
         emitStream(request.onTextDelta, "assistant text", true, "");
         emitStream(request.onThinkingDelta, "assistant thinking", true, "");
       } else if (event.type === "message_update" && event.message.role === "assistant") {
@@ -1476,6 +1480,14 @@ export class PiAgent {
         }
       } else if (event.type === "message_end" && event.message.role === "assistant") {
         const message = event.message;
+        // 思考耗时在消息结束时确定，作为最后一条增量下发；没有思考内容则不发。
+        if (streamedAssistantThinking.trim()) {
+          const durationMs = thinkingStartedAt === undefined
+            ? undefined
+            : Math.max(0, performance.now() - thinkingStartedAt);
+          emitStream(request.onThinkingDelta, "assistant thinking", false, streamedAssistantThinking, durationMs);
+        }
+        thinkingStartedAt = undefined;
         // 模型一旦产出工具调用就可能已执行外部写入；无论执行事件是否到达都禁止整轮重试。
         if (!activeModelCall) return;
         cacheReadTokens += message.usage.cacheRead ?? 0;

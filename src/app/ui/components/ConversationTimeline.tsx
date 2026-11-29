@@ -1,5 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { Input } from "antd";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { describeSessionTool, formatTraceDuration } from "../lib/format.js";
 import { isAtScrollBottom } from "../lib/scroll.js";
 import { translate } from "../lib/i18n.js";
@@ -9,25 +8,106 @@ import { parseDisplayPlanSteps } from "../lib/planDisplay.js";
 import type { ConversationToolCall } from "../lib/types.js";
 import { ConversationExecTerminal, type ExecDisplay } from "./ConversationExecTerminal.js";
 import { MiddleEllipsis } from "./MiddleEllipsis.js";
+import { BookIcon, CheckIcon, SearchIcon, WrenchIcon } from "./icons.js";
 import { commandFromToolInput } from "./execDisplay.js";
 
 /**
- * 一轮对话中按发生顺序排列的展示项：模型每次开始新一轮输出时新增一条思考，
- * 接着是这一轮实际执行的工具调用，最后才是落库回答（由对话页单独渲染）。
+ * 一轮对话中按发生顺序排列的展示项：
+ * - 思考与工具调用合并成一段「过程」，整段可折叠展开；
+ * - 助手每次产出的正文直接作为 markdown 结果常显。
  * 过程会脱敏落库，刷新后仍可还原；工具事件带调用 ID，重连后按 ID 合并。
  */
 export type ConversationTimelineSegment =
-  | { kind: "thinking"; key: string; text: string }
+  | { kind: "thinking"; key: string; text: string; durationMs?: number }
   | { kind: "text"; key: string; text: string }
   | { kind: "context"; key: string; text: string; count?: number }
   /** 轮次运行期间用户的插话，和思考/工具调用按发生顺序排在同一条过程里。 */
   | { kind: "interjection"; key: string; text: string }
   | { kind: "tool"; key: string; id: string; call: ConversationToolCall };
 
+type TextSegment = Extract<ConversationTimelineSegment, { kind: "text" }>;
+type ThinkingSegment = Extract<ConversationTimelineSegment, { kind: "thinking" }>;
+type ToolSegment = Extract<ConversationTimelineSegment, { kind: "tool" }>;
+type SingleSegment = Exclude<ConversationTimelineSegment, TextSegment | ThinkingSegment | ToolSegment>;
+type ProcessSegment = ThinkingSegment | ToolSegment;
+
+type FlowItem =
+  | { type: "text"; segment: TextSegment }
+  | { type: "process"; key: string; segments: ProcessSegment[] }
+  | { type: "single"; segment: SingleSegment };
+
+/** 会修改文件的工具，过程摘要里归到「编辑」。 */
+const editToolNames = new Set(["edit_file", "write_file", "delete_file", "move_file", "copy_file"]);
+/** 只读的文件/仓库/网页工具，过程摘要里归到「读取」。 */
+const readToolNames = new Set([
+  "read_file", "read_dir", "stat", "tree", "glob", "search_text", "git_grep",
+  "git_status", "git_log", "git_show", "git_diff", "git_branches", "web_fetch", "web_search",
+  "list_turns", "get_turn",
+]);
+
+/** 落库的中间回复常带多余空行，渲染前收敛以避免大段空白。 */
+function tidyAssistantText(text: string): string {
+  return text.replace(/\n{3,}$/g, "\n\n").trimEnd();
+}
+
+/** 把一段过程里的工具调用压成一行可读摘要。 */
+function summarizeProcess(segments: readonly ProcessSegment[], copy: Copy): { text: string; failed: number; tools: number } {
+  let edited = 0;
+  let commands = 0;
+  let reads = 0;
+  let other = 0;
+  let failed = 0;
+  let tools = 0;
+  for (const segment of segments) {
+    if (segment.kind !== "tool") continue;
+    tools += 1;
+    const name = segment.call.name;
+    if (name === "run_command") commands += 1;
+    else if (editToolNames.has(name)) edited += 1;
+    else if (readToolNames.has(name)) reads += 1;
+    else other += 1;
+    if (segment.call.status === "failed") failed += 1;
+  }
+  const parts: string[] = [];
+  if (edited) parts.push(copy.conversationFlowEdited.replace("{count}", String(edited)));
+  if (commands) parts.push(copy.conversationFlowCommands.replace("{count}", String(commands)));
+  if (reads) parts.push(copy.conversationFlowReads.replace("{count}", String(reads)));
+  if (other) parts.push(copy.conversationFlowOther.replace("{count}", String(other)));
+  return { text: parts.join(" · "), failed, tools };
+}
+
 /** 工具描述很长时按实际字宽均分开头与结尾，中间用省略号；完整文本留在 title。 */
 const ToolCallName = memo(function ToolCallName({ text }: { text: string }) {
   return <MiddleEllipsis text={text} className="conversation-tool-call-name" />;
 });
+
+/** 工具种类图标：读/搜/执行/改动分别用不同图形，一眼能看出这一步在做什么。 */
+function ToolKindIcon({ name }: { name: string }) {
+  if (name === "run_command") {
+    return <span className="conversation-tool-kind-icon is-command" aria-hidden="true">›_</span>;
+  }
+  const searchTools = new Set(["search_text", "git_grep", "web_search", "find_allowed_files", "glob"]);
+  const readTools = new Set([
+    "read_file", "read_dir", "tree", "stat", "web_fetch", "list_turns", "get_turn",
+    "git_status", "git_log", "git_show", "git_diff", "git_branches",
+  ]);
+  const icon = searchTools.has(name) ? <SearchIcon />
+    : readTools.has(name) || name.startsWith("git_") ? <BookIcon />
+      : <WrenchIcon />;
+  return <span className="conversation-tool-kind-icon" aria-hidden="true">{icon}</span>;
+}
+
+/** 固定在行尾的状态图标：成功/失败/运行中同宽，避免文字长短造成抖动。 */
+function ToolStatusIcon({ status, label }: { status: string; label: string }) {
+  const className = `conversation-tool-status-icon is-${status}`;
+  return (
+    <span className={className} title={label} role="img" aria-label={label}>
+      {status === "succeeded" ? <CheckIcon />
+        : status === "failed" ? <span aria-hidden="true">✕</span>
+          : <span aria-hidden="true">◌</span>}
+    </span>
+  );
+}
 
 /** 思考文本在流式输出时会自动贴底；一旦用户向上翻阅就停止跟随。 */
 const ThinkingContent = memo(function ThinkingContent({ text }: { text: string }) {
@@ -55,9 +135,125 @@ const ThinkingContent = memo(function ThinkingContent({ text }: { text: string }
   );
 });
 
+/** 一条思考：默认折叠，点开才显示内容。 */
+const ThinkingRow = memo(function ThinkingRow({ segment, copy }: { segment: ThinkingSegment; copy: Copy }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`conversation-thinking-row${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        className="conversation-thinking-row-head"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="conversation-tool-chevron" aria-hidden="true">▸</span>
+        <span className="conversation-tool-kind-icon is-thinking" aria-hidden="true">✳</span>
+        <span>{copy.conversationThinking}</span>
+        {segment.durationMs === undefined ? null : (
+          <span className="conversation-tool-call-duration">
+            {formatTraceDuration(segment.durationMs, copy)}
+          </span>
+        )}
+      </button>
+      <div className="conversation-collapse-body">
+        <div className="conversation-collapse-inner">
+          <div className="conversation-thinking-body">
+            <ThinkingContent text={segment.text} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/** 一条工具调用：默认折叠，点开看参数/输出/终端；行尾显示状态与耗时。 */
+const ToolRow = memo(function ToolRow({
+  segment, execs, conversationId, turnId, copy,
+}: {
+  segment: ToolSegment;
+  execs?: ReadonlyMap<string, ExecDisplay>;
+  conversationId?: string;
+  turnId?: string;
+  copy: Copy;
+}) {
+  const [open, setOpen] = useState(false);
+  const isCommand = segment.call.name === "run_command";
+  const exec = isCommand ? execs?.get(segment.id) : undefined;
+  return (
+    <div className={`conversation-tool-row${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        className="conversation-tool-row-head"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="conversation-tool-chevron" aria-hidden="true">▸</span>
+        <ToolKindIcon name={segment.call.name} />
+        {isCommand ? (
+          <>
+            <span className="conversation-tool-command-label">{copy.conversationCommandLabel}</span>
+            <code className="conversation-tool-command" title={commandFromToolInput(segment.call.input)}>
+              {commandFromToolInput(segment.call.input)}
+            </code>
+          </>
+        ) : (
+          <ToolCallName text={describeSessionTool(segment.call.name, parseTraceValue(segment.call.input), null, copy)} />
+        )}
+        {segment.call.durationMs === null ? null : (
+          <span className="conversation-tool-call-duration">
+            {formatTraceDuration(segment.call.durationMs, copy)}
+          </span>
+        )}
+        <ToolStatusIcon
+          status={segment.call.status}
+          label={translate(copy.traceStatuses, segment.call.status)}
+        />
+      </button>
+      <div className="conversation-collapse-body">
+        <div className="conversation-collapse-inner">
+          <div className="conversation-tool-row-body">
+          {isCommand && exec ? (
+            <ConversationExecTerminal
+              entry={exec}
+              conversationId={conversationId}
+              turnId={turnId}
+              copy={copy}
+            />
+          ) : null}
+          {segment.call.name === "record_plan" ? (
+            <div className="conversation-plan">
+              <div className="conversation-plan-label">{copy.conversationPlan}</div>
+              <ol className="conversation-plan-steps">
+                {parseDisplayPlanSteps(segment.call.input).map((step, index) => (
+                  <li className={`conversation-plan-step is-${step.status}`} key={`${segment.key}-${index}`}>
+                    {step.text}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : null}
+          {!(isCommand && exec) && segment.call.name !== "record_plan" && segment.call.input ? (
+            <div className="conversation-tool-row-block">
+              <span className="conversation-tool-call-label">{copy.conversationToolParameters}</span>
+              <pre className="conversation-tool-call-input">{segment.call.input}</pre>
+            </div>
+          ) : null}
+          {!(isCommand && exec) && segment.call.output ? (
+            <div className="conversation-tool-row-block">
+              <span className="conversation-tool-call-label">{copy.conversationToolOutput}</span>
+              <pre className="conversation-tool-call-output">{segment.call.output}</pre>
+            </div>
+          ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 /**
- * 一整块「过程」：按发生顺序直接输出每次思考与工具调用，不逐条折叠。
- * 轮次运行期间整块强制展开且不可收起，结束后整体收起，用户可自行展开回看。
+ * 一轮对话的平铺时间线：助手正文常显为 markdown；
+ * 思考与工具调用合并成一段可折叠的过程，不再逐条使用 <details>。
  */
 export const ConversationTimeline = memo(function ConversationTimeline({
   segments,
@@ -66,6 +262,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   execs,
   conversationId,
   turnId,
+  finalText,
+  renderAssistantText,
 }: {
   segments: readonly ConversationTimelineSegment[];
   active: boolean;
@@ -74,153 +272,137 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   execs?: ReadonlyMap<string, ExecDisplay>;
   conversationId?: string;
   turnId?: string;
+  /** 最终回答正文；与中间回复走同一套渲染，都属于正文。 */
+  finalText?: string;
+  /** 助手正文的渲染器；由对话页注入 markdown 组件，避免本组件依赖浏览器专用包。 */
+  renderAssistantText?: (text: string) => ReactNode;
 }) {
-  const [open, setOpen] = useState(active);
-  const [commandFilter, setCommandFilter] = useState("");
-  useEffect(() => {
-    setOpen(active);
-  }, [active]);
-  // 一条轮次里命令较多时，允许按命令文本筛选要查看的终端；非命令步骤始终保留。
-  const execSegments = useMemo(
-    () => segments.filter((segment) => segment.kind === "tool" && segment.call.name === "run_command"),
-    [segments],
-  );
-  const interjectionCount = segments.filter((segment) => segment.kind === "interjection").length;
-  const filterText = commandFilter.trim().toLowerCase();
-  const hiddenExecCount = filterText
-    ? execSegments.filter((segment) => segment.kind === "tool" &&
-        !commandFromToolInput(segment.call.input).toLowerCase().includes(filterText)).length
-    : 0;
-  const matchesFilter = (segment: Extract<ConversationTimelineSegment, { kind: "tool" }>) =>
-    !filterText || commandFromToolInput(segment.call.input).toLowerCase().includes(filterText);
-  if (segments.length === 0) return null;
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const items = useMemo<FlowItem[]>(() => {
+    const result: FlowItem[] = [];
+    let process: ProcessSegment[] = [];
+    const flushProcess = () => {
+      if (!process.length) return;
+      result.push({ type: "process", key: `process-${result.length}`, segments: process });
+      process = [];
+    };
+    segments.forEach((segment) => {
+      if (segment.kind === "thinking" || segment.kind === "tool") {
+        process.push(segment);
+        return;
+      }
+      flushProcess();
+      if (segment.kind === "text") {
+        if (tidyAssistantText(segment.text)) result.push({ type: "text", segment });
+      } else {
+        result.push({ type: "single", segment });
+      }
+    });
+    flushProcess();
+    // 最终回答与中间回复同构渲染；已出现在过程里的相同正文不重复输出。
+    const answer = (finalText ?? "").trim();
+    if (answer) {
+      const last = result.at(-1);
+      if (!(last?.type === "text" && tidyAssistantText(last.segment.text) === answer)) {
+        result.push({
+          type: "text",
+          segment: { kind: "text", key: "final-answer", text: finalText! },
+        });
+      }
+    }
+    return result;
+  }, [segments, finalText]);
+
+  if (items.length === 0) return null;
   return (
-    <details
-      className={`conversation-process${active ? " is-active" : ""}`}
-      open={open}
-      onToggle={(event) => {
-        // 执行中始终保持展开；结束后交给用户自由切换。
-        if (active) event.currentTarget.open = true;
-        else setOpen(event.currentTarget.open);
-      }}
-    >
-      <summary className="conversation-process-summary">
-        {active ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
-        {copy.conversationProcessTemplate.replace("{count}", String(segments.length))}
-        {interjectionCount > 0 ? (
-          <span className="conversation-process-interjection-badge">{copy.conversationInterjection}</span>
-        ) : null}
-      </summary>
-      <div className="conversation-process-body">
-        {execSegments.length >= 2 ? (
-          <div className="conversation-exec-filter">
-            <Input
-              size="small"
-              allowClear
-              value={commandFilter}
-              placeholder={copy.execFilterPlaceholder}
-              onChange={(event) => setCommandFilter(event.target.value)}
-              aria-label={copy.execFilterPlaceholder}
-            />
-            {hiddenExecCount > 0 ? (
-              <span className="conversation-exec-filter-count">
-                {copy.execFilterHidden.replace("{count}", String(hiddenExecCount))}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-        {segments.map((segment) => segment.kind === "thinking" ? (
-          <div className="conversation-thinking" key={segment.key}>
-            <div className="conversation-thinking-label">{copy.conversationThinking}</div>
-            <ThinkingContent text={segment.text} />
-          </div>
-        ) : segment.kind === "text" ? (
-          <div className="conversation-process-text" key={segment.key}>{segment.text}</div>
-        ) : segment.kind === "context" ? (
-          <div className="conversation-context-notice" key={segment.key} role="status">
-            <span className="conversation-context-notice-icon" aria-hidden="true">↻</span>
-            <span>{segment.text}</span>
-            {segment.count && segment.count > 1 ? (
-              <span className="conversation-context-notice-count" title={copy.conversationNoticeRepeatCount}>
-                ×{segment.count}
-              </span>
-            ) : null}
-          </div>
-        ) : segment.kind === "interjection" ? (
-          <div className="conversation-interjection" key={segment.key}>
-            <span className="conversation-interjection-label">{copy.conversationInterjection}</span>
-            <span className="conversation-interjection-text">{segment.text}</span>
-          </div>
-        ) : segment.kind === "tool" && segment.call.name === "run_command" ? (
-          !matchesFilter(segment) ? null : execs?.get(segment.id) ? (
-            <ConversationExecTerminal
-              key={segment.key}
-              entry={execs.get(segment.id)!}
-              conversationId={conversationId}
-              turnId={turnId}
-              copy={copy}
-            />
-          ) : (
-            <details className="conversation-tool-call" key={segment.key}>
-              <summary className="conversation-tool-call-summary">
-                <ToolCallName text={describeSessionTool(segment.call.name, parseTraceValue(segment.call.input), null, copy)} />
-                <span className={`conversation-tool-call-status conversation-tool-call-status-${segment.call.status}`}>
-                  {translate(copy.traceStatuses, segment.call.status)}
+    <div className={`conversation-flow${active ? " is-active" : ""}`}>
+      {items.map((item) => {
+        if (item.type === "text") {
+          return (
+            <div className="conversation-assistant-text" key={item.segment.key}>
+              {renderAssistantText
+                ? renderAssistantText(tidyAssistantText(item.segment.text))
+                : tidyAssistantText(item.segment.text)}
+            </div>
+          );
+        }
+        if (item.type === "process") {
+          const summary = summarizeProcess(item.segments, copy);
+          // 过程默认折叠；运行中只更新按钮上的计数，用户主动展开才看细节。
+          const isOpen = expanded[item.key] ?? false;
+          const thinkingCount = item.segments.filter((segment) => segment.kind === "thinking").length;
+          return (
+            <div className={`conversation-process-group${isOpen ? " is-open" : ""}`} key={item.key}>
+              <button
+                type="button"
+                className="conversation-process-toggle"
+                aria-expanded={isOpen}
+                onClick={() => setExpanded((current) => ({ ...current, [item.key]: !isOpen }))}
+              >
+                <span className="conversation-tool-chevron conversation-process-chevron" aria-hidden="true">▸</span>
+                {active ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
+                <span className="conversation-process-toggle-title">
+                  {copy.conversationProcessTemplate.replace("{count}", String(summary.tools))}
                 </span>
-              </summary>
-              {segment.call.input ? (
-                <>
-                  <span className="conversation-tool-call-label">{copy.conversationToolParameters}</span>
-                  <pre className="conversation-tool-call-input">{segment.call.input}</pre>
-                </>
-              ) : null}
-              {segment.call.output ? (
-                <div className="conversation-tool-call-output-block">
-                  <span className="conversation-tool-call-label">{copy.conversationToolOutput}</span>
-                  <pre className="conversation-tool-call-output">{segment.call.output}</pre>
+                {thinkingCount > 0 ? (
+                  <span className="conversation-process-toggle-detail">
+                    {copy.conversationFlowThinking.replace("{count}", String(thinkingCount))}
+                  </span>
+                ) : null}
+                {summary.text ? (
+                  <span className="conversation-process-toggle-detail">{summary.text}</span>
+                ) : null}
+                {summary.failed > 0 ? (
+                  <span className="conversation-flow-failed">
+                    {copy.conversationFlowFailed.replace("{count}", String(summary.failed))}
+                  </span>
+                ) : null}
+              </button>
+              <div className="conversation-collapse-body">
+                <div className="conversation-collapse-inner">
+                  <div className="conversation-process-body">
+                  {item.segments.map((segment) => segment.kind === "thinking" ? (
+                    <ThinkingRow key={segment.key} segment={segment} copy={copy} />
+                  ) : (
+                    <ToolRow
+                      key={segment.key}
+                      segment={segment}
+                      execs={execs}
+                      conversationId={conversationId}
+                      turnId={turnId}
+                      copy={copy}
+                    />
+                  ))}
+                  </div>
                 </div>
-              ) : null}
-            </details>
-          )
-        ) : segment.kind === "tool" && segment.call.name === "record_plan" ? (
-          <div className="conversation-plan" key={segment.key}>
-            <div className="conversation-plan-label">{copy.conversationPlan}</div>
-            <ol className="conversation-plan-steps">
-              {parseDisplayPlanSteps(segment.call.input).map((step, index) => (
-                <li className={`conversation-plan-step is-${step.status}`} key={`${segment.key}-${index}`}>
-                  {step.text}
-                </li>
-              ))}
-            </ol>
-          </div>
-        ) : (
-          <details className="conversation-tool-call" key={segment.key}>
-            <summary className="conversation-tool-call-summary">
-              <ToolCallName text={describeSessionTool(segment.call.name, parseTraceValue(segment.call.input), null, copy)} />
-              <span className={`conversation-tool-call-status conversation-tool-call-status-${segment.call.status}`}>
-                {translate(copy.traceStatuses, segment.call.status)}
-              </span>
-              {segment.call.durationMs === null ? null : (
-                <span className="conversation-tool-call-duration">
-                  {formatTraceDuration(segment.call.durationMs, copy)}
-                </span>
-              )}
-            </summary>
-            {segment.call.input ? (
-              <>
-                <span className="conversation-tool-call-label">{copy.conversationToolParameters}</span>
-                <pre className="conversation-tool-call-input">{segment.call.input}</pre>
-              </>
-            ) : null}
-            {segment.call.output ? (
-              <div className="conversation-tool-call-output-block">
-                <span className="conversation-tool-call-label">{copy.conversationToolOutput}</span>
-                <pre className="conversation-tool-call-output">{segment.call.output}</pre>
               </div>
-            ) : null}
-          </details>
-        ))}
-      </div>
-    </details>
+            </div>
+          );
+        }
+        const segment = item.segment;
+        if (segment.kind === "context") {
+          return (
+            <div className="conversation-context-notice" key={segment.key} role="status">
+              <span className="conversation-context-notice-icon" aria-hidden="true">↻</span>
+              <span>{segment.text}</span>
+              {segment.count && segment.count > 1 ? (
+                <span className="conversation-context-notice-count" title={copy.conversationNoticeRepeatCount}>
+                  ×{segment.count}
+                </span>
+              ) : null}
+            </div>
+          );
+        }
+        if (segment.kind === "interjection") {
+          return (
+            <div className="conversation-interjection" key={segment.key}>
+              <span className="conversation-interjection-label">{copy.conversationInterjection}</span>
+              <span className="conversation-interjection-text">{segment.text}</span>
+            </div>
+          );
+        }
+        return null;
+      })}
+    </div>
   );
 });

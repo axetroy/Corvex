@@ -176,6 +176,15 @@ function MessageContent({
       diagramFailedLabel: copy.diagramFailed,
     },
   }), [copy]);
+  const renderAssistantText = useCallback((text: string) => (
+    <XMarkdown
+      content={text}
+      escapeRawHtml
+      openLinksInNewTab
+      components={markdownCodeComponents}
+      componentsProps={codeComponentsProps}
+    />
+  ), [codeComponentsProps]);
   if (message.role === "user") {
     const isLong = message.content.split("\n").length > 8 || message.content.length > 800;
     const clamped = isLong && !messageExpanded;
@@ -235,6 +244,8 @@ function MessageContent({
         execs={execs}
         conversationId={conversationId}
         turnId={message.turnId ?? undefined}
+        finalText={message.content}
+        renderAssistantText={renderAssistantText}
       />
       {cards?.map((card, index) => (
         <ScheduledTaskCardView key={`${message.id}-card-${index}`} card={card} copy={copy} locale={locale} />
@@ -242,16 +253,6 @@ function MessageContent({
       {/* 放在过程块之后，长过程滚动时仍贴近屏幕底部；每次模型调用都会重新出现。 */}
       {streaming && waitingSince !== null && waitingSince !== undefined ? (
         <ModelWaiting since={waitingSince} copy={copy} />
-      ) : null}
-      {/* 模型输出不可信：转义原始 HTML，并把链接放到新标签打开。 */}
-      {message.content ? (
-        <XMarkdown
-          content={message.content}
-          escapeRawHtml
-          openLinksInNewTab
-          components={markdownCodeComponents}
-          componentsProps={codeComponentsProps}
-        />
       ) : null}
       {settled ? (
         <div className="conversation-message-actions">
@@ -574,22 +575,28 @@ export function ConversationsPage({
     const schedule = () => {
       if (flushTimer === undefined) flushTimer = window.setTimeout(flush, 60);
     };
-    const updateLast = (kind: "thinking" | "text", text: string) => {
+    const updateLast = (kind: "thinking" | "text", text: string, durationMs?: number) => {
       for (let index = segments.length - 1; index >= 0; index -= 1) {
         const segment = segments[index];
         if (segment?.kind === kind) {
           segment.text = text;
+          if (durationMs !== undefined && segment.kind === "thinking") segment.durationMs = durationMs;
           return;
         }
       }
     };
-    const onThinking = (text: string, reset: boolean) => {
+    const onThinking = (text: string, reset: boolean, durationMs?: number) => {
       if (reset) {
         // 新一轮模型输出：新增一条思考；工具事件会插在它后面。
-        segments.push({ kind: "thinking", key: `thinking-${segments.length}`, text });
+        segments.push({
+          kind: "thinking",
+          key: `thinking-${segments.length}`,
+          text,
+          ...(durationMs !== undefined ? { durationMs } : {}),
+        });
         setWaitingSince((current) => resolveWaitingSince(current, { type: "start" }, Date.now()));
       } else {
-        updateLast("thinking", text);
+        updateLast("thinking", text, durationMs);
         if (text.trim()) setWaitingSince((current) => resolveWaitingSince(current, { type: "content" }, Date.now()));
       }
       schedule();
@@ -599,7 +606,14 @@ export function ConversationsPage({
       schedule();
     };
     const onTool = (tool: ConversationStreamTool) => {
-      const call = { name: tool.name, input: tool.input, status: tool.status, durationMs: tool.durationMs };
+      // 工具返回值与入参一样来自脱敏后的流事件；漏掉它会让工具行只有参数、看不到结果。
+      const call = {
+        name: tool.name,
+        input: tool.input,
+        status: tool.status,
+        durationMs: tool.durationMs,
+        ...(tool.output ? { output: tool.output } : {}),
+      };
       const existing = segments.find((segment) => segment.kind === "tool" && segment.id === tool.id);
       if (existing?.kind === "tool") existing.call = call;
       else segments.push({ kind: "tool", key: `tool-${tool.id}`, id: tool.id, call });
@@ -1313,6 +1327,13 @@ export function ConversationsPage({
           mergeContextNotice(persistedSegments, entry.id, entry.text, (key, text): ConversationTimelineSegment => ({ kind: "context", key, text }));
         } else if (entry.kind === "scheduleCard") {
           // 卡片单独渲染在过程块之外，这里不重复放进时间线。
+        } else if (entry.kind === "thinking") {
+          persistedSegments.push({
+            kind: "thinking",
+            key: `persisted-${index}`,
+            text: entry.text,
+            ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
+          });
         } else {
           persistedSegments.push({ kind: entry.kind, key: `persisted-${index}`, text: entry.text });
         }
@@ -1329,8 +1350,10 @@ export function ConversationsPage({
       .filter((segment) => {
         if (segment.kind === "tool") return true;
         if (!segment.text.trim()) return false;
-        // 最终回答已在助手气泡里展示，过程块里不再重复；中间回复照常保留。
-        return !(streaming && segment.kind === "text" && streamedReply?.text.trim() === segment.text.trim());
+        // 最终回答已在助手气泡里展示，平铺时间线里不再重复；中间回复照常保留。
+        if (segment.kind !== "text") return true;
+        const answer = message.content?.trim();
+        return !(answer && segment.text.trim() === answer);
       });
     // 运行中展示实时 exec 流；已结束则从落库输出回放，刷新后终端仍在。
     const execs = streaming

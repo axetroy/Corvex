@@ -1170,15 +1170,20 @@ export class ConversationRunner {
       reason?: string;
       truncated?: boolean;
     }>();
-    const updateText = (kind: "thinking" | "text", text: string) => {
+    const updateText = (kind: "thinking" | "text", text: string, durationMs?: number) => {
       for (let index = entries.length - 1; index >= 0; index -= 1) {
         const entry = entries[index];
         if (entry?.kind === kind) {
           entry.text = text;
+          if (durationMs !== undefined && entry.kind === "thinking") entry.durationMs = durationMs;
           return;
         }
       }
-      entries.push({ kind, text });
+      entries.push({
+        kind,
+        text,
+        ...(kind === "thinking" && durationMs !== undefined ? { durationMs } : {}),
+      });
     };
     for (const event of this.streamSnapshots.get(turnId) ?? []) {
       if (event.type === "exec") {
@@ -1194,8 +1199,15 @@ export class ConversationRunner {
         }
         execAccum.set(event.execId, output);
       } else if (event.type === "thinking") {
-        if (event.reset) entries.push({ kind: "thinking", text: event.text });
-        else updateText("thinking", event.text);
+        if (event.reset) {
+          entries.push({
+            kind: "thinking",
+            text: event.text,
+            ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+          });
+        } else {
+          updateText("thinking", event.text, event.durationMs);
+        }
       } else if (event.type === "text") {
         if (event.reset) entries.push({ kind: "text", text: event.text });
         else updateText("text", event.text);
@@ -1600,7 +1612,12 @@ export class ConversationRunner {
               onTextDelta: (update) =>
                 this.publishStream(turn.turnId, { type: "text", reset: update.reset, text: update.text }),
               onThinkingDelta: (update) =>
-                this.publishStream(turn.turnId, { type: "thinking", reset: update.reset, text: update.text }),
+                this.publishStream(turn.turnId, {
+                  type: "thinking",
+                  reset: update.reset,
+                  text: update.text,
+                  ...(update.durationMs !== undefined ? { durationMs: update.durationMs } : {}),
+                }),
               onToolDelta: (tool) => this.publishStream(turn.turnId, { type: "tool", tool }),
               onSteerStatus: (status) => {
                 const text = this.steerTexts.get(turn.turnId) ?? "";

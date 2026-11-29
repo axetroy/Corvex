@@ -20,7 +20,7 @@ import {
 } from "../../src/app/ui/lib/trace";
 
 describe("operations UI trace reconstruction", () => {
-  it("renders each thought and tool call separately in occurrence order", () => {
+  it("renders intermediate replies visibly and groups tools in occurrence order", () => {
     const markup = renderToStaticMarkup(createElement(ConversationTimeline, {
       copy: en,
       active: true,
@@ -29,6 +29,7 @@ describe("operations UI trace reconstruction", () => {
         { kind: "tool", key: "tool-1", id: "call-1", call: {
           name: "read_file", status: "succeeded", input: JSON.stringify({ path: "src/app/ui/App.tsx" }), durationMs: 42,
         } },
+        { kind: "text", key: "text-1", text: "参数入口是统一的。" },
         { kind: "tool", key: "tool-2", id: "call-2", call: {
           name: "git_grep", status: "failed", input: JSON.stringify({ query: "createHash", path: "src" }), durationMs: 7,
         } },
@@ -38,25 +39,26 @@ describe("operations UI trace reconstruction", () => {
       ],
     }));
 
-    expect(markup.indexOf("先看目录，再读文件。")).toBeLessThan(markup.indexOf("Read file src/app/ui/App.tsx (lines 1-200)"));
-    expect(markup).toContain("Search &quot;createHash&quot; in src");
-    expect(markup).toContain("Read webpage unknown path");
-    expect(markup).toContain("Succeeded");
-    expect(markup).toContain("Failed");
-    expect(markup).toContain("Running");
-    expect(markup).toContain("42 ms");
-    expect(markup).toContain("7 ms");
-    // 思考与工具调用属于同一个过程块：过程块强制展开，工具参数各自默认收起。
-    expect(markup.match(/class="conversation-process is-active"/g)).toHaveLength(1);
-    expect(markup).toContain('class="conversation-process is-active" open=""');
-    expect(markup.match(/<details class="conversation-tool-call"/g)).toHaveLength(3);
-    expect(markup).not.toMatch(/<details class="conversation-tool-call" open/);
-    expect(markup).toContain("Parameters");
-    expect(markup).toContain("4 steps");
-    expect(markup).toContain("Thinking");
+    // 中间回复直接可见，并按发生顺序夹在两段过程之间。
+    expect(markup.indexOf("先看目录，再读文件。")).toBeLessThan(markup.indexOf("参数入口是统一的。"));
+    const processIndexes = [...markup.matchAll(/class="conversation-process-group"/g)].map((match) => match.index);
+    expect(processIndexes).toHaveLength(2);
+    expect(markup.indexOf("参数入口是统一的。")).toBeGreaterThan(processIndexes[0]);
+    expect(markup.indexOf("参数入口是统一的。")).toBeLessThan(processIndexes[1]);
+    expect(markup).toContain('class="conversation-assistant-text"');
+    // 过程默认折叠；用户主动展开后才看到思考与工具调用。
+    expect(markup).toContain("aria-expanded=\"false\"");
+    expect(markup).not.toContain("conversation-process-group is-open");
+    expect(markup).toContain("conversation-collapse-body");
+    expect(markup).toContain("Reasoning ×1");
+    expect(markup.match(/class="conversation-process-group"/g)).toHaveLength(2);
+    expect(markup).toContain("1 reads");
+    expect(markup).toContain("2 reads");
+    expect(markup).toContain("1 failed");
+    expect(markup).not.toContain("<details");
   });
 
-  it("collapses the whole process when the turn has settled", () => {
+  it("collapses the process group when the turn has settled", () => {
     const markup = renderToStaticMarkup(createElement(ConversationTimeline, {
       copy: en,
       active: false,
@@ -67,13 +69,25 @@ describe("operations UI trace reconstruction", () => {
         } },
       ],
     }));
-    expect(markup).toContain('<details class="conversation-process">');
-    expect(markup).toContain('class="conversation-thinking"');
-    expect(markup).toContain('class="conversation-tool-call"');
-    expect(markup).not.toContain(" open=");
+    expect(markup).toContain('class="conversation-process-group"');
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).not.toContain("conversation-process-group is-open");
+    expect(markup).not.toContain("<details");
   });
 
-  it("renders nothing when a turn has no thought or tool call", () => {
+  it("renders the final answer with the same markup as intermediate assistant replies", () => {
+    const markup = renderToStaticMarkup(createElement(ConversationTimeline, {
+      copy: en,
+      active: false,
+      segments: [{ kind: "text", key: "mid", text: "intermediate reply" }],
+      finalText: "final answer",
+    }));
+    expect(markup.match(/class="conversation-assistant-text"/g)).toHaveLength(2);
+    expect(markup).toContain("intermediate reply");
+    expect(markup).toContain("final answer");
+  });
+
+  it("renders nothing when a turn has no thought, tool call or answer", () => {
     const markup = renderToStaticMarkup(createElement(ConversationTimeline, { copy: en, active: false, segments: [] }));
     expect(markup).toBe("");
   });
@@ -251,10 +265,28 @@ describe("operations UI trace reconstruction", () => {
     expect(layout.width).toBe(320);
   });
 
-  it("marks interjections on the collapsed process summary", () => {
+  it("animates collapse with a rotating chevron", () => {
     const source = readFileSync("src/app/ui/components/ConversationTimeline.tsx", "utf8");
-    expect(source).toContain('segment.kind === "interjection").length');
-    expect(source).toContain("conversation-process-interjection-badge");
+    const css = readFileSync("src/app/ui/pages/ConversationsPage.css", "utf8");
+    expect(source).toContain('className="conversation-tool-chevron" aria-hidden="true">▸');
+    expect(css).toContain("grid-template-rows: 0fr");
+    expect(css).toContain("grid-template-rows: 1fr");
+    expect(css).toContain("transform: rotate(90deg)");
+  });
+
+  it("gives tool calls and thinking rows a leading kind icon", () => {
+    const source = readFileSync("src/app/ui/components/ConversationTimeline.tsx", "utf8");
+    expect(source).toContain("ToolKindIcon");
+    expect(source).toContain("<SearchIcon");
+    expect(source).toContain("<BookIcon");
+    expect(source).toContain("<WrenchIcon");
+    expect(source).toContain('conversation-tool-kind-icon is-thinking');
+  });
+
+  it("keeps interjections visible even when the process group is collapsed", () => {
+    const source = readFileSync("src/app/ui/components/ConversationTimeline.tsx", "utf8");
+    expect(source).toContain('segment.kind === "interjection"');
+    expect(source).toContain("conversation-interjection");
     expect(source).toContain("copy.conversationInterjection");
   });
 

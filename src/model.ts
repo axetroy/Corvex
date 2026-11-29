@@ -149,7 +149,7 @@ export interface ConversationToolCall {
  * 但只要产生了文本就会随轮次落库，刷新页面后仍能在过程块里看到。
  */
 export type ConversationProcessEntry =
-  | { kind: "thinking"; text: string }
+  | { kind: "thinking"; text: string; durationMs?: number }
   | { kind: "text"; text: string }
   | { kind: "context"; id: string; text: string }
   | { kind: "interjection"; text: string }
@@ -422,7 +422,7 @@ export interface ConversationFollowUp {
 
 export type ConversationStreamEvent =
   | { type: "text"; reset: boolean; text: string }
-  | { type: "thinking"; reset: boolean; text: string }
+  | { type: "thinking"; reset: boolean; text: string; durationMs?: number }
   | { type: "tool"; tool: ConversationStreamTool }
   /**
    * 命令输出增量：execId 为工具调用 ID；chunk 逐段追加，done 时带终态。

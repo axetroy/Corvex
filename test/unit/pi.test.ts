@@ -212,7 +212,7 @@ describe("PiAgent", () => {
     responseDelayMs = 1600;
     const startedAt = Date.now();
     const streamUpdates: { reset: boolean; text: string }[] = [];
-    const thinkingUpdates: { reset: boolean; text: string }[] = [];
+    const thinkingUpdates: { reset: boolean; text: string; durationMs?: number }[] = [];
     const toolUpdates: ConversationStreamTool[] = [];
     const result = await agent.generate(
       {
@@ -237,10 +237,14 @@ describe("PiAgent", () => {
     expect(streamedTexts.at(-1)).toBe('{"summary":"ok","findings":[]}');
     // 思考与正文分开推送：每次开始新一轮都先 reset，正文到达时思考按累计值独立给出。
     expect(thinkingUpdates.filter((update) => update.reset)).toHaveLength(2);
-    expect(thinkingUpdates.filter((update) => !update.reset).map((update) => update.text)).toEqual([
+    const thinkingDeltas = thinkingUpdates.filter((update) => !update.reset);
+    expect(thinkingDeltas.map((update) => update.text)).toEqual([
       "先核对输入。",
       "先核对输入。再确认 JSON 结构。",
+      // 消息结束时再补一条带耗时的终态增量，供落库与刷新后还原。
+      "先核对输入。再确认 JSON 结构。",
     ]);
+    expect(thinkingDeltas.at(-1)?.durationMs).toBeGreaterThanOrEqual(0);
     // 工具调用在思考之外单独推送，开始与结束各一条，带调用 ID 与脱敏参数。
     expect(toolUpdates).toHaveLength(4);
     expect(toolUpdates.every((tool) => tool.name === "read_file")).toBe(true);

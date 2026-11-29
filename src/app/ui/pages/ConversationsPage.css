@@ -647,6 +647,259 @@
   line-height: 1.6;
 }
 
+/* 平铺的一轮时间线：中间助手回复直接可见，连续工具调用压成一行可展开摘要。 */
+.conversation-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 12px;
+}
+
+.conversation-flow-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--conversation-muted);
+  font-weight: 600;
+}
+
+.conversation-flow-failed {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+/* 助手正文（中间回复与最终回答）统一渲染，都是结果 markdown。 */
+.conversation-assistant-text {
+  padding: 2px 0 6px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+/* 思考 + 工具调用合并成一段过程，用一个按钮折叠展开。 */
+.conversation-process-group {
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+}
+
+.conversation-process-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+
+.conversation-process-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.conversation-process-chevron {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.conversation-process-toggle-title {
+  color: var(--conversation-muted);
+  font-weight: 600;
+}
+
+.conversation-process-toggle-detail {
+  color: var(--text-secondary);
+}
+
+.conversation-process-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.conversation-tool-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+  box-sizing: border-box;
+}
+
+.conversation-tool-row + .conversation-tool-row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.conversation-tool-row-head,
+.conversation-thinking-row-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+}
+
+.conversation-tool-row-head:hover,
+.conversation-thinking-row-head:hover {
+  background: var(--bg-hover);
+}
+
+.conversation-tool-chevron {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 180ms ease;
+}
+
+/* 网格行高从 0fr 过渡到 1fr，内容不卸载即可平滑展开/收起。 */
+.conversation-collapse-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms ease;
+}
+
+.conversation-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.conversation-process-group.is-open > .conversation-collapse-body,
+.conversation-thinking-row.is-open > .conversation-collapse-body,
+.conversation-tool-row.is-open > .conversation-collapse-body {
+  grid-template-rows: 1fr;
+}
+
+.conversation-process-group.is-open > .conversation-process-toggle > .conversation-tool-chevron,
+.conversation-thinking-row.is-open > .conversation-thinking-row-head > .conversation-tool-chevron,
+.conversation-tool-row.is-open > .conversation-tool-row-head > .conversation-tool-chevron {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-collapse-body,
+  .conversation-tool-chevron {
+    transition: none;
+  }
+}
+
+/* 工具/思考的种类图标固定宽度，名称始终从同一列开始。 */
+.conversation-tool-kind-icon {
+  display: inline-flex;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--conversation-muted);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.conversation-tool-kind-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.conversation-tool-kind-icon.is-thinking {
+  color: var(--primary);
+}
+
+.conversation-tool-kind-icon.is-command {
+  color: var(--primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.conversation-tool-command-label {
+  flex: 0 0 auto;
+  color: var(--conversation-muted);
+}
+
+.conversation-tool-command {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 行尾顺序固定为 [耗时][状态图标]，图标同宽以保证各行对齐。 */
+.conversation-tool-call-duration {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.conversation-tool-status-icon {
+  display: inline-flex;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.conversation-tool-status-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.conversation-tool-status-icon.is-succeeded {
+  color: var(--success);
+}
+
+.conversation-tool-status-icon.is-failed {
+  color: var(--danger);
+}
+
+.conversation-tool-status-icon.is-running {
+  color: var(--primary);
+}
+
+.conversation-tool-row-body {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0 4px 18px;
+  box-sizing: border-box;
+}
+
+.conversation-tool-row-body pre {
+  max-width: 100%;
+}
+
+.conversation-tool-row-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.conversation-thinking-row .conversation-thinking-content {
+  margin-left: 18px;
+}
+
 /* 参照 OpenCode 的时间线：过程行用轻量排版和左侧细轴，而不是整块卡片。 */
 .conversation-process {
   margin-bottom: 12px;
@@ -700,24 +953,6 @@
 .conversation-process.is-active > .conversation-process-summary {
   cursor: default;
   pointer-events: none;
-}
-
-/* 多个命令时的按命令筛选条。 */
-.conversation-exec-filter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.conversation-exec-filter .ant-input {
-  max-width: 260px;
-  font-size: 12px;
-}
-
-.conversation-exec-filter-count {
-  color: var(--text-muted);
-  font-size: 11px;
 }
 
 .conversation-process-spinner {
@@ -883,9 +1118,7 @@
 }
 
 .conversation-thinking-content {
-  max-height: 14em;
   margin-top: 3px;
-  overflow: auto;
   color: var(--text-secondary);
   line-height: 1.65;
   white-space: pre-wrap;
