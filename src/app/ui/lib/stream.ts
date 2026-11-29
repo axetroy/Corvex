@@ -77,6 +77,25 @@ export function parseSseFrames(buffer: string): {
       ) {
         events.push({ type: "progress", progress: progress as unknown as ConversationProgress });
       }
+    } else if (event.type === "deadline" && event.deadline && typeof event.deadline === "object" && !Array.isArray(event.deadline)) {
+      const deadline = event.deadline as Record<string, unknown>;
+      if (
+        typeof deadline.id === "string" && typeof deadline.limitMs === "number" &&
+        typeof deadline.remainingMs === "number"
+      ) {
+        events.push({
+          type: "deadline",
+          deadline: deadline as unknown as Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"],
+        });
+      }
+    } else if (event.type === "checkpoint" && event.checkpoint && typeof event.checkpoint === "object" && !Array.isArray(event.checkpoint)) {
+      const checkpoint = event.checkpoint as Record<string, unknown>;
+      if (typeof checkpoint.id === "string" && typeof checkpoint.at === "string") {
+        events.push({
+          type: "checkpoint",
+          checkpoint: checkpoint as unknown as Extract<ConversationStreamEvent, { type: "checkpoint" }>["checkpoint"],
+        });
+      }
     } else if (event.type === "tool" && event.tool && typeof event.tool === "object" && !Array.isArray(event.tool)) {
       const tool = event.tool as Record<string, unknown>;
       if (
@@ -120,6 +139,10 @@ export interface ConversationStreamHandlers {
   onContext?: (context: ConversationStreamContext) => void;
   /** 长任务进度快照；同一 id 的后续事件替换前面的展示。 */
   onProgress?: (progress: ConversationProgress) => void;
+  /** 无进展剩余时间；活动续期后重新变大。 */
+  onDeadline?: (deadline: Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"]) => void;
+  /** 可续跑检查点已落盘。 */
+  onCheckpoint?: (checkpoint: Extract<ConversationStreamEvent, { type: "checkpoint" }>["checkpoint"]) => void;
   /** 插话状态：queued=已接收等模型处理，delivered=已进入模型上下文；同时触发详情刷新显示气泡。 */
   onInterjection?: (turnId: string, status: "queued" | "delivered", text: string) => void;
   /** 计划任务工具的结构化结果，供对话里渲染可跳转卡片。 */
@@ -175,6 +198,10 @@ export async function streamConversationTurn(
           handlers.onContext?.(event.context);
         } else if (event.type === "progress") {
           handlers.onProgress?.(event.progress);
+        } else if (event.type === "deadline") {
+          handlers.onDeadline?.(event.deadline);
+        } else if (event.type === "checkpoint") {
+          handlers.onCheckpoint?.(event.checkpoint);
         } else if (event.type === "scheduled_task_card") {
           handlers.onScheduledTaskCard?.(event.card);
         } else if (event.type === "interjection") {

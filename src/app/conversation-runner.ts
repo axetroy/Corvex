@@ -1781,6 +1781,8 @@ export class ConversationRunner {
               onScheduleCard: (card) => this.publishStream(turn.turnId, { type: "scheduled_task_card", card }),
               onContextDelta: (context) => this.publishStream(turn.turnId, { type: "context", context }),
               onProgressDelta: (progress) => this.publishStream(turn.turnId, { type: "progress", progress }),
+              onDeadlineDelta: (deadline) => this.publishStream(turn.turnId, { type: "deadline", deadline }),
+              onCheckpointDelta: (checkpoint) => this.publishStream(turn.turnId, { type: "checkpoint", checkpoint }),
               onExecStart: (execId, stop) => this.execStops.set(execId, { turnId: turn.turnId, stop }),
               onExecEnd: (execId) => this.execStops.delete(execId),
               onExecDelta: (delta) => this.publishStream(turn.turnId, { type: "exec", ...delta }),

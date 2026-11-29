@@ -464,6 +464,10 @@ export type ConversationStreamEvent =
   | { type: "context"; context: ConversationStreamContext }
   /** 轮次进度：模型轮次、工具调用、输出 token 与预算上限。 */
   | { type: "progress"; progress: ConversationProgress }
+  /** 无进展截止时间；剩余时间归零前模型仍有活动就安全。 */
+  | { type: "deadline"; deadline: { id: string; limitMs: number; remainingMs: number } }
+  /** 可续跑检查点已落盘（会话条目与基线 SHA）。 */
+  | { type: "checkpoint"; checkpoint: { id: string; sha?: string; at: string } }
   /** 插话状态：queued=已接收，等当前工具轮结束；delivered=已进入模型上下文。 */
   | { type: "interjection"; turnId: string; status: "queued" | "delivered"; text: string }
   /** 计划任务工具的结构化结果，供对话里渲染可跳转的自定义卡片。 */

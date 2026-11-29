@@ -409,6 +409,10 @@ export interface ModelRequest {
   onContextDelta?: (context: ConversationStreamContext) => void;
   /** 长任务进度快照；同一 id 的后续事件替换前面的展示。 */
   onProgressDelta?: (progress: ConversationProgress) => void;
+  /** 无进展剩余时间；活动续期后剩余时间会重新变大。 */
+  onDeadlineDelta?: (deadline: { id: string; limitMs: number; remainingMs: number }) => void;
+  /** 会话条目与基线已落盘，形成可续跑点。 */
+  onCheckpointDelta?: (checkpoint: { id: string; sha?: string; at: string }) => void;
   /** GitLab 协作模式下当前对话绑定的项目 ID；所有 GitLab 工具都固定到该项目。 */
   conversationProjectId?: number;
   /** 当前对话 ID；用于按对话平滑每轮 token 增长，动态调整压缩阈值。 */
@@ -1748,6 +1752,15 @@ export class PiAgent {
               id: waitingId,
               text: responseWaitNoticeText(noticeLanguage, idleSeconds, stallSeconds),
             });
+            try {
+              request.onDeadlineDelta?.({
+                id: waitingId,
+                limitMs: stallMs,
+                remainingMs: Math.max(0, stallMs - idleMs),
+              });
+            } catch (error) {
+              console.warn("deadline stream callback failed", { error: errorMessage(error) });
+            }
           }
         }, 1_000)
       : undefined;
@@ -1767,6 +1780,15 @@ export class PiAgent {
         );
         if (bounded.entries.length > 0) {
           this.store?.saveConversationSessionEntries(sessionKey, JSON.stringify(bounded.entries), request.headSha);
+          try {
+            request.onCheckpointDelta?.({
+              id: `checkpoint-${request.turnId ?? sessionKey}`,
+              ...(request.headSha ? { sha: request.headSha } : {}),
+              at: new Date().toISOString(),
+            });
+          } catch (error) {
+            console.warn("checkpoint stream callback failed", { error: errorMessage(error) });
+          }
           if (bounded.truncated) {
             console.warn("conversation session bounded to persistence limit", {
               conversationId: sessionKey,

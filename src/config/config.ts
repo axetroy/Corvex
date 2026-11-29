@@ -704,7 +704,9 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
     if (config.agent.baseUrl && !validHttpUrl(config.agent.baseUrl)) {
       problems.push("agent.base_url must be a valid HTTP(S) URL without credentials");
     }
-    if (config.agent.requestTimeout <= 0) problems.push("agent.request_timeout must be positive");
+    if (config.agent.requestTimeout <= 0 || config.agent.requestTimeout > 3_600_000) {
+      problems.push("agent.request_timeout must be between 1ms and 1h");
+    }
     if (config.agent.overflowRetryAttempts !== undefined &&
       (config.agent.overflowRetryAttempts < 0 || config.agent.overflowRetryAttempts > 3)) {
       problems.push("agent.overflow_retry_attempts must be between 0 and 3");
@@ -723,13 +725,16 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
     if (config.agent.taskMaxRounds < 0 || config.agent.taskMaxRounds > 10_000) {
       problems.push("agent.task_max_rounds must be between 0 and 10000");
     }
-    if (config.agent.taskMaxOutputTokens < 0) problems.push("agent.task_max_output_tokens must not be negative");
+    if (config.agent.taskMaxOutputTokens < 0 || config.agent.taskMaxOutputTokens > 100_000_000) {
+      problems.push("agent.task_max_output_tokens must be between 0 and 100000000");
+    }
     if (config.agent.taskMaxRoundsHard !== undefined &&
       (config.agent.taskMaxRoundsHard < 0 || config.agent.taskMaxRoundsHard > 10_000)) {
       problems.push("agent.task_max_rounds_hard must be between 0 and 10000");
     }
-    if (config.agent.taskMaxOutputTokensHard !== undefined && config.agent.taskMaxOutputTokensHard < 0) {
-      problems.push("agent.task_max_output_tokens_hard must not be negative");
+    if (config.agent.taskMaxOutputTokensHard !== undefined &&
+      (config.agent.taskMaxOutputTokensHard < 0 || config.agent.taskMaxOutputTokensHard > 100_000_000)) {
+      problems.push("agent.task_max_output_tokens_hard must be between 0 and 100000000");
     }
     if (config.agent.maxToolCallsHard !== undefined &&
       (config.agent.maxToolCallsHard < 0 || config.agent.maxToolCallsHard > 10_000)) {

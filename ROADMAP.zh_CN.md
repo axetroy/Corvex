@@ -14,8 +14,8 @@
 
 ### P2 其它
 
-- 结构化 `deadline` / `checkpoint` SSE 事件与更细的 UI 展示；现有 `progress` 事件已覆盖轮次、工具调用、输出 token 与耗时。
-- 统一其余配置项的校验与运维台数值上限（`agent.session_timeout` 已统一）。
+- `deadline` / `checkpoint` 事件在对话头部的独立可视化（事件已发出并由前端解析；`progress` 已展示轮次、工具、token 与耗时）。
+- 统一剩余少量配置项的校验与运维台数值上限。
 
 ## GitLab Webhook 驱动的事件（延期）
 

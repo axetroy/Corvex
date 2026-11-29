@@ -14,6 +14,16 @@ describe("progress SSE frames", () => {
     expect(events).toMatchObject([payload]);
   });
 
+  it("parses deadline and checkpoint frames", () => {
+    const { events } = parseSseFrames(
+      `data: ${JSON.stringify({ type: "deadline", deadline: { id: "wait", limitMs: 180_000, remainingMs: 45_000 } })}\n\n` +
+      `data: ${JSON.stringify({ type: "checkpoint", checkpoint: { id: "cp", sha: "a".repeat(40), at: "2026-11-30T00:00:00.000Z" } })}\n\n`,
+    );
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({ type: "deadline", deadline: { remainingMs: 45_000 } });
+    expect(events[1]).toMatchObject({ type: "checkpoint", checkpoint: { id: "cp" } });
+  });
+
   it("ignores malformed progress frames", () => {
     const { events } = parseSseFrames(
       `data: ${JSON.stringify({ type: "progress", progress: { id: "p" } })}\n\n`,
