@@ -25,8 +25,8 @@ import { estimateTokens, isContextOverflowError, nextOverflowRetryContextWindow 
 import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension, type ToolCatalogHooks } from "./extensions/tool-catalog/index.js";
-import { createStreamBridgeExtension } from "./extensions/stream-bridge.js";
-import { createTaskObserveExtension } from "./extensions/task-observe.js";
+import { createStreamBridgeExtension } from "./extensions/stream-bridge/index.js";
+import { createTaskObserveExtension } from "./extensions/task-observe/index.js";
 import { createDateTimeExtension } from "./extensions/datetime/index.js";
 import { timeoutAfter } from "./timeout.js";
 import { createSkillInstallExtension, type SkillInstallToolOptions } from "./extensions/skill-install/index.js";
