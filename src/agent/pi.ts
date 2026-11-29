@@ -26,6 +26,7 @@ import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension, type ToolCatalogHooks } from "./tool-catalog.js";
 import { createStreamBridgeExtension } from "./extensions/stream-bridge.js";
+import { createTaskObserveExtension } from "./extensions/task-observe.js";
 import { createDateTimeExtension } from "./datetime-tool.js";
 import { timeoutAfter } from "./timeout.js";
 import { createSkillInstallExtension, type SkillInstallToolOptions } from "./skill-install-tool.js";
@@ -49,8 +50,8 @@ import { domainSummaryInstructions } from "./domain-summary.js";
 import { createMicrocompactExtension, resolveMicrocompactPolicy } from "./microcompact.js";
 import { estimateConservativeTokens } from "./budget.js";
 import { boundSessionEntries, stripImageContent, type SessionEntryLike } from "./session-persistence.js";
-import { createToolLoopState, recordToolCall, type ToolLoopNotice } from "./tool-loop.js";
-import { BudgetExhaustedError, checkToolCallBudget, createTaskBudgetState, observeTaskBudget, wrapUpNotice } from "./task-budget.js";
+import { createToolLoopState } from "./tool-loop.js";
+import { BudgetExhaustedError, createTaskBudgetState, type BudgetExhaustedReason } from "./task-budget.js";
 import { LocalExecutionBackend, SandboxExecutionBackend, createExecutionExtension, previewCommand, type ExecDelta, type ExecutionBackend, type ExecutionResult } from "./execution/index.js";
 import { DetachedJobStore } from "./execution/detached.js";
 import { createContextInspectExtension } from "./context-inspect.js";
@@ -59,7 +60,6 @@ import { createFsReadExtension } from "./fs/index.js";
 import { assignSkillLabels, type ReadRoot } from "./fs/virtual-path.js";
 import { createImageViewExtension } from "./image-view.js";
 import { imageUploadMaxBytes } from "../upload-constants.js";
-import { getToolBudgetWarningPrompt } from "./prompts.js";
 import {
   createToolResultBudgetExtension,
   resolveCompactionKeepRecentTokens,
@@ -75,8 +75,6 @@ export { getAgentToolAccess } from "./tool-access.js";
 
 /** 128K-token 窗口下的保守请求字节下限；窗口更大时由 `resolveMaxPromptBytes` 放大。 */
 export const maxAgentPromptBytes = 96 << 10;
-/** 工具输出预算软阈值：达到后先让模型记录进展再继续，把整轮留在一个会话内完成。 */
-const toolBudgetWarningRatio = 0.75;
 /** Keep initial workflow payload below the total prompt cap to reserve system prompt space. */
 export const maxAgentUserPromptBytes = 80 << 10;
 /** 估算用的固定开销：system 提示、工具定义与消息框架。 */
@@ -863,19 +861,6 @@ export class PiAgent {
         console.warn("context stream callback failed", { error: errorMessage(error) });
       }
     };
-    const progressId = `progress-${request.turnId ?? "turn"}`;
-    const progressStartedAt = Date.now();
-    const emitProgress = (partial: {
-      round: number; toolCalls: number; outputTokens: number;
-      maxRounds?: number; maxOutputTokens?: number; maxToolCalls?: number;
-    }) => {
-      if (!request.onProgressDelta) return;
-      try {
-        request.onProgressDelta({ id: progressId, ...partial, elapsedMs: Date.now() - progressStartedAt });
-      } catch (error) {
-        console.warn("progress stream callback failed", { error: errorMessage(error) });
-      }
-    };
     // 每个会话一个循环检测器：同一签名重复或连续失败时提示模型换策略，避免长任务空转。
     const toolLoop = createToolLoopState();
     // 任务级软预算：达到轮次/输出上限时用 steer 要求收尾，不中止本轮。
@@ -888,21 +873,6 @@ export class PiAgent {
       hardMaxToolCalls: config.agent.maxToolCallsHard ?? 0,
     };
     let hardStopError: BudgetExhaustedError | undefined;
-    const noticeToolLoop = (notice: ToolLoopNotice) => {
-      const language = noticeLanguage;
-      const detail = notice.reason === "failures"
-        ? language === "zh-CN"
-          ? `工具 ${notice.signature.slice(7)} 已连续失败 ${notice.count} 次，请换一个方法或汇报卡点。`
-          : `Tool ${notice.signature.slice(7)} has failed ${notice.count} times in a row; change approach or report the blocker.`
-        : language === "zh-CN"
-          ? `你已用相同参数重复调用 ${notice.signature.split(":")[0]} ${notice.count} 次，请换策略或向用户汇报进展，不要继续重复。`
-          : `You have called ${notice.signature.split(":")[0]} ${notice.count} times with the same arguments; change strategy or report progress instead of repeating.`;
-      emitContextStream({
-        id: `tool-loop-${notice.signature.slice(0, 60)}-${notice.count}`,
-        text: detail,
-      });
-      console.warn("tool loop detected", { reason: notice.reason, signature: notice.signature, count: notice.count });
-    };
     let contextEventCount = 0;
     let contextEventId = "";
     let activeCompactionTrigger: {
@@ -950,6 +920,40 @@ export class PiAgent {
           onThinking: request.onThinkingDelta,
           onTool: request.onToolDelta,
           onScheduleCard: request.onScheduleCard,
+        }),
+        // 任务循环/预算观察：软提示走 UI 与 steer，硬熔断由外层落终态并 abort。
+        createTaskObserveExtension({
+          taskBudget,
+          limits: taskBudgetLimits,
+          toolLoop,
+          language: noticeLanguage,
+          startedAt: Date.now(),
+          turnId: request.turnId,
+          onNotice: emitContextStream,
+          onSteer: (text) => {
+            void session.steer(text).catch((error: unknown) => {
+              console.warn("task budget steer failed", { error: errorMessage(error) });
+            });
+          },
+          onProgress: (progress) => {
+            try {
+              request.onProgressDelta?.(progress);
+            } catch (error) {
+              console.warn("progress stream callback failed", { error: errorMessage(error) });
+            }
+          },
+          onExhausted: (reason: BudgetExhaustedReason, value: number) => {
+            if (hardStopError) return;
+            const error = new BudgetExhaustedError(reason, value, noticeLanguage);
+            hardStopError = error;
+            emitContextStream({ id: `task-budget-hard-${reason}`, text: error.message });
+            void session.abort();
+          },
+          toolResultByteLimit: resolveTurnToolResultBytes(
+            config.agent.contextWindow,
+            config.agent.turnToolResultBytes,
+          ),
+          toolBudgetWarningRatio: 0.75,
         }),
         // 把本轮真实注册的全部工具写进系统提示词：SDK 在自定义 systemPrompt 下不会
         // 自动生成 tools 段，模型只能看到函数 schema，无法在能力类提问中感知全部工具。
@@ -1270,14 +1274,6 @@ export class PiAgent {
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
     let currentRound = 0;
-    // 单轮内工具结果累计字节：仅作为软提醒阈值，不再中止本轮。阈值收敛到
-    // 「四个单轮工具预算」，让提醒在压缩发生前就能到达模型。
-    const toolResultByteLimit = resolveTurnToolResultBytes(
-      config.agent.contextWindow,
-      config.agent.turnToolResultBytes,
-    );
-    let toolResultBytes = 0;
-    let toolBudgetWarningSent = false;
     const recordedContextEntryIds = new Set<string>();
     let hasRecordedContext = false;
     // 最终助手消息的错误原因：`session.prompt()` 在服务端报错（如上下文超限）时仍会正常
@@ -1482,30 +1478,6 @@ export class PiAgent {
           activeModelCall.responseHeadersMs,
         );
         activeModelCall = undefined;
-        // 任务级预算：软阈值用 steer 要求收尾，硬阈值中止本轮，避免长任务无限推进。
-        const budget = observeTaskBudget(taskBudget, taskBudgetLimits, message.usage.output);
-        if (budget.exhausted) {
-          hardStopError = new BudgetExhaustedError(budget.exhausted.reason, budget.exhausted.value, noticeLanguage);
-          emitContextStream({ id: `task-budget-hard-${budget.exhausted.reason}`, text: hardStopError.message });
-          void session.abort();
-        } else if (!failed && budget.wrapUp) {
-          const hitRounds = taskBudgetLimits.maxRounds > 0 && taskBudget.rounds >= taskBudgetLimits.maxRounds;
-          const reason = hitRounds ? "rounds" : "tokens";
-          const value = hitRounds ? taskBudget.rounds : taskBudget.outputTokens;
-          const notice = wrapUpNotice(noticeLanguage, reason, value);
-          void session.steer(notice).catch((error: unknown) => {
-            console.warn("task budget wrap-up notice failed", { error: errorMessage(error) });
-          });
-          emitContextStream({ id: `task-budget-${reason}`, text: notice });
-        }
-        emitProgress({
-          round: taskBudget.rounds,
-          toolCalls: taskBudget.toolCalls,
-          outputTokens: taskBudget.outputTokens,
-          ...(taskBudgetLimits.maxRounds > 0 ? { maxRounds: taskBudgetLimits.maxRounds } : {}),
-          ...(taskBudgetLimits.maxOutputTokens > 0 ? { maxOutputTokens: taskBudgetLimits.maxOutputTokens } : {}),
-          ...(taskBudgetLimits.hardMaxToolCalls > 0 ? { maxToolCalls: taskBudgetLimits.hardMaxToolCalls } : {}),
-        });
       } else if (event.type === "tool_execution_start") {
         const traceId = this.startTrace(trace, "tool", event.toolName, "", JSON.stringify(event.args), {
           round: currentRound || undefined,
@@ -1539,18 +1511,6 @@ export class PiAgent {
             attempt: trace?.attempt,
           }).catch((error: unknown) => console.warn("tool after hook failed", { error: errorMessage(error) }));
         }
-        taskBudget.toolCalls += 1;
-        const loopNotice = recordToolCall(toolLoop, event.toolName, endedToolArgs, event.isError);
-        if (loopNotice) noticeToolLoop(loopNotice);
-        const toolBudget = checkToolCallBudget(taskBudget, taskBudgetLimits);
-        const hardReason = loopNotice?.hard
-          ? { reason: "tool_calls" as const, value: loopNotice.count }
-          : toolBudget.exhausted;
-        if (hardReason && !hardStopError) {
-          hardStopError = new BudgetExhaustedError(hardReason.reason, hardReason.value, noticeLanguage);
-          emitContextStream({ id: `task-budget-hard-${hardReason.reason}`, text: hardStopError.message });
-          void session.abort();
-        }
         this.finishTrace(
           active.traceId,
           event.isError ? "failed" : "succeeded",
@@ -1561,21 +1521,6 @@ export class PiAgent {
           JSON.stringify(event.result),
         );
         activeTools.delete(event.toolCallId);
-        if (toolResultByteLimit > 0) {
-          toolResultBytes += Buffer.byteLength(JSON.stringify(event.result) ?? "");
-          // 只做软提醒：达到阈值后提示模型优先收尾，但不中止本轮。真正的上下文增长
-          // 由 SDK 压缩与服务端超限重试处理，长任务因此能在同一会话内完成。
-          if (!toolBudgetWarningSent && toolResultBytes >= toolResultByteLimit * toolBudgetWarningRatio) {
-            toolBudgetWarningSent = true;
-            void session.steer(getToolBudgetWarningPrompt(
-              noticeLanguage,
-              toolResultBytes,
-              toolResultByteLimit,
-            )).catch((error) => {
-              console.warn("tool budget warning could not be delivered", { error: errorMessage(error) });
-            });
-          }
-        }
       }
     });
     const abort = () => {
