@@ -956,6 +956,38 @@ export class GitManager {
   }
 
   /**
+   * rebase / revert / cherry-pick / merge 用原生 git 创建的提交没有会话身份与 trailer。
+   * 采纳为会话 ref 之前按同一 tree、同一父链重建提交，保证所有会话提交都走统一构造。
+   */
+  private async rebuildNativeCommit(
+    workspace: Workspace,
+    conversationId: string,
+    sha: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const header = (await this.run(workspace.path, ["rev-list", "--parents", "-n", "1", sha], undefined, maxErrorOutput, signal))
+      .stdout.toString().trim().split(/\s+/);
+    const treeOutput = (await this.run(workspace.path, ["rev-parse", `${sha}^{tree}`], undefined, maxErrorOutput, signal))
+      .stdout.toString().trim();
+    if (!shaPattern.test(treeOutput)) throw new Error("native commit has an invalid tree");
+    const message = (await this.run(workspace.path, ["log", "-1", "--format=%B", sha], undefined, maxErrorOutput, signal))
+      .stdout.toString().trim();
+    const args: string[] = [treeOutput];
+    for (const parent of header.slice(1)) {
+      if (shaPattern.test(parent)) args.push("-p", parent);
+    }
+    args.push("-m", withCommitTrailer(message || `Corvex conversation changes ${conversationId}`, this.policy().trailer));
+    const created = await this.run(
+      workspace.path,
+      commitTreeArgs(this.commitAuthor(conversationId), args),
+      undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
+    );
+    const rebuilt = created.stdout.toString().trim();
+    if (!shaPattern.test(rebuilt)) throw new Error("git commit-tree returned an invalid object id");
+    return rebuilt;
+  }
+
+  /**
    * 把 worktree 的本地改动提交到镜像里的对话 ref。ref 的父提交是 pinned SHA，
    * 因此 worktree 被淘汰、重启或清理后都能按同一基线恢复，且不进入数据库。
    */
@@ -982,18 +1014,23 @@ export class GitManager {
         { timeoutMs: 10_000, allowExitCodes: [0, 1] },
       );
       if (!branch && existing.exitCode === 0 && status.headSha !== existing.stdout.toString().trim()) {
-        await this.run(mirror, ["--git-dir", mirror, "update-ref", ref, status.headSha], undefined, maxErrorOutput, signal, {
+        // 原生 git 历史工具产出的提交没有会话署名/trailer，先按统一约定重建再采纳。
+        const rebuilt = await this.rebuildNativeCommit(workspace, conversationId, status.headSha, signal);
+        await this.run(mirror, ["--git-dir", mirror, "update-ref", ref, rebuilt], undefined, maxErrorOutput, signal, {
           timeoutMs: 10_000,
         });
         if (turnId) {
           await this.run(
             mirror,
-            ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), status.headSha],
+            ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), rebuilt],
             undefined, maxErrorOutput, signal,
             { timeoutMs: 10_000 },
           );
         }
-        return { sha: status.headSha, paths: [] };
+        await this.run(workspace.path, ["checkout", "--detach", rebuilt], undefined, maxErrorOutput, signal, {
+          timeoutMs: 10_000,
+        });
+        return { sha: rebuilt, paths: [] };
       }
       // 工作区已干净但用户随后给出了明确的提交信息：重写轮末占位提交，
       // 让 git_commit / git_publish 真正使用这条信息，而不是推送占位信息。
