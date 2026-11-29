@@ -1083,17 +1083,25 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       }
       // 执行中的轮次优先按「插话」处理：补充消息进入当前轮，不新开轮次，也不需要
       // 再次访问 GitLab。轮次刚好结束时 interject 返回 unavailable，自动降级为下一轮。
-      if (activeTurnId && await ctx.conversations.interject(activeTurnId, message) === "steer") {
-        try {
-          ctx.store.appendUserMessage(conversation.id, message, activeTurnId);
-          sendJson(reply, 202, {
-            conversationId: conversation.id,
-            turnId: activeTurnId,
-            delivery: "steer",
-          });
+      if (activeTurnId) {
+        const delivery = await ctx.conversations.interject(activeTurnId, message);
+        if (delivery === "steer") {
+          try {
+            ctx.store.appendUserMessage(conversation.id, message, activeTurnId);
+            sendJson(reply, 202, {
+              conversationId: conversation.id,
+              turnId: activeTurnId,
+              delivery: "steer",
+            });
+            return;
+          } catch {
+            // 投递成功后轮次已结束：降级为普通下一轮，避免用户补充丢失。
+          }
+        } else if (delivery === "unavailable") {
+          // 轮次仍在运行但插话通道不可用：必须入队，不能新建轮次（会被 active turn 检查拒绝）。
+          ctx.conversations.enqueueFollowUp(conversation.id, message);
+          sendJson(reply, 202, { conversationId: conversation.id, delivery: "queued" });
           return;
-        } catch {
-          // 投递成功后轮次已结束：降级为普通下一轮，避免用户补充丢失。
         }
       }
       const gitlab = ctx.gitlabForRequest(request);
