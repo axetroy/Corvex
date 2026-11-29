@@ -7,7 +7,7 @@ import {
   normalizeWebHost,
   type WebFetchDependencies,
   type WebResponse,
-} from "../../src/agent/web-read.js";
+} from "../../src/agent/extensions/web-read/index.js";
 
 const publicAddress = { address: "93.184.216.34", family: 4 };
 

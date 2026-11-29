@@ -16,7 +16,7 @@ export {
   type GlobResult,
   type GitGrepResult,
   type GitGrep,
-} from "./read.js";
+} from "../extensions/fs-read/index.js";
 
 export {
   maxWriteBytes,
@@ -26,4 +26,4 @@ export {
   createFsWriteExtension,
   type FsWriteResult,
   type WorkspaceFs,
-} from "./write.js";
+} from "../extensions/fs-write/index.js";

@@ -2,8 +2,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { downloadWebFile, downloadRoot } from "../../src/agent/web-download.ts";
-import type { WebFetchDependencies } from "../../src/agent/web-read.ts";
+import { downloadWebFile, downloadRoot } from "../../src/agent/extensions/web-download/index.js";
+import type { WebFetchDependencies } from "../../src/agent/extensions/web-read/index.js";
 
 const publicAddress = { address: "93.184.216.34", family: 4 };
 

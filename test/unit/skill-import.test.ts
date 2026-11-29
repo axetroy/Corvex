@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { discoverSkillsFromZip, skillImportLimits } from "../../src/agent/skill-import.ts";
+import { discoverSkillsFromZip, skillImportLimits } from "../../src/agent/skill-import.js";
 
 /** CRC32（ZIP store 模式需要），仅供测试构造最小压缩包。 */
 function crc32(buffer: Buffer): number {

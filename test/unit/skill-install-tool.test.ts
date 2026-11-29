@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createSkillInstallExtension } from "../../src/agent/skill-install-tool.js";
+import { createSkillInstallExtension } from "../../src/agent/extensions/skill-install/index.js";
 import type { InstallSkillResult } from "../../src/agent/skill-install.js";
 
 type ToolResult = {

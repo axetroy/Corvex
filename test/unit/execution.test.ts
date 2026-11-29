@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { CorvexConfig } from "../../src/config/config.js";
 import { validateConfig } from "../../src/config/config.js";
 import { LocalExecutionBackend } from "../../src/agent/execution/local.js";
-import { previewCommand } from "../../src/agent/execution/tool.js";
+import { previewCommand } from "../../src/agent/extensions/execution/index.js";
 
 function baseConfig(): CorvexConfig {
   return {

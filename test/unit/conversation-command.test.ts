@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseConversationCommand, resolveCommandRequest, stripConversationCommand } from "../../src/app/conversation-command.ts";
-import type { ConversationSkill } from "../../src/model.ts";
+import { parseConversationCommand, resolveCommandRequest, stripConversationCommand } from "../../src/app/conversation-command.js";
+import type { ConversationSkill } from "../../src/model.js";
 
 const skill: ConversationSkill = {
   id: "skill-1",

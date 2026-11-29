@@ -4,7 +4,7 @@ import {
   createMicrocompactExtension,
   microcompactMessages,
   resolveMicrocompactPolicy,
-} from "../../src/agent/microcompact.ts";
+} from "../../src/agent/extensions/microcompact/index.js";
 
 function toolResult(text: string, index: number): Record<string, unknown> {
   return {

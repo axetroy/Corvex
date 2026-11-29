@@ -10,7 +10,7 @@ import {
   resolveToolCallBytes,
   resolveToolRoundBytes,
   resolveTurnToolResultBytes,
-} from "../agent/tool-budget.js";
+} from "../agent/extensions/tool-budget/index.js";
 
 /**
  * Agent 控制台可在运行时覆盖的设置。

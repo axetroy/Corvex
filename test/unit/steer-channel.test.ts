@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSteerChannel } from "../../src/agent/pi.ts";
+import { createSteerChannel } from "../../src/agent/pi.js";
 
 describe("conversation steer channel", () => {
   it("buffers messages until the session is ready and drains them in order", async () => {

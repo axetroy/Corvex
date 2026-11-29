@@ -7,7 +7,7 @@ import {
 } from "node:sqlite";
 import type { AuthUser, GitLabIdentity, ManagedUser } from "./app/auth/model.js";
 import type { TokenCipher } from "./tokens.js";
-import type { ContextSnapshotData } from "./agent/context-inspect.js";
+import type { ContextSnapshotData } from "./agent/extensions/context-inspect/index.js";
 import {
   redactHostPaths,
   redactModelFacingText,

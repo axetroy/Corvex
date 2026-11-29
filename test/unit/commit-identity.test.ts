@@ -3,8 +3,8 @@ import {
   authorFromUser,
   userCommitMessage,
   withCommitTrailer,
-} from "../../src/git/commit-identity.ts";
-import { needsCommitMessageRewrite } from "../../src/git/commit-message.ts";
+} from "../../src/git/commit-identity.js";
+import { needsCommitMessageRewrite } from "../../src/git/commit-message.js";
 
 describe("commit attribution", () => {
   it("appends exactly one configured trailer and keeps the user message intact", () => {

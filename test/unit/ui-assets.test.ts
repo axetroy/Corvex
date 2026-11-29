@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { operationsUiAsset } from "../../src/app/http/operations-ui.ts";
+import { operationsUiAsset } from "../../src/app/http/operations-ui.js";
 
 describe("ops console asset whitelist", () => {
   it("serves the Monaco codicon font emitted by Vite", () => {

@@ -5,7 +5,7 @@ import {
   isValidSkillName,
   parseSkillDocument,
   validateSkillDocument,
-} from "../../src/agent/skills.ts";
+} from "../../src/agent/skills.js";
 
 const sample = `---
 name: my-skill

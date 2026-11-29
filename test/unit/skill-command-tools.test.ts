@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createSkillCommandExtension, type SkillCommandToolOptions } from "../../src/agent/skill-command-tools.ts";
-import type { ConversationSkill, SkillCommand } from "../../src/model.ts";
-import type { ExecutionBackend, ExecutionRequest } from "../../src/agent/execution/types.ts";
+import { createSkillCommandExtension, type SkillCommandToolOptions } from "../../src/agent/extensions/skill-command/index.js";
+import type { ConversationSkill, SkillCommand } from "../../src/model.js";
+import type { ExecutionBackend, ExecutionRequest } from "../../src/agent/execution/types.js";
 
 type ToolResult = { content: { text: string }[]; details?: Record<string, unknown> };
 type FakeTool = {

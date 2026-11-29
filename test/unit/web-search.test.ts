@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { backendScore, createWebSearchExtension, searchWeb } from "../../src/agent/web-search.ts";
-import { SearchHealth } from "../../src/agent/search-health.ts";
+import { backendScore, createWebSearchExtension, searchWeb } from "../../src/agent/extensions/web-search/index.js";
+import { SearchHealth } from "../../src/agent/search-health.js";
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {

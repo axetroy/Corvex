@@ -1,7 +1,7 @@
-import { fetchWebResponse, createPinnedRequest, defaultDependencies, validateWebUrl } from "./web-read.js";
+import { fetchWebResponse, createPinnedRequest, defaultDependencies, validateWebUrl } from "./extensions/web-read/index.js";
 import { discoverSkillsFromZip, skillImportLimits, type SkillImportResult } from "./skill-import.js";
 import type { GitLabClient } from "../gitlab/client.js";
-import type { WebFetchDependencies } from "./web-read.js";
+import type { WebFetchDependencies } from "./extensions/web-read/index.js";
 
 export type SkillSourceChannel = "url" | "github" | "gitlab";
 

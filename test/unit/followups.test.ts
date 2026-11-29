@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseFollowups } from "../../src/agent/followups.ts";
+import { parseFollowups } from "../../src/agent/followups.js";
 
 describe("parseFollowups", () => {
   it("strips a JSON follow-up block and keeps the clean answer", () => {

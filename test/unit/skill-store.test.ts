@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { AppStore } from "../../src/store.ts";
+import { AppStore } from "../../src/store.js";
 import {
   computeSkillHash,
   skillLockFileName,
   SkillStore,
-} from "../../src/agent/skill-store.ts";
+} from "../../src/agent/skill-store.js";
 
 /** CRC32（ZIP store 模式需要），仅供测试构造最小压缩包。 */
 function crc32(buffer: Buffer): number {

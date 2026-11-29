@@ -7,7 +7,7 @@ import type { CorvexConfig } from "../../src/config/config.js";
 import { PiAgent } from "../../src/agent/pi.js";
 import { AppStore } from "../../src/store.js";
 import type { ConversationStreamTool } from "../../src/model.js";
-import type { ExecDelta } from "../../src/agent/execution/tool.js";
+import type { ExecDelta } from "../../src/agent/extensions/execution/index.js";
 
 describe("PiAgent run_command integration", () => {
   let directory = "";

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { createImageViewExtension } from "../../src/agent/image-view";
+import { createImageViewExtension } from "../../src/agent/extensions/image-view/index";
 import type { ReadRoot } from "../../src/agent/fs/virtual-path";
 
 const pixel = Buffer.from(

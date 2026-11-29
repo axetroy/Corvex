@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
-import { SkillStore } from "../../src/agent/skill-store.ts";
-import { registerSkillManagementRoutes } from "../../src/app/http/ops/skill-management.ts";
+import { SkillStore } from "../../src/agent/skill-store.js";
+import { registerSkillManagementRoutes } from "../../src/app/http/ops/skill-management.js";
 
 describe("skill import preview route", () => {
   let directory = "";

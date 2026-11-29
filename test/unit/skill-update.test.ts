@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { readSkillFilesFromArchive } from "../../src/agent/skill-import.ts";
-import { computeSkillHash } from "../../src/agent/skill-store.ts";
-import { skillFolderFromPath, updatableSkillSource } from "../../src/app/http/ops/skill-management.ts";
+import { readSkillFilesFromArchive } from "../../src/agent/skill-import.js";
+import { computeSkillHash } from "../../src/agent/skill-store.js";
+import { skillFolderFromPath, updatableSkillSource } from "../../src/app/http/ops/skill-management.js";
 
 /** CRC32（ZIP store 模式需要），仅供测试构造最小压缩包。 */
 function crc32(buffer: Buffer): number {

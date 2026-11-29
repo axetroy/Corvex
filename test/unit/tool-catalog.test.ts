@@ -4,7 +4,7 @@ import {
   collectToolCatalogEntries,
   diffToolCatalog,
   fingerprintToolCatalog,
-} from "../../src/agent/tool-catalog.js";
+} from "../../src/agent/extensions/tool-catalog/index.js";
 
 describe("tool catalog", () => {
   it("fingerprints both names and descriptions, independent of order", () => {

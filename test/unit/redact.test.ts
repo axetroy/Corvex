@@ -3,7 +3,7 @@ import {
   redactSensitiveText,
   sanitizeSensitiveText,
   sanitizeSensitiveValue,
-} from "../../src/redact.ts";
+} from "../../src/redact.js";
 
 describe("credential redaction", () => {
   it("redacts bearer tokens and known token prefixes", () => {

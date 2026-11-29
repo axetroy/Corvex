@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "../../src/agent/context-notice.ts";
-import { isTransientContextNotice } from "../../src/model.ts";
+import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "../../src/agent/context-notice.js";
+import { isTransientContextNotice } from "../../src/model.js";
 
 describe("context change notices", () => {
   it("describes a finished compaction with token counts in both languages", () => {

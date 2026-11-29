@@ -6,7 +6,7 @@ import { formatDate } from "../lib/format.js";
 import type { Copy, Locale } from "../lib/i18n.js";
 import type { TraceEntry } from "../lib/types.js";
 // 仅导入类型：采集模块含 Node 侧依赖，不能被打进浏览器包。
-import type { ContextCategory, ContextSnapshotData } from "../../../agent/context-inspect.js";
+import type { ContextCategory, ContextSnapshotData } from "../../../agent/extensions/context-inspect/index.js";
 
 type Category = ContextCategory;
 const categories: Category[] = ["system", "tools", "user", "inject", "assistant", "tool"];

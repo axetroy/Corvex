@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   compactionGrowthSampleLimit,
   resolveAdaptiveCompactionThreshold,
-} from "../../src/agent/adaptive-compaction.ts";
+} from "../../src/agent/adaptive-compaction.js";
 
 const window = 131_072;
 const baseThreshold = 111_411; // 85% of the window

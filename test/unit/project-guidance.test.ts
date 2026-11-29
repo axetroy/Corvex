@@ -2,7 +2,7 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readProjectGuidance } from "../../src/agent/project-guidance.ts";
+import { readProjectGuidance } from "../../src/agent/project-guidance.js";
 
 describe("project AGENTS.md guidance", () => {
   let directory = "";

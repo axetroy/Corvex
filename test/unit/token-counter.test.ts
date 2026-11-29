@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createProviderTokenCounter } from "../../src/agent/token-counter.ts";
+import { createProviderTokenCounter } from "../../src/agent/token-counter.js";
 
 function jsonResponse(body: unknown, ok = true): Response {
   return { ok, json: async () => body } as Response;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fallbackTurnCheckpoint } from "../../src/app/conversation-checkpoint.ts";
+import { fallbackTurnCheckpoint } from "../../src/app/conversation-checkpoint.js";
 
 describe("legacy turn checkpoints", () => {
   it("falls back to the pinned branch snapshot with no unpublished changes", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { domainSummaryInstructions } from "../../src/agent/domain-summary.ts";
+import { domainSummaryInstructions } from "../../src/agent/domain-summary.js";
 
 describe("domain summary instructions", () => {
   it("asks for files, decisions, pending work and rejected approaches", () => {

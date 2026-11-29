@@ -8,7 +8,7 @@ import {
   resolveToolRoundBytes,
   resolveTurnToolResultBytes,
   truncateUtf8,
-} from "../../src/agent/tool-budget.js";
+} from "../../src/agent/extensions/tool-budget/index.js";
 
 type Handler = (event: Record<string, unknown>) => unknown;
 

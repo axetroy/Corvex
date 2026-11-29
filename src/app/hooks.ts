@@ -2,7 +2,7 @@ import type { FastifyRequest } from "fastify";
 import { AsyncSeriesBailHook, AsyncSeriesHook, SyncHook } from "tapable";
 import type { CorvexConfig } from "../config/config.js";
 import type { ModelRequest, ModelResponse } from "../agent/pi.js";
-import type { ContextSnapshotData } from "../agent/context-inspect.js";
+import type { ContextSnapshotData } from "../agent/extensions/context-inspect/index.js";
 import type { ConversationTurnContext, ResponseLanguage, TraceScope } from "../model.js";
 import { normalizeConversationTitle } from "../model.js";
 import { stripConversationCommand } from "./conversation-command.js";

@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { createTurnToolsExtension, type TurnToolAdapter } from "../../src/agent/turn-tools.js";
+import { createTurnToolsExtension, type TurnToolAdapter } from "../../src/agent/extensions/turn-tools/index.js";
 
 type Execute = (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>;
 

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildContextSnapshotData, createContextInspectExtension } from "../../src/agent/context-inspect.ts";
-import { ConversationRunner } from "../../src/app/conversation-runner.ts";
-import { callAsyncHook, createCorvexHooks } from "../../src/app/hooks.ts";
-import type { CorvexConfig } from "../../src/config/config.ts";
-import { AppStore } from "../../src/store.ts";
+import { buildContextSnapshotData, createContextInspectExtension } from "../../src/agent/extensions/context-inspect/index.js";
+import { ConversationRunner } from "../../src/app/conversation-runner.js";
+import { callAsyncHook, createCorvexHooks } from "../../src/app/hooks.js";
+import type { CorvexConfig } from "../../src/config/config.js";
+import { AppStore } from "../../src/store.js";
 
 const counter = (tokens: number | undefined = 1200) => ({
   available: tokens !== undefined,

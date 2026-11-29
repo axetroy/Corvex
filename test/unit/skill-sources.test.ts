@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultDependencies } from "../../src/agent/web-read.ts";
-import { fetchSourceArchive } from "../../src/agent/skill-sources.ts";
+import { defaultDependencies } from "../../src/agent/extensions/web-read/index.js";
+import { fetchSourceArchive } from "../../src/agent/skill-sources.js";
 
 describe("skill source archives", () => {
   afterEach(() => vi.restoreAllMocks());

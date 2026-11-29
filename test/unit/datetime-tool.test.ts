@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createDateTimeExtension } from "../../src/agent/datetime-tool.js";
+import { createDateTimeExtension } from "../../src/agent/extensions/datetime/index.js";
 
 describe("current datetime tool", () => {
   it("returns an authoritative UTC date from the injected clock", async () => {

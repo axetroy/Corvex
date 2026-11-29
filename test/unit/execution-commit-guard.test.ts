@@ -3,7 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   createExecutionExtension,
   type RunCommandToolOptions,
-} from "../../src/agent/execution/tool.js";
+} from "../../src/agent/extensions/execution/index.js";
 
 type Tool = {
   name: string;
