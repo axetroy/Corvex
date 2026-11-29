@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { gitResult, iidSha, limitParam, optionalWorktreePath, pathParam, type GitToolAdapter } from "./common.js";
+import { gitResult, iidSha, limitParam, optionalWorktreePath, pathParam, rebaseTargetParam, type GitToolAdapter } from "./common.js";
 
 /** 只读的 Git 检查工具：状态、历史、提交详情与工作区差异。 */
 export function createGitInspectExtension(git: GitToolAdapter): (pi: ExtensionAPI) => void {
@@ -18,19 +18,29 @@ export function createGitInspectExtension(git: GitToolAdapter): (pi: ExtensionAP
       name: "git_log",
       label: "Git log",
       executionMode: "parallel",
-      description: "Read recent commits reachable from the bound worktree HEAD. Limit is 1-50 (default 10); optional path is a worktree:// URI or worktree-relative path.",
-      promptSnippet: "git_log: Inspect recent commits; use git_show with a returned full SHA for details.",
-      parameters: Type.Object({ limit: limitParam, path: pathParam }),
-      execute: async (_id, params) => gitResult(git.log(params.limit ?? 10, optionalWorktreePath(params.path))),
+      description: "Read recent commits reachable from the bound worktree HEAD. Limit is 1-50 (default 10); optional path is a worktree:// URI or worktree-relative path. Optional ref is a full SHA, local branch or origin/<branch> — use it to inspect an updated remote branch after git_sync without switching branches; only refs visible to this conversation are accepted.",
+      promptSnippet: "git_log: Inspect recent commits; pass ref=origin/<branch> to see remote history after git_sync.",
+      parameters: Type.Object({
+        limit: limitParam,
+        path: pathParam,
+        // 可选起点：完整 SHA / 本地分支 / origin/<branch>；默认当前 HEAD。
+        ref: Type.Optional(rebaseTargetParam),
+      }),
+      execute: async (_id, params) => gitResult(git.log(params.limit ?? 10, optionalWorktreePath(params.path), params.ref)),
     });
     pi.registerTool({
       name: "git_show",
       label: "Git show",
       executionMode: "parallel",
-      description: "Read metadata and patch of one commit reachable from the bound worktree HEAD. Requires a full 40- or 64-character SHA from git_log; output is capped.",
-      promptSnippet: "git_show: Inspect one commit by full SHA, optionally narrowed to a literal path.",
-      parameters: Type.Object({ sha: iidSha, path: pathParam }),
-      execute: async (_id, params) => gitResult(git.show(params.sha, optionalWorktreePath(params.path))),
+      description: "Read metadata and patch of one commit visible to this conversation (pinned HEAD history or a tracked origin/* branch). Requires a full 40- or 64-character SHA from git_log/git_branches; output is capped. Set statOnly=true to get only metadata and diffstat for large commits.",
+      promptSnippet: "git_show: Inspect one commit by full SHA; use statOnly=true to avoid a long patch.",
+      parameters: Type.Object({
+        sha: iidSha,
+        path: pathParam,
+        // 可选：只要元信息与 diffstat，不返回逐行 patch，避免大提交刷屏。
+        statOnly: Type.Optional(Type.Boolean()),
+      }),
+      execute: async (_id, params) => gitResult(git.show(params.sha, optionalWorktreePath(params.path), params.statOnly)),
     });
     pi.registerTool({
       name: "git_diff",

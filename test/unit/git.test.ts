@@ -1102,6 +1102,13 @@ describe("Git workflows", () => {
       sha: remoteSha,
       output: expect.stringContaining("remote advanced"),
     });
+    await expect(manager.showCommit(workspace, remoteSha, undefined, undefined, true)).resolves.toMatchObject({
+      sha: remoteSha,
+      output: expect.stringContaining("remote advanced"),
+    });
+    await expect(manager.getCommitLog(workspace, 3, undefined, undefined, "origin/main")).resolves.toMatchObject({
+      commits: expect.arrayContaining([expect.objectContaining({ sha: remoteSha })]),
+    });
     await expect(manager.showCommit(workspace, "a".repeat(40))).rejects.toThrow("not available");
 
     // 同一项目里其它会话的 ref 也在同一个镜像里，但不属于任何远端分支，必须拒绝读取。

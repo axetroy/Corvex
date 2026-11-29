@@ -9,8 +9,10 @@ import { branchNamePatternSource, maxBranchNameLength } from "../../git/refs.js"
  */
 export interface GitToolAdapter {
   status(): Promise<GitWorkspaceStatus>;
-  log(limit: number, path?: string): Promise<GitCommitLogResult>;
-  show(sha: string, path?: string): Promise<{ sha: string; output: string; truncated: boolean }>;
+  /** ref 可选：完整 SHA / 本地分支 / origin/<branch>；默认读当前 HEAD。 */
+  log(limit: number, path?: string, ref?: string): Promise<GitCommitLogResult>;
+  /** statOnly=true 时只返回元信息与 diffstat，不返回逐行 patch。 */
+  show(sha: string, path?: string, statOnly?: boolean): Promise<{ sha: string; output: string; truncated: boolean }>;
   diff(path?: string): Promise<{ diff: string; truncated: boolean }>;
   /** 准备/重建当前绑定快照的 worktree（对应 clone）。 */
   clone(): Promise<{ path: string; headSha: string }>;

@@ -436,8 +436,8 @@ export class ConversationRunner {
     };
     const adapter: GitToolAdapter = {
       status: () => this.repo.getWorkspaceStatus(workspace, signal),
-      log: (limit, path) => this.repo.getCommitLog(workspace, limit, path, signal),
-      show: (sha, path) => this.repo.showCommit(workspace, sha, path, signal),
+      log: (limit, path, ref) => this.repo.getCommitLog(workspace, limit, path, signal, ref),
+      show: (sha, path, statOnly) => this.repo.showCommit(workspace, sha, path, signal, statOnly),
       diff: (path) => this.repo.getWorkspaceDiff(workspace, path, signal),
       // worktree 已由 Runner 准备到同步基线；这里只返回当前位置，不克隆任意 URL。
       // 只回虚拟根，绝不把宿主机 worktree 绝对路径交给模型。

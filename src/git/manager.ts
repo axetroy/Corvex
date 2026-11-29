@@ -2038,19 +2038,48 @@ export class GitManager {
     limit: number,
     requestedPath?: string,
     signal?: AbortSignal,
+    /**
+     * 可选的起点：完整 SHA、本地分支或 origin/<branch>。默认读真实 HEAD；
+     * 指定远端分支可查看 git_sync 之后的新提交，而不必先切分支。
+     */
+    ref?: string,
   ): Promise<GitCommitLogResult> {
     this.validateWorkspace(workspace);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
       throw new Error("Git commit log limit must be between 1 and 50");
     }
     if (requestedPath !== undefined) this.validateWorkspaceFilePath(requestedPath);
+    let start = "HEAD";
+    if (ref) {
+      if (shaPattern.test(ref)) {
+        await this.assertCommitVisible(workspace, ref, signal);
+        start = ref;
+      } else {
+        this.validateBranchName(ref.replace(/^origin\//, ""));
+        const candidates = ref.startsWith("origin/") ? [`refs/remotes/${ref}`] : ["refs/heads/" + ref, `refs/remotes/origin/${ref}`];
+        let resolved: string | undefined;
+        for (const candidate of candidates) {
+          const found = await this.run(
+            workspace.path, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`],
+            undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [1, 128] },
+          );
+          if (found.exitCode === 0 && shaPattern.test(found.stdout.toString().trim())) {
+            resolved = found.stdout.toString().trim();
+            break;
+          }
+        }
+        if (!resolved) throw new Error(`git log ref ${ref} does not exist locally or on origin`);
+        await this.assertCommitVisible(workspace, resolved, signal);
+        start = resolved;
+      }
+    }
     const args = [
       "log",
       `--max-count=${limit}`,
       "--format=%H%x00%an%x00%aI%x00%s%x00",
-      // 读真实 HEAD 而不是创建轮次时的快照：rebase/merge 之后历史已前进，
+      // 读真实 HEAD（或显式 ref）而不是创建轮次时的快照：rebase/merge 之后历史已前进，
       // 旧快照会让模型看到与新 HEAD 不一致的日志。
-      "HEAD",
+      start,
       ...(requestedPath ? ["--", `:(literal)${requestedPath}`] : []),
     ];
     const result = await this.run(
@@ -2181,20 +2210,11 @@ export class GitManager {
     return { nodes, truncated, offset };
   }
 
-  async showCommit(
-    workspace: Workspace,
-    sha: string,
-    requestedPath?: string,
-    signal?: AbortSignal,
-  ): Promise<{ sha: string; output: string; truncated: boolean }> {
-    this.validateWorkspace(workspace);
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
-      throw new Error("Git commit lookup requires a full commit SHA");
-    }
-    if (requestedPath !== undefined) this.validateWorkspaceFilePath(requestedPath);
-    // 允许读取两类提交：pinned HEAD 的历史，以及任意被跟踪的远端分支上的提交
-    // （git_sync 之后的新提交）。不能放开到镜像里的任意对象：同一项目下其它会话的
-    // checkpoint/ref 也在同一个镜像里，否则会造成跨会话内容泄露。
+  /**
+   * 校验提交是否对当前会话可见：只允许 pinned HEAD 的历史或任意 origin/* 跟踪分支上的提交。
+   * 同一项目的所有会话 ref 共用一个镜像，不能放开到任意对象，否则会跨会话泄露内容。
+   */
+  private async assertCommitVisible(workspace: Workspace, sha: string, signal?: AbortSignal): Promise<void> {
     const available = await this.run(
       workspace.path,
       ["cat-file", "-e", `${sha}^{commit}`],
@@ -2234,6 +2254,22 @@ export class GitManager {
         "it may belong to another conversation in this project",
       );
     }
+  }
+
+  async showCommit(
+    workspace: Workspace,
+    sha: string,
+    requestedPath?: string,
+    signal?: AbortSignal,
+    /** 只输出提交元信息与 diffstat，不输出逐行 patch，适合快速了解大提交改了什么。 */
+    statOnly = false,
+  ): Promise<{ sha: string; output: string; truncated: boolean }> {
+    this.validateWorkspace(workspace);
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
+      throw new Error("Git commit lookup requires a full commit SHA");
+    }
+    if (requestedPath !== undefined) this.validateWorkspaceFilePath(requestedPath);
+    await this.assertCommitVisible(workspace, sha, signal);
     const result = await this.run(
       workspace.path,
       [
@@ -2243,7 +2279,7 @@ export class GitManager {
         "--no-renames",
         "--no-color",
         "--format=fuller",
-        "--unified=3",
+        ...(statOnly ? ["--stat", "--no-patch"] : ["--unified=3"]),
         sha,
         ...(requestedPath ? ["--", `:(literal)${requestedPath}`] : []),
       ],
