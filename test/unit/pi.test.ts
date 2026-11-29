@@ -850,6 +850,80 @@ describe("PiAgent", () => {
     expect(requestBodies[1]).not.toContain("old history");
   }, 10_000);
 
+  it("does not replay a turn whose tools already ran when the completion is empty", async () => {
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-no-replay-"));
+    const requestBodies: string[] = [];
+    let requestCount = 0;
+    server = createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk: Buffer) => { body += chunk.toString(); });
+      request.on("end", () => {
+        if (request.url === "/tokenize") {
+          response.writeHead(404, { "content-type": "application/json" });
+          response.end("{}");
+          return;
+        }
+        const index = requestCount++;
+        requestBodies[index] = body;
+        const frame = (delta: object, finish: string | null) =>
+          `data: ${JSON.stringify({
+            id: "chatcmpl-no-replay",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "test-model",
+            choices: [{ index: 0, delta, finish_reason: finish }],
+          })}\n\n`;
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        if (index === 0) {
+          response.write(frame({
+            role: "assistant",
+            tool_calls: [{
+              index: 0,
+              id: "call-no-replay",
+              type: "function",
+              function: { name: "read_file", arguments: JSON.stringify({ path: "README.md" }) },
+            }],
+          }, "tool_calls"));
+        } else {
+          response.write(frame({ role: "assistant", content: "" }, "stop"));
+        }
+        response.end("data: [DONE]\n\n");
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server!.once("error", reject);
+      server!.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("test API server has no TCP address");
+    const config = {
+      server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
+      operations: { username: "", password: "" },
+      gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
+      storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
+      agent: {
+        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
+        providerName: "Acme Models", apiKey: "test-key", requestTimeout: 2000, sessionTimeout: 10000,
+        maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
+        skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
+        turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
+        summaryEnabled: false,
+        thinkingLevel: "high",
+      },
+      review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
+      events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
+      fix: { enabled: false, maxPatchBytes: 128 << 10 },
+      issue: { implementEnabled: false, historyComments: 20 },
+    } satisfies CorvexConfig;
+    await writeFile(join(temporaryDirectory, "README.md"), "repository content");
+    store = await AppStore.open(":memory:");
+    await expect(new PiAgent(config, store).generate({
+      taskType: "conversation", systemPrompt: "Be concise.", userPrompt: "Original task",
+    }, temporaryDirectory)).rejects.toThrow("Pi returned an empty completion");
+    expect(requestCount).toBe(2);
+    expect(requestBodies).toHaveLength(2);
+  }, 10_000);
+
   it("injects the worktree AGENTS.md as project instructions when enabled", async () => {
     temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-agents-md-"));
     const requestBodies: string[] = [];

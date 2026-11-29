@@ -106,7 +106,7 @@ export function resolveThinkingBudgets(maxOutputTokens: number): Record<string, 
 
 /**
  * 模型思考把输出预算吃光、没有产出任何正文时的专用错误。
- * 上层据此降级思考等级重试，而不是直接把整轮判失败。
+ * 仅在尚未执行任何工具时上层才据此降级思考等级重试；已执行工具则直接判失败，避免重放外部写入。
  */
 export class EmptyCompletionError extends Error {
   constructor() {
@@ -524,17 +524,20 @@ export class PiAgent {
 
     let response: ModelResponse;
     let reasoningRetried = false;
+    // 一旦本轮执行过工具就可能已发生外部写入；此时任何失败都不允许整体重试。
+    let toolsExecuted = false;
+    const markToolExecuted = () => { toolsExecuted = true; };
     const sessionTimer = timeoutAfter(this.config.agent.sessionTimeout, "agent session");
     try {
       const sessionSignal = signal
         ? AbortSignal.any([signal, sessionTimer.signal])
         : sessionTimer.signal;
       try {
-        response = await this.runSession(request, workingDirectory, sessionSignal, trace);
+        response = await this.runSession(request, workingDirectory, sessionSignal, trace, this.config, markToolExecuted);
       } catch (error) {
         // 推理把输出预算吃光时模型没有产出正文，直接判失败太粗暴。
         // 降级思考等级重试一次，确保至少能拿到正文；重试成功后跳过超限分支。
-        if (!signal?.aborted && !reasoningRetried && error instanceof EmptyCompletionError) {
+        if (!signal?.aborted && !toolsExecuted && !reasoningRetried && error instanceof EmptyCompletionError) {
           const lowered = lowerThinkingLevel(this.config.agent.thinkingLevel);
           if (lowered && lowered !== this.config.agent.thinkingLevel) {
             reasoningRetried = true;
@@ -555,11 +558,11 @@ export class PiAgent {
               from: this.config.agent.thinkingLevel,
               to: lowered,
             });
-            response = await this.runSession(request, workingDirectory, sessionSignal, trace, retryConfig);
+            response = await this.runSession(request, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true);
           } else {
             throw error;
           }
-        } else if (!signal?.aborted && !reasoningRetried && isContextOverflowError(errorMessage(error))) {
+        } else if (!signal?.aborted && !toolsExecuted && !reasoningRetried && isContextOverflowError(errorMessage(error))) {
           // 输入重试：去掉全部历史，只保留当前请求。第二轮失败即放弃并如实上报。
         // 自动调优只影响本次会话的有效窗口，不写回模型目录、不改全局配置：
         // 一次偶发的 provider 超限不应该永久缩小所有用户共享的模型设置。
@@ -604,7 +607,7 @@ export class PiAgent {
           taskType: request.taskType,
           historyMessages: request.history?.length ?? 0,
         });
-          response = await this.runSession(retry, workingDirectory, sessionSignal, trace, retryConfig);
+          response = await this.runSession(retry, workingDirectory, sessionSignal, trace, retryConfig, markToolExecuted, true);
         } else {
           throw error;
         }
@@ -649,6 +652,8 @@ export class PiAgent {
     parentSignal?: AbortSignal,
     trace?: TraceContext,
     config: CorvexConfig = this.config,
+    onToolExecuted?: () => void,
+    retryInterjections = false,
   ): Promise<ModelResponse> {
     // 无响应看门狗独立于上级信号：超时后中止当前会话，让轮次尽快以明确错误收尾，
     // 而不是在「运行中」状态下空等 SDK 多次重试。
@@ -1185,6 +1190,10 @@ export class PiAgent {
       session.setSteeringMode("all");
       request.steer.bind((text) => session.steer(text));
       request.steer.onStatus((status) => request.onSteerStatus?.(status));
+      // 重试会创建新会话；已投递给旧会话的插话必须重新投给新会话，否则用户补充静默丢失。
+      if (retryInterjections && restoredEntries) {
+        for (const text of request.steer.delivered()) session.steer(text);
+      }
     }
     // 历史以独立消息注入：模型看到的是真实轮次，而不是一条巨型 user 消息，
     // SDK 的压缩切点也才能在正确的轮次边界上工作。恢复完整会话时已含这些消息，跳过注入。
@@ -1270,6 +1279,12 @@ export class PiAgent {
       before?: ContextSnapshot;
     } | undefined;
     const unsubscribe = session.subscribe((event) => {
+      // 重试门禁必须在 trace 早退之前：模型一旦产出工具调用就可能已发生外部写入。
+      if (event.type === "tool_execution_start" ||
+          (event.type === "message_end" && event.message.role === "assistant" &&
+           event.message.content.some((part) => part.type === "toolCall"))) {
+        onToolExecuted?.();
+      }
       // 只在真正产出内容时重置看门狗：失败响应与 SDK 重试不算「模型有输出」。
       if (event.type === "tool_execution_start") runningToolCount += 1;
       if (event.type === "tool_execution_end") runningToolCount = Math.max(0, runningToolCount - 1);
@@ -1456,8 +1471,9 @@ export class PiAgent {
             (activeModelCall.requestStartedAtMono ?? activeModelCall.startedAt);
         }
       } else if (event.type === "message_end" && event.message.role === "assistant") {
-        if (!activeModelCall) return;
         const message = event.message;
+        // 模型一旦产出工具调用就可能已执行外部写入；无论执行事件是否到达都禁止整轮重试。
+        if (!activeModelCall) return;
         cacheReadTokens += message.usage.cacheRead ?? 0;
         cacheWriteTokens += message.usage.cacheWrite ?? 0;
         const failed = message.stopReason === "error" || message.stopReason === "aborted";
