@@ -99,6 +99,34 @@ describe("conversation turn terminal state", () => {
     expect(clearConversationChangesRef).toHaveBeenCalledWith(7, "conv", undefined);
   });
 
+  it("refreshes worktree origin refs right after git sync", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-sync-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const syncMirrorFromGitLab = vi.fn(async () => ({ projectId: 7, branches: [] as string[] }));
+    const fetchFromMirror = vi.fn(async () => ({ sha: "a".repeat(40), fetched: true }));
+    const target = runner as unknown as {
+      repo: {
+        syncMirrorFromGitLab: typeof syncMirrorFromGitLab;
+        fetchFromMirror: typeof fetchFromMirror;
+      };
+      gitTools: (...args: unknown[]) => { sync: () => Promise<unknown> };
+    };
+    target.repo = { syncMirrorFromGitLab, fetchFromMirror } as never;
+    const adapter = target.gitTools(
+      { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "main", {}, undefined, "",
+    );
+
+    await adapter.sync();
+    expect(syncMirrorFromGitLab).toHaveBeenCalledTimes(1);
+    expect(fetchFromMirror).toHaveBeenCalledTimes(1);
+  });
+
   it("skips the empty checkpoint when a turn only performed git history operations", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-turn-checkpoint-"));
     store = await AppStore.open(":memory:");

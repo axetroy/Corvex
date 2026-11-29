@@ -444,7 +444,13 @@ export class ConversationRunner {
       switchBranch: (name) => this.repo.switchBranch(workspace, name, signal),
       checkout: (name) => this.repo.checkoutBranch(workspace, name, signal),
       pull: () => this.repo.fetchFromMirror(workspace, signal, authToken()),
-      sync: () => this.repo.syncMirrorFromGitLab(workspace.projectId, signal, authToken()),
+      sync: async () => {
+        const synced = await this.repo.syncMirrorFromGitLab(workspace.projectId, signal, authToken());
+        // 同步镜像后立刻把云端分支映射到 worktree 的 origin/*，否则紧接着的
+        // git_rebase origin/<branch> 会报「target does not exist」。
+        await this.repo.fetchFromMirror(workspace, signal, authToken());
+        return synced;
+      },
       merge: (ref) => this.repo.mergeRef(workspace, ref, signal),
       commit: (message) => this.repo.saveConversationChanges(workspace, conversationId, signal, message, turnId),
       push: async () => {
