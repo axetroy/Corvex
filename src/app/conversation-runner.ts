@@ -384,8 +384,9 @@ export class ConversationRunner {
       const { target, path } = await resolveWritable(requested);
       const current = await readFileFs(target, "utf8");
       const { updated, replaced } = replaceTextExactly(current, oldString, newString, replaceAll);
+      // 片段大小已由 replaceTextExactly 限制，不能拿「整个文件多大」当编辑上限：
+      // 否则改 yarn.lock 等大文件里的一行也会被拒（读取时早已把整文件读进内存）。
       const bytes = Buffer.byteLength(updated);
-      if (bytes > maxWriteBytes) throw new Error(`file content exceeds the ${maxWriteBytes}-byte limit`);
       await writeFileFs(target, updated, "utf8");
       return { path, bytes, replaced };
     };

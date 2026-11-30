@@ -63,10 +63,14 @@ export function replaceTextExactly(
   replaceAll: boolean,
 ): { updated: string; replaced: number } {
   if (!oldString || Buffer.byteLength(oldString) > maxReplaceBytes) {
-    throw new Error(`old_string must be 1-${maxReplaceBytes} bytes`);
+    throw new Error(
+      `old_string must be 1-${maxReplaceBytes} bytes; use search_text to locate a smaller unique snippet and read_file with startLine/maxLines to see it`,
+    );
   }
   if (Buffer.byteLength(newString) > maxReplaceBytes) {
-    throw new Error(`new_string exceeds the ${maxReplaceBytes}-byte limit`);
+    throw new Error(
+      `new_string exceeds the ${maxReplaceBytes}-byte limit; split the change into smaller edits or use write_file for a full rewrite`,
+    );
   }
   const occurrences = content.split(oldString).length - 1;
   if (occurrences === 0) throw new Error("old_string was not found in the file");
