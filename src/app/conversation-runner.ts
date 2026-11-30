@@ -45,7 +45,7 @@ import { buildContinuationPrompt, evaluateContinuation } from "../agent/extensio
 import {
   buildCommitMessagePrompt, getCommitMessageSystemPrompt, normalizeCommitMessage,
 } from "../agent/commit-message.js";
-import { builtinSubagents, type SubagentHooks } from "../agent/extensions/subagent/index.js";
+import { builtinSubagents, SubagentStoppedError, type SubagentHooks } from "../agent/extensions/subagent/index.js";
 import { resolveCommandRequest, stripConversationCommand } from "./conversation-command.js";
 import type { SkillStore } from "../agent/skill-store.js";
 import type { SkillRegistry } from "../agent/skill-registry.js";
@@ -406,7 +406,12 @@ export class ConversationRunner {
     if (result.removed > 0) {
       console.info("removed stale conversation workspaces", { count: result.removed });
     }
-    return result.removed;
+    // 写入型子代理的临时 worktree 不随常驻会话保留，重启后一律回收。
+    const subagentRemoved = await this.repo.removeStaleSubagentWorkspaces();
+    if (subagentRemoved > 0) {
+      console.info("removed stale subagent workspaces", { count: subagentRemoved });
+    }
+    return result.removed + subagentRemoved;
   }
 
   /** 清理 workspaces 下已空的项目目录（删除 worktree 后的残留）。 */
@@ -1626,7 +1631,9 @@ export class ConversationRunner {
         if (this.activeSubagents >= 2) throw new Error("too many concurrent subagents (limit 2)");
         this.activeSubagents += 1;
         const startedAt = Date.now();
-        const taskPreview = task.slice(0, 200);
+        // 子代理任务来自父模型、结果来自子模型，二者都可能复述仓库里的密钥；
+        // UI 事件也必须走统一脱敏，不能只依赖回传给父轮时的脱敏。
+        const taskPreview = redactSensitiveText(task).slice(0, 200);
         const steps: ConversationSubagentStep[] = [];
         /** 最多保留 12 条活动：够看清委派过程，又不会让重连快照无限膨胀。 */
         const upsertStep = (step: ConversationSubagentStep): void => {
@@ -1741,15 +1748,15 @@ export class ConversationRunner {
                 turn.projectId, turn.headSha, runId, (isolated, diff) => run(isolated, diff), controller.signal,
               )
             : await run(workspace);
-          publishSubagent("completed", { result: result.slice(0, 1_500) });
+          publishSubagent("completed", { result: redactSensitiveText(result).slice(0, 1_500) });
           return result;
         } catch (error) {
           // 区分用户单独停止与整轮中止：前者给父模型一句明确的说明，避免它误判为执行失败。
           const stoppedByUser = controller.signal.aborted && !signal.aborted;
           publishSubagent(controller.signal.aborted ? "cancelled" : "failed", {
-            error: errorMessage(error).slice(0, 500),
+            error: redactSensitiveText(errorMessage(error)).slice(0, 500),
           });
-          if (stoppedByUser) throw new Error("subagent stopped by user", { cause: error });
+          if (stoppedByUser) throw new SubagentStoppedError();
           throw error;
         } finally {
           signal.removeEventListener("abort", abortWithTurn);

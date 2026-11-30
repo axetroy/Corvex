@@ -54,6 +54,26 @@ describe("Git environment", () => {
   });
 });
 
+describe("stale subagent workspace cleanup", () => {
+  it("removes only subagent worktrees and leaves named directories alone", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "corvex-subagent-ws-"));
+    try {
+      const root = join(directory, "storage");
+      const project = join(root, "workspaces", "9");
+      const stale = join(project, "subagent-11111111-1111-4111-8111-111111111111");
+      const keep = join(project, "conversation-22222222-2222-4222-8222-222222222222");
+      await mkdir(stale, { recursive: true });
+      await mkdir(keep, { recursive: true });
+      const manager = new GitManager(root, "https://gitlab.example.com");
+      expect(await manager.removeStaleSubagentWorkspaces()).toBe(1);
+      await expect(lstat(stale)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await lstat(keep)).isDirectory()).toBe(true);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("Git workflows", () => {
   let directory = "";
 

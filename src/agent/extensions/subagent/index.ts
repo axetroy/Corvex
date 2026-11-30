@@ -67,6 +67,14 @@ export const builtinSubagents: readonly SubagentDefinition[] = [
   },
 ];
 
+/** 用户主动停止子代理时抛出的专用错误；父轮不应把它当成执行失败并重试。 */
+export class SubagentStoppedError extends Error {
+  constructor() {
+    super("subagent stopped by user");
+    this.name = "SubagentStoppedError";
+  }
+}
+
 /** 子代理最终文本回传上限：中间轨迹不进父上下文。 */
 export const maxSubagentOutputChars = 8_000;
 /** 深度上限 1：子代理不能再启动子代理。 */
@@ -122,6 +130,12 @@ export function createSubagentExtension(options: SubagentExtensionOptions): (pi:
           const bounded = redactSensitiveText(result).slice(0, maxSubagentOutputChars);
           return { content: [{ type: "text", text: bounded || "(the subagent returned no report)" }], details: {} };
         } catch (error) {
+          if (error instanceof SubagentStoppedError) {
+            return {
+              content: [{ type: "text", text: "subagent stopped by user; do not retry it without asking the user" }],
+              details: {},
+            };
+          }
           return { content: [{ type: "text", text: `subagent failed: ${errorMessage(error)}` }], details: {} };
         }
       },

@@ -587,8 +587,8 @@ export class PiAgent {
     if (tmpDir) await mkdir(tmpDir, { recursive: true, mode: 0o750 });
     const managedRoots = request.managedSkillRoots ?? [];
     const skillPathsResolved = [
-      ...config.agent.skillPaths.map((path) => resolve(path)),
-      // 全局与个人托管技能都进入 Pi 发现与 skill:// 根表；别名由 Runner 按同一顺序派生。
+      // 子代理的上下文与父轮隔离；设计约定技能不自动下放，只有定义里显式列出的才可用。
+      ...(request.subagent ? [] : config.agent.skillPaths.map((path) => resolve(path))),
       ...managedRoots.map((root) => resolve(root.path)),
     ];
     const skillRoots = await Promise.all(skillPathsResolved.map((path) => realpath(path)));
@@ -1178,7 +1178,9 @@ export class PiAgent {
         })] : []),
         // 上下文洞察通过 hook 接入：PiAgent 只产出有界快照，落库由默认 tap 完成。
         // 关闭时完全不注册扩展，避免每次请求多做一次 token 计数调用。
-        ...(this.hooks && config.agent.contextInspectEnabled && request.conversationId && request.turnId
+        // 子代理复用父轮的 conversationId/turnId 做审计关联，但其快照不能混进父会话
+        // 的「上下文」页：否则会挤占 300 条上限并让父轮看到另一个会话的上下文。
+        ...(this.hooks && config.agent.contextInspectEnabled && request.conversationId && request.turnId && !request.subagent
           ? [createContextInspectExtension({
               conversationId: request.conversationId,
               turnId: request.turnId,

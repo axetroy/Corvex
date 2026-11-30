@@ -34,6 +34,9 @@ const workspaceNamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 const conversationWorkspacePrefix = "conversation-";
 /** 对话工作区目录名格式，长度与 `workspaceNamePattern` 对齐，确保清理时能被识别。 */
 const conversationWorkspacePattern = /^conversation-[0-9a-fA-F](?:[0-9a-fA-F-]{0,113}[0-9a-fA-F])?$/;
+/** 写入型子代理的临时 worktree 目录名；与常驻对话目录分开，启动时单独回收。 */
+export const subagentWorkspacePrefix = "subagent-";
+const subagentWorkspacePattern = /^subagent-[0-9a-fA-F](?:[0-9a-fA-F-]{0,113}[0-9a-fA-F])?$/;
 /** 对话本地改动 ref 名：只允许安全字符，避免注入进 git 参数。 */
 const conversationRefPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 
@@ -789,7 +792,7 @@ export class GitManager {
       throw new Error("invalid subagent workspace parameters");
     }
     const mirror = join(this.mirrorRoot, `${projectId}.git`);
-    const workspaceName = `subagent-${runId}`;
+    const workspaceName = `${subagentWorkspacePrefix}${runId}`;
     const workspacePath = join(this.workspaceRoot, String(projectId), workspaceName);
     await mkdir(dirname(workspacePath), { recursive: true, mode: 0o750 });
     await this.run(
@@ -814,8 +817,42 @@ export class GitManager {
     try {
       return await work(workspace, diff);
     } finally {
-      await this.removeWorktree(mirror, workspacePath, signal);
+      // 清理路径绝不能被已 abort 的 signal 打断：否则用户停止子代理时会留下
+      // 一个残留 worktree，并让中止错误掩盖真正的执行结果。
+      try {
+        await this.removeWorktree(mirror, workspacePath);
+      } catch (error) {
+        console.warn("subagent workspace cleanup failed", { runId, error: String(error) });
+      }
     }
+  }
+
+  /**
+   * 回收上次进程崩溃或重启时遗留的写入型子代理 worktree。
+   * 这些目录用 `subagent-` 前缀，不会被常驻对话的清理逻辑匹配。
+   */
+  async removeStaleSubagentWorkspaces(): Promise<number> {
+    let removed = 0;
+    for (const projectName of await readdir(this.workspaceRoot)) {
+      if (!/^[1-9]\d*$/.test(projectName)) continue;
+      const projectRoot = join(this.workspaceRoot, projectName);
+      const projectInfo = await lstat(projectRoot);
+      if (!projectInfo.isDirectory() || projectInfo.isSymbolicLink()) continue;
+      const mirror = join(this.mirrorRoot, `${projectName}.git`);
+      for (const name of await readdir(projectRoot)) {
+        if (!subagentWorkspacePattern.test(name)) continue;
+        const workspacePath = join(projectRoot, name);
+        const info = await lstat(workspacePath);
+        if (!info.isDirectory()) continue;
+        try {
+          await this.removeWorktree(mirror, workspacePath);
+          removed += 1;
+        } catch (error) {
+          console.warn("stale subagent workspace cleanup failed", { name, error: String(error) });
+        }
+      }
+    }
+    return removed;
   }
 
   /**

@@ -1,6 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { builtinSubagents, filterSubagentTools } from "../../../src/agent/extensions/subagent/index.js";
+import {
+  builtinSubagents, createSubagentExtension, filterSubagentTools, SubagentStoppedError,
+} from "../../../src/agent/extensions/subagent/index.js";
 
 describe("read-only subagents", () => {
   it("builtin read-only definitions contain no write, command or delegation tools", () => {
@@ -61,5 +63,26 @@ describe("read-only subagents", () => {
       for (const name of ["read_file", "git_push"]) api.registerTool({ name } as never);
     })(pi);
     expect(registered).toEqual(["read_file", "git_push"]);
+  });
+
+  it("reports a user stop as a neutral result instead of a failure the model may retry", async () => {
+    let execute: ((id: string, params: { agent: string; task: string }) => Promise<{ content: Array<{ text?: string }> }>) | undefined;
+    const pi = {
+      registerTool: (tool: { name: string; execute: typeof execute }) => {
+        if (tool.name === "spawn_subagent") execute = tool.execute;
+      },
+    } as unknown as ExtensionAPI;
+    createSubagentExtension({
+      depth: 0,
+      hooks: {
+        definitions: () => builtinSubagents,
+        spawn: async () => { throw new SubagentStoppedError(); },
+      },
+    })(pi);
+    const result = await execute!("call-1", { agent: "explore", task: "inspect" });
+    const text = result.content.map((item) => item.text ?? "").join("");
+    expect(text).not.toContain("failed");
+    expect(text).toContain("stopped by user");
+    expect(text).toContain("do not retry");
   });
 });
