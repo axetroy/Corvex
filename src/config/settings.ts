@@ -2,7 +2,7 @@ import type { CorvexConfig } from "./config.js";
 import type { ActiveModel } from "../model.js";
 import { isIP } from "node:net";
 import { resolveMaxInputTokens } from "../agent/budget.js";
-import { searchBackendIds } from "../search-backends.js";
+import { searchBackendIds } from "../agent/extensions/web-search/backends.js";
 import { normalizeAllowedOrigin, parseSubmoduleHostTokens } from "../git/submodules.js";
 import {
   resolveCompactionKeepRecentTokens,

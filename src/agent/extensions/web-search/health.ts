@@ -1,4 +1,4 @@
-import { searchBackendIds, type SearchBackendId } from "../search-backends.js";
+import { searchBackendIds, type SearchBackendId } from "./backends.js";
 
 /** 来源质量基线：通用搜索高于百科/社区兜底；SearXNG 取决于自托管实例。 */
 const qualityWeight: Record<SearchBackendId, number> = {

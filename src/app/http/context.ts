@@ -6,7 +6,7 @@ import type { CorvexHooks } from "../hooks.js";
 import type { AppStore } from "../../store.js";
 import type { SkillStore } from "../../agent/skill-store.js";
 import type { SkillRegistry } from "../../agent/skill-registry.js";
-import type { SearchHealth } from "../../agent/search-health.js";
+import type { SearchHealth } from "../../agent/extensions/web-search/health.js";
 import type { GitLabClient } from "../../gitlab/client.js";
 import type { ResponseLanguage } from "../../model.js";
 import type { ConversationRunner } from "../conversation-runner.js";

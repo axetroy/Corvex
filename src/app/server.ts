@@ -9,7 +9,7 @@ import { errorMessage } from "../errors.js";
 import { skillImportLimits } from "../agent/skill-import.js";
 import { SkillStore } from "../agent/skill-store.js";
 import { SkillRegistry } from "../agent/skill-registry.js";
-import { SearchHealth } from "../agent/search-health.js";
+import { SearchHealth } from "../agent/extensions/web-search/health.js";
 import { maxUploadBytesCeiling, uploadContentType } from "./upload.js";
 import { pruneEmptyUploadDirs } from "./upload-cleanup.js";
 import { currentUser } from "./auth/context.js";

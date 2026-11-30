@@ -42,7 +42,7 @@ import type { SkillRegistry } from "../agent/skill-registry.js";
 import { assignSkillLabels } from "../agent/fs/virtual-path.js";
 import { isValidSkillName } from "../agent/skills.js";
 import { authorFromUser } from "../git/commit-identity.js";
-import type { SearchHealth } from "../agent/search-health.js";
+import type { SearchHealth } from "../agent/extensions/web-search/health.js";
 import { createProviderTokenCounter } from "../agent/token-counter.js";
 import { callAsyncHook, type CorvexHooks } from "./hooks.js";
 

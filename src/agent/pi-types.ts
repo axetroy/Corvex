@@ -14,7 +14,7 @@ import type { WorkspaceFs } from "./fs/index.js";
 import type { GitToolAdapter } from "./git/common.js";
 import type { ToolCatalogHooks } from "./extensions/tool-catalog/index.js";
 import type { TurnToolAdapter } from "./extensions/turn-tools/index.js";
-import type { SearchHealth } from "./search-health.js";
+import type { SearchHealth } from "./extensions/web-search/health.js";
 import type { ExecDelta } from "./extensions/execution/index.js";
 import type { SubagentHooks } from "./extensions/subagent/index.js";
 import type { ParsedFollowups } from "./extensions/followups/index.js";

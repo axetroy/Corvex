@@ -6,8 +6,8 @@ import type { Copy } from "../lib/i18n.js";
 import type { SettingsResponse } from "../lib/types.js";
 import { AdminPage } from "../components/AdminPage.js";
 import { Panel } from "../components/common.js";
-import { searchBackendIds, type SearchBackendId } from "../../../search-backends.js";
-import { previewScore, type BackendScore } from "../../../agent/search-health.js";
+import { searchBackendIds, type SearchBackendId } from "../../../agent/extensions/web-search/backends.js";
+import { previewScore, type BackendScore } from "../../../agent/extensions/web-search/health.js";
 import "./SearchSettingsPage.css";
 
 const backendCopyKeys: Record<SearchBackendId, keyof Copy> = {

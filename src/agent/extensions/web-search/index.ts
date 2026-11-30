@@ -3,7 +3,7 @@ import { timeoutAfter } from "../../timeout.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "../../../errors.js";
 import { normalizeWebHost, validateWebUrl } from "../web-read/index.js";
-import { scoreBackend, SearchHealth, type BackendHealth } from "../../search-health.js";
+import { scoreBackend, SearchHealth, type BackendHealth } from "./health.js";
 
 /**
  * 多后端公网搜索：全部后端都免费，keyless 优先。
@@ -11,7 +11,17 @@ import { scoreBackend, SearchHealth, type BackendHealth } from "../../search-hea
  * 首个返回非空结果的后端胜出；全部失败时回退到百科/HN 等兜底源。
  */
 
-import { searchBackendIds } from "../../../search-backends.js";
+import { searchBackendIds } from "./backends.js";
+
+/**
+ * 搜索相关的常量、类型与健康分统一从本模块导出，
+ * 外部无需关心它们分布在同一目录的哪些文件里。
+ */
+export { searchBackendIds, type SearchBackendId } from "./backends.js";
+export {
+  previewScore, scoreBackend, SearchHealth,
+  type BackendHealth, type BackendScore,
+} from "./health.js";
 
 /** 兼容旧导出的名称；ID 列表只维护一份。 */
 export const webSearchBackends = searchBackendIds;
