@@ -14,6 +14,7 @@ import { formatStorageBytes as formatBytes } from "../lib/storage.js";
 import { streamConversationTurn } from "../lib/stream.js";
 import { resolveWaitingSince, resolveWaitingStage } from "../lib/conversationWaiting.js";
 import { mergeContextNotice } from "../lib/conversationTimelineMerge.js";
+import { normalizeAssistantText } from "../lib/message-text.js";
 import { useTurnNotifications } from "../lib/useTurnNotifications.js";
 import { errorMessage } from "../../../errors.js";
 import { formatDate, formatOutputTps, formatTokenCount, formatTraceDuration } from "../lib/format.js";
@@ -1368,8 +1369,8 @@ export function ConversationsPage({
         if (!segment.text.trim()) return false;
         // 最终回答已在助手气泡里展示，平铺时间线里不再重复；中间回复照常保留。
         if (segment.kind !== "text") return true;
-        const answer = message.content?.trim();
-        return !(answer && segment.text.trim() === answer);
+        const answer = normalizeAssistantText(message.content ?? "");
+        return !(answer && normalizeAssistantText(segment.text) === answer);
       });
     // 运行中展示实时 exec 流；已结束则从落库输出回放，刷新后终端仍在。
     const execs = streaming

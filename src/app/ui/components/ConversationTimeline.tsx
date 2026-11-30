@@ -5,6 +5,7 @@ import { translate } from "../lib/i18n.js";
 import type { Copy } from "../lib/i18n.js";
 import { parseTraceValue } from "../lib/trace.js";
 import { parseDisplayPlanSteps } from "../lib/planDisplay.js";
+import { normalizeAssistantText } from "../lib/message-text.js";
 import type { ConversationToolCall } from "../lib/types.js";
 import { ConversationExecTerminal, type ExecDisplay } from "./ConversationExecTerminal.js";
 import { MiddleEllipsis } from "./MiddleEllipsis.js";
@@ -44,11 +45,6 @@ const readToolNames = new Set([
   "git_status", "git_log", "git_show", "git_diff", "git_branches", "web_fetch", "web_search",
   "list_turns", "get_turn",
 ]);
-
-/** 落库的中间回复常带多余空行，渲染前收敛以避免大段空白。 */
-function tidyAssistantText(text: string): string {
-  return text.replace(/\n{3,}$/g, "\n\n").trimEnd();
-}
 
 /**
  * 把一段过程压成一行可读摘要。思考也是得出结果的过程之一，和工具调用一起计入步骤总数；
@@ -305,17 +301,17 @@ export const ConversationTimeline = memo(function ConversationTimeline({
       }
       flushProcess();
       if (segment.kind === "text") {
-        if (tidyAssistantText(segment.text)) result.push({ type: "text", segment });
+        if (normalizeAssistantText(segment.text)) result.push({ type: "text", segment });
       } else {
         result.push({ type: "single", segment });
       }
     });
     flushProcess();
     // 最终回答与中间回复同构渲染；已出现在过程里的相同正文不重复输出。
-    const answer = (finalText ?? "").trim();
+    const answer = normalizeAssistantText(finalText ?? "");
     if (answer) {
       const last = result.at(-1);
-      if (!(last?.type === "text" && tidyAssistantText(last.segment.text) === answer)) {
+      if (!(last?.type === "text" && normalizeAssistantText(last.segment.text) === answer)) {
         result.push({
           type: "text",
           segment: { kind: "text", key: "final-answer", text: finalText! },
@@ -334,8 +330,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
           return (
             <div className={`conversation-assistant-text${isFinal ? " is-final" : ""}`} key={item.segment.key}>
               {renderAssistantText
-                ? renderAssistantText(tidyAssistantText(item.segment.text))
-                : tidyAssistantText(item.segment.text)}
+                ? renderAssistantText(normalizeAssistantText(item.segment.text))
+                : normalizeAssistantText(item.segment.text)}
             </div>
           );
         }
