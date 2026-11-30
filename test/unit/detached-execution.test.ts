@@ -21,6 +21,24 @@ afterEach(async () => {
   root = undefined;
 });
 
+/**
+ * 轮询直到 job 结束或超时。CI 上三平台并行、资源紧张时 `node` 启动可能明显变慢，
+ * 固定次数的小预算会偶发把仍在 running 的任务误判为失败，这里改用墙钟截止时间。
+ */
+async function waitForJob(
+  store: DetachedJobStore,
+  jobId: string,
+  timeoutMs = 30_000,
+): Promise<Awaited<ReturnType<DetachedJobStore["poll"]>>> {
+  const deadline = Date.now() + timeoutMs;
+  let current = await store.poll(jobId);
+  while (current?.status === "running" && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    current = (await store.poll(jobId)) ?? current;
+  }
+  return current;
+}
+
 describe("detached execution", () => {
   it("starts a command in the background and collects bounded output", async () => {
     root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
@@ -28,22 +46,19 @@ describe("detached execution", () => {
     const job = await store.start(`node -e "process.stdout.write('done')"`, root, 4_096);
     expect(job.status).toBe("running");
     expect(job.jobId).toMatch(/^[0-9a-f-]{36}$/i);
-    let current = job;
-    for (let i = 0; i < 200 && current.status === "running"; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      current = (await store.poll(job.jobId)) ?? current;
-    }
-    expect(current.status).toBe("completed");
-    expect(current.exitCode).toBe(0);
-    expect(current.stdout).toContain("done");
-    expect(current.truncated).toBe(false);
+    const current = await waitForJob(store, job.jobId);
+    expect(current?.status).toBe("completed");
+    expect(current?.exitCode).toBe(0);
+    expect(current?.stdout).toContain("done");
+    expect(current?.truncated).toBe(false);
   });
 
   it("stops a running job", async () => {
     root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
     const store = new DetachedJobStore(join(root, "jobs"));
     const job = await store.start(`node -e "setTimeout(() => {}, 30000)"`, root, 1_024);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    // 给子进程一点启动时间，确保 stop 命中真实 pid（Windows 上尤其需要）。
+    await new Promise((resolve) => setTimeout(resolve, 200));
     expect(await store.stop(job.jobId)).toBe(true);
     const current = await store.poll(job.jobId);
     expect(current?.status).toBe("stopped");
@@ -56,25 +71,17 @@ describe("detached execution", () => {
     expect(await store.poll("nope")).toBeUndefined();
     expect(await store.stop("nope")).toBe(false);
     const job = await store.start(`node -e "process.stdout.write('abcdefghij')"`, root, 4);
-    let current = job;
-    for (let i = 0; i < 200 && current.status === "running"; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      current = (await store.poll(job.jobId)) ?? current;
-    }
-    expect(current.stdout.length).toBeLessThanOrEqual(4);
-    expect(current.truncated).toBe(true);
+    const current = await waitForJob(store, job.jobId);
+    expect(current?.stdout.length).toBeLessThanOrEqual(4);
+    expect(current?.truncated).toBe(true);
   });
 
   it("lists finished jobs once until they are marked notified", async () => {
     root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
     const store = new DetachedJobStore(join(root, "jobs"));
     const job = await store.start(`node -e "process.stdout.write('done')"`, root, 1_024);
-    let current = job;
-    for (let i = 0; i < 200 && current.status === "running"; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      current = (await store.poll(job.jobId)) ?? current;
-    }
-    expect(current.status).toBe("completed");
+    const current = await waitForJob(store, job.jobId);
+    expect(current?.status).toBe("completed");
     const first = await store.listUnnotified();
     expect(first.some((item) => item.jobId === job.jobId)).toBe(true);
     await store.markNotified(job.jobId);
