@@ -35,6 +35,9 @@ import { verifyAnswerClaims, type ClaimVerificationResult } from "../agent/exten
 import { parseFollowups, type ParsedFollowups } from "../agent/extensions/followups/index.js";
 import { getConversationSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
 import { buildGoalValidationRequest, parseGoalValidation, type GoalValidationResult } from "../agent/goal-validation.js";
+import {
+  buildCommitMessagePrompt, getCommitMessageSystemPrompt, normalizeCommitMessage,
+} from "../agent/commit-message.js";
 import { builtinSubagents, type SubagentHooks } from "../agent/extensions/subagent/index.js";
 import { resolveCommandRequest, stripConversationCommand } from "./conversation-command.js";
 import type { SkillStore } from "../agent/skill-store.js";
@@ -429,6 +432,64 @@ export class ConversationRunner {
   }
 
   /**
+   * 根据本轮请求与会话存档改动，调用模型生成一条真实提交信息。
+   * 生成失败时抛错并提示模型自己给出信息，绝不退回占位信息。
+   */
+  private async generatePublishCommitMessage(
+    workspace: Workspace,
+    conversationId: string,
+    request: string,
+    signal: AbortSignal | undefined,
+    language: ResponseLanguage,
+  ): Promise<string> {
+    const details = await this.repo.getConversationChangeDetails(workspace.projectId, conversationId, signal);
+    const changes = details.files
+      .map((file) => `--- ${file.path} (${file.status})\n${file.patch}`)
+      .join("\n");
+    const response = await this.agent.generate(
+      {
+        taskType: "conversation",
+        responseLanguage: language,
+        systemPrompt: getCommitMessageSystemPrompt(language),
+        userPrompt: buildCommitMessagePrompt({ request, changes, truncated: details.truncated }),
+        noTools: true,
+      },
+      workspace.path,
+      signal,
+    );
+    const message = normalizeCommitMessage(response.content);
+    if (!message) {
+      throw new Error(
+        "could not generate a valid commit message from the changes; " +
+        "call git_commit with a message you write yourself, then push with its sha",
+      );
+    }
+    return message;
+  }
+
+  /** 取当前存档改动对应的正式提交：已有且 tree 一致就复用，否则由模型生成信息新建。 */
+  private async ensurePublishCommit(
+    workspace: Workspace,
+    conversationId: string,
+    request: string,
+    signal: AbortSignal | undefined,
+    language: ResponseLanguage,
+  ): Promise<string> {
+    const changes = await this.repo.getConversationChanges(workspace.projectId, conversationId, signal);
+    if (!changes) throw new Error("no conversation changes to publish; there is nothing saved to commit");
+    const existing = await this.repo.getPublishCommit(workspace.projectId, conversationId, signal);
+    if (existing) {
+      const [publishTree, archiveTree] = await Promise.all([
+        this.repo.getCommitTree(workspace.projectId, existing, signal),
+        this.repo.getCommitTree(workspace.projectId, changes.sha, signal),
+      ]);
+      if (publishTree && archiveTree && publishTree === archiveTree) return existing;
+    }
+    const message = await this.generatePublishCommitMessage(workspace, conversationId, request, signal, language);
+    return (await this.repo.createPublishCommit(workspace.projectId, conversationId, message, signal)).sha;
+  }
+
+  /**
    * 把 Git 工具绑定到当前会话的 worktree、项目镜像与同步基线。
    *
    * publish 成功后把基线推进到已发布的提交：本轮后续 commit 才会以它为父提交并保持快进，
@@ -446,6 +507,9 @@ export class ConversationRunner {
   ): GitToolAdapter {
     // 令牌在每次 Git 网络操作时现读，避免长轮次里后台刷新后仍用旧 token。
     const authToken = () => gitlab.authToken;
+    const language = this.config.agent.responseLanguage;
+    // 推送成功后不再接受取消信号；保存存档时同样用无信号版本，避免取消后丢失已发布改动。
+    const archiveSignal = signal?.aborted ? undefined : signal;
     /**
      * 发布分支门禁：会话绑定的目标分支就是本对话的工作分支，用户说了「推送」即视为授权，
      * 不要求消息里逐字重复分支名；main/master 这类主干分支仍需明确点名，避免误推。
@@ -482,7 +546,18 @@ export class ConversationRunner {
         return synced;
       },
       merge: (ref, mode) => this.repo.mergeRef(workspace, ref, signal, mode),
-      commit: (message) => this.repo.saveConversationChanges(workspace, conversationId, signal, message, turnId),
+      /**
+       * 用户要求提交时：先把 worktree 改动存入本地存档 ref，再用真实信息创建正式提交。
+       * 存档 ref 永不发布；正式提交才允许被 git_push 推到远端。
+       */
+      commit: async (message) => {
+        await this.repo.saveConversationChanges(workspace, conversationId, archiveSignal, undefined, turnId);
+        const changes = await this.repo.getConversationChanges(workspace.projectId, conversationId, archiveSignal);
+        if (!changes) return undefined;
+        const resolved = message?.trim()
+          || await this.generatePublishCommitMessage(workspace, conversationId, userRequest, signal, language);
+        return this.repo.createPublishCommit(workspace.projectId, conversationId, resolved, signal);
+      },
       /**
        * 对应 `git push`：把本项目的提交快进推到 GitLab 具名分支。
        * 推送成功后通过 gitAfterPush hook 完成会话 ref 清理与基线推进；
@@ -490,8 +565,15 @@ export class ConversationRunner {
        */
       push: async (branch, sha, newBranch) => {
         checkPublishBranch(branch);
+        // 省略 sha 时先在存档 ref 上生成带真实信息的正式提交；显式 sha 原样推送，
+        // GitManager 会拒绝推送占位存档提交，避免无意义信息进入远端。
+        let targetSha = sha;
+        if (!targetSha) {
+          await this.repo.saveConversationChanges(workspace, conversationId, archiveSignal, undefined, turnId);
+          targetSha = await this.ensurePublishCommit(workspace, conversationId, userRequest, archiveSignal, language);
+        }
         const result = await this.repo.pushBranchToGitLab(
-          workspace.projectId, sha ?? workspace.headSha, branch, signal, authToken(), newBranch,
+          workspace.projectId, targetSha, branch, signal, authToken(), newBranch,
         );
         workspace.headSha = result.sha;
         await callAsyncHook(this.hooks.gitAfterPush, {

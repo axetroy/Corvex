@@ -951,6 +951,52 @@ describe("Git workflows", () => {
     expect((await manager.getConversationTurnChanges(7, conversationId, "turn-2")).files).toEqual([]);
   });
 
+  it("creates a formal publish commit without rewriting the local archive", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-publish-commit-"));
+    const root = join(directory, "storage");
+    const bare = join(directory, "origin.git");
+    const source = join(directory, "source");
+    await mkdir(root, { recursive: true });
+    await execFile("git", ["init", "-q", "--bare", bare]);
+    await mkdir(source);
+    await execFile("git", ["init", "-q", source]);
+    await execFile("git", ["-C", source, "config", "user.email", "test@example.com"]);
+    await execFile("git", ["-C", source, "config", "user.name", "Corvex test"]);
+    await writeFile(join(source, "a.txt"), "base\n");
+    await execFile("git", ["-C", source, "add", "a.txt"]);
+    await execFile("git", ["-C", source, "commit", "-q", "-m", "base"]);
+    await execFile("git", ["-C", source, "remote", "add", "origin", bare]);
+    await execFile("git", ["-C", source, "push", "-q", "origin", "--all"]);
+    const mirrorPath = join(root, "mirrors", "7.git");
+    await mkdir(join(root, "mirrors"), { recursive: true });
+    await execFile("git", ["clone", "-q", "--mirror", bare, mirrorPath]);
+    await execFile("git", ["--git-dir", mirrorPath, "config", "user.email", "test@example.com"]);
+    await execFile("git", ["--git-dir", mirrorPath, "config", "user.name", "Corvex test"]);
+    await execFile("git", ["--git-dir", mirrorPath, "remote", "set-url", "origin", "https://gitlab.example.com/group/project.git"]);
+
+    const conversationId = "33333333-3333-4333-8333-333333333333";
+    const headSha = await git(mirrorPath, "rev-parse", "HEAD");
+    const workspacePath = join(root, "workspaces", "7", conversationWorkspaceName(conversationId));
+    await mkdir(join(root, "workspaces", "7"), { recursive: true });
+    await execFile("git", ["--git-dir", mirrorPath, "worktree", "add", "-q", "--detach", workspacePath, headSha]);
+    await writeFile(join(workspacePath, "a.txt"), "changed\n");
+    const manager = new GitManager(root, "https://gitlab.example.com");
+    const saved = await manager.saveConversationChangesById(7, conversationId, headSha);
+    const archiveSha = saved!.sha;
+    const archiveSubject = await git(mirrorPath, "log", "-1", "--format=%s", archiveSha);
+    expect(archiveSubject).toContain("Corvex conversation changes");
+
+    const published = await manager.createPublishCommit(7, conversationId, "fix(core): 修正登录跳转");
+    expect(published.sha).not.toBe(archiveSha);
+    expect(await git(mirrorPath, "log", "-1", "--format=%s", published.sha)).toContain("fix(core): 修正登录跳转");
+    expect(await manager.getPublishCommit(7, conversationId)).toBe(published.sha);
+    expect((await manager.getConversationChanges(7, conversationId))?.sha).toBe(archiveSha);
+    expect(await manager.getCommitTree(7, published.sha)).toBe(await manager.getCommitTree(7, archiveSha));
+    expect((await manager.createPublishCommit(7, conversationId, "fix(core): 修正登录跳转")).sha).toBe(published.sha);
+    await expect(manager.createPublishCommit(7, conversationId, archiveSubject)).rejects.toThrow("placeholder");
+    await expect(manager.pushBranchToGitLab(7, archiveSha, "fix/a", undefined, "token")).rejects.toThrow("placeholder");
+  });
+
   it("validates GitLab branch pushes before touching the network", async () => {
     const manager = new GitManager(join(tmpdir(), "corvex-push-validation"), "https://gitlab.example.com");
     const sha = "a".repeat(40);

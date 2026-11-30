@@ -4,7 +4,7 @@ import type { Dirent } from "node:fs";
 import { lstat, mkdir, readdir, rename, rm, utimes } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { needsCommitMessageRewrite } from "./commit-message.js";
+import { isAutoConversationCommit } from "./commit-message.js";
 import { commitTreeArgs, withCommitTrailer, type CommitAuthor, type CommitPolicy } from "./commit-identity.js";
 import { isValidBranchName } from "./refs.js";
 import { buildSubmodulePlan, normalizeAllowedOrigin, parseGitmodules, parseSubmoduleHostTokens, type SkippedSubmodule } from "./submodules.js";
@@ -42,6 +42,17 @@ function conversationChangesRef(conversationId: string): string {
     throw new Error("conversation ID contains invalid path characters");
   }
   return `refs/conversations/${conversationId}`;
+}
+
+/**
+ * 正式提交 ref：与存档 ref 分开，只有这里的提交带真实信息、才允许推送到 GitLab。
+ * 存档 ref 相当于 stash，轮末自动生成、永不发布，因此占位信息不会泄露到远端。
+ */
+function conversationPublishRef(conversationId: string): string {
+  if (!conversationRefPattern.test(conversationId)) {
+    throw new Error("conversation ID contains invalid path characters");
+  }
+  return `refs/conversation-commits/${conversationId}`;
 }
 
 /** 每轮改动单独留一个 ref，便于按轮查看 diff；与会话 ref 分开命名空间避免冲突。 */
@@ -842,65 +853,6 @@ export class GitManager {
   }
 
   /**
-   * 轮末自动保存会用占位信息生成提交；用户随后给出明确提交信息时重写该提交的 message，
-   * 保证推送到 GitLab 的是实际改动说明。只重写占位提交，tree 与 parent 保持不变。
-   */
-  private async rewordAutoConversationCommit(
-    projectId: number,
-    conversationId: string,
-    message: string,
-    signal?: AbortSignal,
-  ): Promise<string | undefined> {
-    const mirror = join(this.mirrorRoot, `${projectId}.git`);
-    if (!(await this.pathExists(mirror))) return undefined;
-    const ref = conversationChangesRef(conversationId);
-    const current = await this.run(
-      mirror,
-      ["log", "-1", "--format=%B", ref],
-      undefined, maxErrorOutput, signal,
-      { timeoutMs: 10_000, allowExitCodes: [0, 128] },
-    );
-    if (current.exitCode !== 0) return undefined;
-    const currentMessage = current.stdout.toString().trim();
-    if (!needsCommitMessageRewrite(currentMessage, message)) return undefined;
-
-    const resolved = await this.run(mirror, ["rev-parse", ref], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
-    const sha = resolved.stdout.toString().trim();
-    if (!shaPattern.test(sha)) throw new Error("conversation ref contains an invalid commit");
-    const treeResult = await this.run(mirror, ["rev-parse", `${sha}^{tree}`], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
-    const tree = treeResult.stdout.toString().trim();
-    if (!shaPattern.test(tree)) throw new Error("git rev-parse returned an invalid tree id");
-    const parentsResult = await this.run(mirror, ["rev-list", "--parents", "-n", "1", sha], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
-    const parentShas = parentsResult.stdout.toString().trim().split(" ").slice(1);
-    const created = await this.run(
-      mirror,
-      [
-        ...commitTreeArgs(this.commitAuthor(conversationId), [
-          tree, ...parentShas.flatMap((parent) => ["-p", parent]),
-          "-m", withCommitTrailer(message, this.policy().trailer),
-        ]),
-      ],
-      undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
-    );
-    const rewritten = created.stdout.toString().trim();
-    if (!shaPattern.test(rewritten)) throw new Error("git commit-tree returned an invalid object id");
-    await this.run(mirror, ["update-ref", ref, rewritten], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
-    // 每轮 ref 若指向被重写的占位提交，一并更新，避免按轮查看仍看到旧信息。
-    const turnRefs = await this.run(
-      mirror,
-      ["for-each-ref", "--format=%(refname) %(objectname)", `refs/conversation-turns/${conversationId}`],
-      undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
-    );
-    for (const line of turnRefs.stdout.toString().split("\n")) {
-      const [name, object] = line.split(" ");
-      if (name && object === sha) {
-        await this.run(mirror, ["update-ref", name, rewritten], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
-      }
-    }
-    return rewritten;
-  }
-
-  /**
    * 只撤销会话改动中的某一个文件：以该 ref 的父提交为基线重建新提交，
    * 其他文件保持原样，因此 diff 里这个文件不再出现，也不会留下一条反向变更。
    */
@@ -1013,12 +965,6 @@ export class GitManager {
         }
         return { sha: status.headSha, paths: [] };
       }
-      // 工作区已干净但用户随后给出了明确的提交信息：重写轮末占位提交，
-      // 让后续 git_push 真正使用这条信息，而不是推送占位信息。
-      if (message?.trim()) {
-        const rewritten = await this.rewordAutoConversationCommit(workspace.projectId, conversationId, message, signal);
-        if (rewritten) return { sha: rewritten, paths: [] };
-      }
       return undefined;
     }
     await this.run(workspace.path, ["add", "-A", "--"], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
@@ -1087,6 +1033,111 @@ export class GitManager {
   }
 
   /**
+   * 读取会话的正式发布提交；不存在时返回 undefined。
+   * 正式提交与存档 ref 分开存放，只有它的 SHA 允许被推送到远端。
+   */
+  async getPublishCommit(
+    projectId: number,
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    if (!(await this.pathExists(mirror))) return undefined;
+    const result = await this.run(
+      this.mirrorRoot,
+      ["--git-dir", mirror, "rev-parse", "--verify", "--quiet", conversationPublishRef(conversationId)],
+      undefined, maxErrorOutput, signal,
+      { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+    );
+    if (result.exitCode !== 0) return undefined;
+    const sha = result.stdout.toString().trim();
+    return shaPattern.test(sha) ? sha : undefined;
+  }
+
+  /** 读取镜像中某提交的 tree，用于判断正式提交是否已覆盖当前会话存档改动。 */
+  async getCommitTree(
+    projectId: number,
+    sha: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    if (!shaPattern.test(sha)) return undefined;
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    if (!(await this.pathExists(mirror))) return undefined;
+    const result = await this.run(
+      mirror, ["rev-parse", `${sha}^{tree}`], undefined, maxErrorOutput, signal,
+      { timeoutMs: 10_000, allowExitCodes: [0, 128] },
+    );
+    if (result.exitCode !== 0) return undefined;
+    const tree = result.stdout.toString().trim();
+    return shaPattern.test(tree) ? tree : undefined;
+  }
+
+  /**
+   * 基于会话存档 ref 的 tree 和 parent，用真实信息创建一个正式提交并写入发布 ref。
+   * 存档 ref 保持原样（它相当于 stash，永不发布）；同一 tree 与信息重复调用会复用已有提交。
+   */
+  async createPublishCommit(
+    projectId: number,
+    conversationId: string,
+    message: string,
+    signal?: AbortSignal,
+  ): Promise<{ sha: string; paths: string[] }> {
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("project ID must be positive");
+    const requested = message.trim();
+    if (!requested) throw new Error("a real commit message is required");
+    if (isAutoConversationCommit(requested.split("\n", 1)[0]!.trim())) {
+      throw new Error("placeholder commit messages are not allowed for published commits");
+    }
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
+
+    const changes = await this.getConversationChanges(projectId, conversationId, signal);
+    if (!changes) throw new Error("no conversation changes to publish; the worktree has no saved changes");
+    const composed = withCommitTrailer(requested, this.policy().trailer);
+    const publishRef = conversationPublishRef(conversationId);
+
+    const [treeResult, parentsResult, existingResult] = await Promise.all([
+      this.run(mirror, ["rev-parse", `${changes.sha}^{tree}`], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+      this.run(mirror, ["rev-list", "--parents", "-n", "1", changes.sha], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+      this.run(mirror, ["rev-parse", "--verify", "--quiet", publishRef], undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] }),
+    ]);
+    const tree = treeResult.stdout.toString().trim();
+    if (!shaPattern.test(tree)) throw new Error("conversation archive has an invalid tree");
+    const parentShas = parentsResult.stdout.toString().trim().split(" ").slice(1);
+
+    if (existingResult.exitCode === 0) {
+      const existing = existingResult.stdout.toString().trim();
+      if (shaPattern.test(existing)) {
+        const [existingTree, existingMessage] = await Promise.all([
+          this.run(mirror, ["rev-parse", `${existing}^{tree}`], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+          this.run(mirror, ["log", "-1", "--format=%B", existing], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+        ]);
+        if (
+          existingTree.stdout.toString().trim() === tree &&
+          existingMessage.stdout.toString().trim() === composed
+        ) {
+          return { sha: existing, paths: changes.paths };
+        }
+      }
+    }
+
+    const created = await this.run(
+      mirror,
+      [
+        ...commitTreeArgs(this.commitAuthor(conversationId), [
+          tree, ...parentShas.flatMap((parent) => ["-p", parent]),
+          "-m", composed,
+        ]),
+      ],
+      undefined, maxErrorOutput, signal, { timeoutMs: 30_000 },
+    );
+    const sha = created.stdout.toString().trim();
+    if (!shaPattern.test(sha)) throw new Error("git commit-tree returned an invalid object id");
+    await this.run(mirror, ["update-ref", publishRef, sha], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
+    return { sha, paths: changes.paths };
+  }
+
+  /**
    * 把镜像中已有的提交推到该项目的 GitLab 具名分支，让 MR 能读到真实 diff。
    * 只快进、不强制：远端分支前进时 Git 自身会拒绝非快进更新；URL 由镜像 origin 读取并
    * 强制与配置的 GitLab 主机一致，不接受任意远端。需要写令牌且由用户明确要求时调用。
@@ -1138,6 +1189,20 @@ export class GitManager {
       { timeoutMs: 10_000, allowExitCodes: [0, 1, 128] },
     );
     if (commitCheck.exitCode !== 0) throw new Error("commit is not available in the project mirror");
+    // 硬守卫：轮末存档是 stash-like 的本地 ref，信息无意义，绝不允许推到远端。
+    // 发布必须先经 createPublishCommit 生成带真实信息的正式提交。
+    const subject = (
+      await this.run(
+        mirror, ["--git-dir", mirror, "log", "-1", "--format=%s", sha],
+        undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+      )
+    ).stdout.toString().trim();
+    if (isAutoConversationCommit(subject)) {
+      throw new Error(
+        "refusing to push a local conversation archive commit with a placeholder message; " +
+        "create a formal commit with a real message first (git_commit), then push it",
+      );
+    }
 
     // 推送前先刷新远端分支指针：否则远程一旦前进就必然非快进失败，而模型没有任何
     // 正规手段把 GitLab 的新提交拉进镜像，只能反复试错。
@@ -1233,6 +1298,14 @@ export class GitManager {
         signal,
         { timeoutMs: 10_000, allowExitCodes: [0, 1] },
       );
+      await this.run(
+        this.mirrorRoot,
+        ["--git-dir", mirror, "update-ref", "-d", conversationPublishRef(entry.conversationId)],
+        undefined,
+        maxErrorOutput,
+        signal,
+        { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+      );
       // 同时删除该会话所有轮次 ref，避免删除会话后残留对象。
       await this.deleteConversationTurnRefs(mirror, entry.conversationId, signal);
       removed += 1;
@@ -1302,6 +1375,14 @@ export class GitManager {
           signal,
           { timeoutMs: 10_000, allowExitCodes: [0, 1] },
         );
+        await this.run(
+          this.mirrorRoot,
+          ["--git-dir", mirror, "update-ref", "-d", conversationPublishRef(conversationId)],
+          undefined,
+          maxErrorOutput,
+          signal,
+          { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+        );
         await this.deleteConversationTurnRefs(mirror, conversationId, signal);
       }
       if (await this.pathExists(workspacePath)) await this.removeWorktree(mirror, workspacePath, signal);
@@ -1323,6 +1404,15 @@ export class GitManager {
     await this.run(
       this.mirrorRoot,
       ["--git-dir", mirror, "update-ref", "-d", conversationChangesRef(conversationId)],
+      undefined,
+      maxErrorOutput,
+      signal,
+      { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+    );
+    // 正式提交已经发布，发布 ref 也一并清理，避免堆积过期提交。
+    await this.run(
+      this.mirrorRoot,
+      ["--git-dir", mirror, "update-ref", "-d", conversationPublishRef(conversationId)],
       undefined,
       maxErrorOutput,
       signal,

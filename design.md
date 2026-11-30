@@ -17,7 +17,7 @@ Webhook 驱动的合并请求任务事件（review / chat / explain / fix / impl
 - 保留持久化对话与轮次、取消、审计、Token 用量统计和可观测性。
 - 将每一轮固定到服务端解析的分支头 SHA，并在该对话常驻的 detached worktree 中执行。
 - 将权限控制、工具边界和 GitLab 写操作的授权判断保留在可信的 Corvex 代码中，不交由 Agent 决定。
-- 对话统一为可读可写（`ConversationMode` 当前仅有 `gitlab` 一种模式）：可读取仓库与 GitLab、在用户明确要求时写入，并通过 `src/agent/git/` 的纯 Git 命令工具集操作当前 worktree（status/log/diff/show/branches/clone/branch/checkout/pull/merge/commit/push/rebase/cherry_pick/revert）。工具固定到本会话的项目、worktree 与本地镜像：不接受任意 URL/远端，也不提供强制推送。`git_commit` 把改动写入会话 ref；`git_push` 是真正的远端推送，把当前 HEAD（或显式 SHA）快进推到具名分支，成功后由 `gitAfterPush` hook 清理会话 ref 并推进基线。合并请求不由 Git 工具创建：用户明确要求后通过 GitLab 工具 `create_merge_request` 创建。
+- 对话统一为可读可写（`ConversationMode` 当前仅有 `gitlab` 一种模式）：可读取仓库与 GitLab、在用户明确要求时写入，并通过 `src/agent/git/` 的纯 Git 命令工具集操作当前 worktree（status/log/diff/show/branches/clone/branch/checkout/pull/merge/commit/push/rebase/cherry_pick/revert）。工具固定到本会话的项目、worktree 与本地镜像：不接受任意 URL/远端，也不提供强制推送。轮末自动保存把改动写入 `refs/conversations/<id>`，它是类似 stash 的本地存档，信息通用且永不发布；`git_commit` 基于存档改动、用用户或模型生成的真实信息在 `refs/conversation-commits/<id>` 建正式提交并返回其 SHA；`git_push` 只推送正式提交（省略 SHA 时先生成信息并建正式提交，存档提交会被拒绝），成功后由 `gitAfterPush` hook 清理两个 ref 并推进基线。合并请求不由 Git 工具创建：用户明确要求后通过 GitLab 工具 `create_merge_request` 创建。
 - 将仓库代码、GitLab 凭证、模型凭证和 Agent 工具限制在已配置的自托管部署边界内。
 
 ### 非目标

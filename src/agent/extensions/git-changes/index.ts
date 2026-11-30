@@ -17,9 +17,9 @@ export function createGitChangesExtension(
       name: "git_commit",
       label: "Commit worktree changes",
       executionMode: "sequential",
-      description: "Commit the current worktree changes with a message. Only available when the user's current message explicitly asks to commit; otherwise the call is refused. Inspect git_status and git_diff first. Commits are saved to this conversation's ref in the local mirror, not to a remote branch; a repeated commit with the same message usually means there is nothing new to save.",
-      promptSnippet: "git_commit: Commit worktree changes to the conversation ref; do not repeat a commit with the same message.",
-      parameters: Type.Object({ message: Type.String({ minLength: 1, maxLength: 2_000 }) }),
+      description: "Create a formal commit from the current conversation changes with a real commit message. Only available when the user's current message explicitly asks to commit; otherwise the call is refused. Write the message yourself (Conventional Commit format), or omit `message` to have one generated from the diff. The returned sha is the formal commit — pass it to git_push when publishing. The automatic end-of-turn save is a local archive with a generic message and can never be pushed; git_push refuses it.",
+      promptSnippet: "git_commit: Create a formal commit with a real message; pass its sha to git_push. Do not repeat it for unchanged work.",
+      parameters: Type.Object({ message: Type.Optional(Type.String({ minLength: 1, maxLength: 2_000 })) }),
       execute: async (_id, params) => !options.allowGitWrites ? refused() : text(
         (await git.commit(params.message)) ?? {
           committed: false,
@@ -31,8 +31,8 @@ export function createGitChangesExtension(
       name: "git_push",
       label: "Push commits to remote",
       executionMode: "sequential",
-      description: "Push a commit to a named remote branch: the equivalent of `git push origin <sha>:refs/heads/<branch>`, fast-forward only. Only available when the user's current message explicitly asks to push; otherwise refused. sha defaults to the current HEAD. No force option and no arbitrary remote URL: a push that would rewrite the remote branch is rejected. If a rebase rewrote an already-pushed branch, pass newBranch to push the result to a fresh branch while leaving the old one untouched.",
-      promptSnippet: "git_push: Fast-forward the current HEAD (or an explicit sha) to a remote branch; use newBranch after rewriting history.",
+      description: "Push a formal commit to a named remote branch: the equivalent of `git push origin <sha>:refs/heads/<branch>`, fast-forward only. Only available when the user's current message explicitly asks to push; otherwise refused. Prefer the sha returned by git_commit. If sha is omitted, a formal commit with a generated message is created from the conversation changes and pushed; the local archive commit is never pushed. No force option and no arbitrary remote URL: a push that would rewrite the remote branch is rejected. If a rebase rewrote an already-pushed branch, pass newBranch to push the result to a fresh branch while leaving the old one untouched.",
+      promptSnippet: "git_push: Fast-forward a formal commit to a remote branch; omit sha to create one from the conversation changes first; use newBranch after rewriting history.",
       parameters: Type.Object({
         branch: branchNameParam,
         // 省略时推送当前 HEAD，避免模型必须记住/拼接 SHA。

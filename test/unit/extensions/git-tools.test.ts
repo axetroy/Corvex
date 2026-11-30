@@ -60,6 +60,9 @@ describe("git write consent gate", () => {
     const { adapter, tool } = await toolWithConsent(true);
     await tool("git_commit").execute("1", { message: "explicit" });
     expect(adapter.commit).toHaveBeenCalledWith("explicit");
+    // 省略信息时由服务端根据 diff 生成，不把占位信息交给适配器。
+    await tool("git_commit").execute("1b", {});
+    expect(adapter.commit).toHaveBeenCalledWith(undefined);
   });
 });
 

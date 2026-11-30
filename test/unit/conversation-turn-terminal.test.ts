@@ -84,19 +84,24 @@ describe("conversation turn terminal state", () => {
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const pushBranchToGitLab = vi.fn(async () => ({ branch: "fresh", sha: "c".repeat(40) }));
     const clearConversationChangesRef = vi.fn(async () => undefined);
+    const saveConversationChanges = vi.fn(async () => undefined);
+    const ensurePublishCommit = vi.fn(async () => "b".repeat(40));
     const setConversationBaseSha = vi.fn();
     const target = runner as unknown as {
       repo: {
         pushBranchToGitLab: typeof pushBranchToGitLab;
         clearConversationChangesRef: typeof clearConversationChangesRef;
+        saveConversationChanges: typeof saveConversationChanges;
       };
       store: { setConversationBaseSha: typeof setConversationBaseSha };
+      ensurePublishCommit: typeof ensurePublishCommit;
       gitTools: (...args: unknown[]) => {
         push: (branch: string, sha?: string, newBranch?: string) => Promise<{ branch: string }>;
       };
     };
-    target.repo = { pushBranchToGitLab, clearConversationChangesRef } as never;
+    target.repo = { pushBranchToGitLab, clearConversationChangesRef, saveConversationChanges } as never;
     target.store = { setConversationBaseSha } as never;
+    target.ensurePublishCommit = ensurePublishCommit;
     const adapter = target.gitTools(
       { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "fix/xss", {}, undefined, "rebase 后推送",
     );
@@ -117,17 +122,22 @@ describe("conversation turn terminal state", () => {
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const pushBranchToGitLab = vi.fn(async () => ({ branch: "fix/xss", sha: "c".repeat(40) }));
     const clearConversationChangesRef = vi.fn(async () => undefined);
+    const saveConversationChanges = vi.fn(async () => undefined);
+    const ensurePublishCommit = vi.fn(async () => "b".repeat(40));
     const setConversationBaseSha = vi.fn();
     const target = runner as unknown as {
       repo: {
         pushBranchToGitLab: typeof pushBranchToGitLab;
         clearConversationChangesRef: typeof clearConversationChangesRef;
+        saveConversationChanges: typeof saveConversationChanges;
       };
       store: { setConversationBaseSha: typeof setConversationBaseSha };
+      ensurePublishCommit: typeof ensurePublishCommit;
       gitTools: (...args: unknown[]) => { push: (branch: string) => Promise<unknown> };
     };
-    target.repo = { pushBranchToGitLab, clearConversationChangesRef } as never;
+    target.repo = { pushBranchToGitLab, clearConversationChangesRef, saveConversationChanges } as never;
     target.store = { setConversationBaseSha } as never;
+    target.ensurePublishCommit = ensurePublishCommit;
     const adapter = target.gitTools(
       { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "fix/xss", {}, undefined, "推送到远端",
     );
@@ -147,11 +157,19 @@ describe("conversation turn terminal state", () => {
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const clearConversationChangesRef = vi.fn(async () => undefined);
     const pushBranchToGitLab = vi.fn(async () => ({ branch: "feature/x", sha: "c".repeat(40) }));
+    const saveConversationChanges = vi.fn(async () => undefined);
+    const ensurePublishCommit = vi.fn(async () => "b".repeat(40));
     const target = runner as unknown as {
-      repo: { clearConversationChangesRef: typeof clearConversationChangesRef; pushBranchToGitLab: typeof pushBranchToGitLab };
+      repo: {
+        clearConversationChangesRef: typeof clearConversationChangesRef;
+        pushBranchToGitLab: typeof pushBranchToGitLab;
+        saveConversationChanges: typeof saveConversationChanges;
+      };
+      ensurePublishCommit: typeof ensurePublishCommit;
       gitTools: (...args: unknown[]) => { push: (branch: string) => Promise<unknown> };
     };
-    target.repo = { clearConversationChangesRef, pushBranchToGitLab } as never;
+    target.repo = { clearConversationChangesRef, pushBranchToGitLab, saveConversationChanges } as never;
+    target.ensurePublishCommit = ensurePublishCommit;
     const controller = new AbortController();
     controller.abort();
     const adapter = target.gitTools(
@@ -160,6 +178,47 @@ describe("conversation turn terminal state", () => {
 
     await adapter.push("feature/x");
     expect(clearConversationChangesRef).toHaveBeenCalledWith(7, "conv", undefined);
+  });
+
+  it("creates a formal commit with a generated message when git_commit omits one", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-commit-message-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const saveConversationChanges = vi.fn(async () => undefined);
+    const getConversationChanges = vi.fn(async () => ({ sha: "b".repeat(40), paths: ["a.ts"] }));
+    const getConversationChangeDetails = vi.fn(async () => ({
+      sha: "b".repeat(40),
+      files: [{ path: "a.ts", status: "M", patch: "+ const a = 1;", truncated: false }],
+      truncated: false,
+    }));
+    const createPublishCommit = vi.fn(async () => ({ sha: "c".repeat(40), paths: ["a.ts"] }));
+    const generate = vi.fn(async () => ({ content: "fix(core): generated message" }));
+    const target = runner as unknown as {
+      repo: {
+        saveConversationChanges: typeof saveConversationChanges;
+        getConversationChanges: typeof getConversationChanges;
+        getConversationChangeDetails: typeof getConversationChangeDetails;
+        createPublishCommit: typeof createPublishCommit;
+      };
+      agent: { generate: typeof generate };
+      gitTools: (...args: unknown[]) => { commit: (message?: string) => Promise<unknown> };
+    };
+    target.repo = {
+      saveConversationChanges, getConversationChanges, getConversationChangeDetails, createPublishCommit,
+    } as never;
+    target.agent = { generate } as never;
+    const adapter = target.gitTools(
+      { projectId: 7, headSha: "a".repeat(40) }, "conv", "turn", "fix/x", {}, undefined, "fix login redirect",
+    );
+
+    await expect(adapter.commit()).resolves.toMatchObject({ sha: "c".repeat(40) });
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(createPublishCommit).toHaveBeenCalledWith(7, "conv", "fix(core): generated message", undefined);
   });
 
   it("refreshes worktree origin refs right after git sync", async () => {

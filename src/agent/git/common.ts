@@ -30,7 +30,8 @@ export interface GitToolAdapter {
    * 合并已知 ref：no-ff（默认）始终生成合并提交；ff-only 只允许快进，适合已发布分支。
    */
   merge(ref: string, mode?: "no-ff" | "ff-only"): Promise<{ sha: string; ref: string }>;
-  commit(message: string): Promise<{ sha: string; paths: string[] } | undefined>;
+  /** 创建带真实信息的正式提交；message 省略时由服务端根据改动生成。 */
+  commit(message?: string): Promise<{ sha: string; paths: string[] } | undefined>;
   /**
    * 真正的 `git push`：把本项目提交快进推到远端具名分支；需要用户明确要求与凭据。
    * sha 省略时推送当前 HEAD；newBranch 用于 rebase 改写历史后发布到全新分支。
