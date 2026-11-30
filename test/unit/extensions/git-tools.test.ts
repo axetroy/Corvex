@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createGitExtension } from "../../src/agent/extensions/git/index.js";
-import { text, type GitToolAdapter } from "../../src/agent/git/common.js";
+import { createGitExtension } from "../../../src/agent/extensions/git/index.js";
+import { text, type GitToolAdapter } from "../../../src/agent/git/common.js";
 
 type RegisteredTool = {
   name: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { buildContextSnapshot, createContextObserveExtension } from "../../src/agent/extensions/context-observe/index.js";
+import { buildContextSnapshot, createContextObserveExtension } from "../../../src/agent/extensions/context-observe/index.js";
 
 function message(role: string, content: unknown): unknown {
   return { role, content };

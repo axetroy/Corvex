@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizePlanSteps } from "../../src/agent/extensions/plan/index.js";
-import { parseDisplayPlanSteps, parsePlanSteps } from "../../src/app/ui/lib/planDisplay.js";
+import { normalizePlanSteps } from "../../../src/agent/extensions/plan/index.js";
+import { parseDisplayPlanSteps, parsePlanSteps } from "../../../src/app/ui/lib/planDisplay.js";
 
 describe("plan steps", () => {
   it("normalizes untrusted step lists", () => {

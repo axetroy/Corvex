@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createScheduledTaskExtension, type ScheduledTaskStore } from "../../src/agent/extensions/scheduled-task/index.js";
-import type { ScheduledTask } from "../../src/model.js";
+import { createScheduledTaskExtension, type ScheduledTaskStore } from "../../../src/agent/extensions/scheduled-task/index.js";
+import type { ScheduledTask } from "../../../src/model.js";
 
 /** 收集注册的工具，execute 可直接调用。 */
 function collectTools(owner: string, conversationId: string, store: ScheduledTaskStore) {

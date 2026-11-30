@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { builtinSubagents, filterSubagentTools } from "../../src/agent/extensions/subagent/index.js";
+import { builtinSubagents, filterSubagentTools } from "../../../src/agent/extensions/subagent/index.js";
 
 describe("read-only subagents", () => {
   it("builtin definitions contain no write, command or delegation tools", () => {
