@@ -2,6 +2,7 @@ import { isValidElement, lazy, Suspense, useEffect, useState, type ReactNode } f
 import type { ComponentProps } from "@ant-design/x-markdown";
 import type { Copy } from "../lib/i18n.js";
 import { highlightCode } from "../lib/codeHighlight.js";
+import { copyText } from "../lib/clipboard.js";
 import { CheckIcon, CopyIcon } from "./icons.js";
 
 /** 图表渲染器按需加载，普通代码块不会引入 Mermaid 的体积。 */
@@ -43,7 +44,7 @@ function CopyButton({ source, copy, copiedLabel, failedLabel }: {
 
   const copyCode = async () => {
     try {
-      await navigator.clipboard.writeText(source);
+      await copyText(source);
       setState("copied");
     } catch {
       setState("failed");

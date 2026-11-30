@@ -11,7 +11,8 @@ describe("operations UI exec terminal", () => {
     expect(source).toContain('className="conversation-exec-header"');
     expect(source).toContain('role="button"');
     expect(source).toContain("aria-expanded={!collapsed}");
-    expect(source).toContain("navigator.clipboard.writeText(entry.command)");
+    expect(source).toContain("import { copyText } from \"../lib/clipboard.js\"");
+    expect(source).toContain("await copyText(entry.command)");
     expect(source).toContain("copy.execCopyCommand");
     // 命令文本只负责展示并冒泡展开；复制由独立小图标完成，图标阻断冒泡避免折叠。
     expect(source).toContain('<span className="conversation-exec-command"');

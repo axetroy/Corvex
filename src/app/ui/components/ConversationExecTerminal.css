@@ -40,10 +40,10 @@
 }
 
 .conversation-exec-command {
-  display: inline-flex;
+  display: block;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 52%;
-  align-items: center;
   overflow: hidden;
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

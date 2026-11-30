@@ -4,6 +4,7 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import type { Layout } from "react-resizable-panels";
 import type { TreeDataNode } from "antd";
 import { fetchJson, handleUnauthorized } from "../lib/api.js";
+import { copyText as writeClipboard } from "../lib/clipboard.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import type { FileContentResult, FileListResult } from "../../files/source.js";
@@ -153,7 +154,7 @@ export function ConversationFileExplorer({ conversationId, copy }: Props) {
 
   const copyText = useCallback(async (value: string, failure: string) => {
     try {
-      await navigator.clipboard.writeText(value);
+      await writeClipboard(value);
     } catch (cause) {
       setTreeError(failure || errorMessage(cause));
     }

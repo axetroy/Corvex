@@ -7,6 +7,7 @@ import type { Copy } from "../lib/i18n.js";
 import type { GitGraphNode } from "../../../git/types.js";
 import { buildGitGraphLayout, graphLaneX, type GraphLaneNode } from "../lib/gitGraph.js";
 import { highlightCode } from "../lib/codeHighlight.js";
+import { copyText } from "../lib/clipboard.js";
 
 interface GraphResponse {
   nodes: GitGraphNode[];
@@ -157,7 +158,7 @@ export function ConversationGitGraph({ conversationId, copy }: Props) {
 
   const copyValue = useCallback(async (value: string) => {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyText(value);
     } catch (cause) {
       setError(copy.gitMenuCopyFailed || errorMessage(cause));
     }

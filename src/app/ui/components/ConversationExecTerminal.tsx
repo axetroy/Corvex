@@ -4,6 +4,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import { Button, Tag } from "antd";
 import { FiClock } from "react-icons/fi";
 import { sendJson } from "../lib/api.js";
+import { copyText } from "../lib/clipboard.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import { formatExecDuration, type ExecDisplay } from "./execDisplay.js";
@@ -169,7 +170,7 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
 
   const copyCommand = async () => {
     try {
-      await navigator.clipboard.writeText(entry.command);
+      await copyText(entry.command);
       setCopyState("copied");
     } catch {
       setCopyState("failed");
