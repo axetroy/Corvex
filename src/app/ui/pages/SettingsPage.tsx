@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Input, InputNumber, Select, Switch, Typography } from "antd";
+import { Alert, Button, Collapse, Input, InputNumber, Select, Switch, Typography } from "antd";
 import "./SettingsPage.css";
 import { fetchJson, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
@@ -76,6 +76,55 @@ export const sectionGroups: Record<SettingsSection, readonly string[]> = {
   advanced: ["settingsGroupRuntime", "settingsGroupAdvanced"],
   context: ["settingsGroupContext"],
 };
+
+/** 上下文治理页的字段分组；未列出的字段会落到最后的「其它」分组，避免新增键不可见。 */
+const contextFieldGroups = [
+  {
+    key: "budget", titleKey: "contextGroupBudget", hintKey: "contextGroupBudgetHint",
+    keys: ["max_input_tokens", "auto_context_tune", "agent_overflow_retry_attempts", "history_token_budget", "turn_tool_result_bytes"],
+  },
+  {
+    key: "compaction", titleKey: "contextGroupCompaction", hintKey: "contextGroupCompactionHint",
+    keys: ["compaction_reserve_tokens", "compaction_keep_recent_tokens", "summary_enabled"],
+  },
+  {
+    key: "limits", titleKey: "contextGroupLimits", hintKey: "contextGroupLimitsHint",
+    keys: ["git_tool_call_limit", "task_max_rounds", "task_max_output_tokens", "task_max_rounds_hard", "task_max_output_tokens_hard", "max_tool_calls_hard", "daily_token_budget"],
+  },
+  {
+    key: "observability", titleKey: "contextGroupObservability", hintKey: "contextGroupObservabilityHint",
+    keys: ["context_inspect_enabled", "context_inspect_max_items", "context_inspect_max_preview_chars"],
+  },
+] as const;
+
+export interface ContextFieldGroup {
+  key: string;
+  titleKey: string;
+  hintKey: string;
+  fields: SettingField[];
+}
+
+/** 把上下文治理字段按用途拆成可折叠分组，返回的字段集合与输入完全一致。 */
+export function partitionContextFields(fields: readonly SettingField[]): ContextFieldGroup[] {
+  const byKey = new Map(fields.map((field) => [field.key, field]));
+  const used = new Set<string>();
+  const groups: ContextFieldGroup[] = contextFieldGroups.map((group) => {
+    const picked = group.keys.flatMap((key) => {
+      const field = byKey.get(key);
+      if (!field) return [];
+      used.add(key);
+      return [field];
+    });
+    return { key: group.key, titleKey: group.titleKey, hintKey: group.hintKey, fields: picked };
+  });
+  const remaining = fields.filter((field) => !used.has(field.key));
+  if (remaining.length > 0) {
+    groups.push({
+      key: "other", titleKey: "contextGroupOther", hintKey: "contextGroupOtherHint", fields: remaining,
+    });
+  }
+  return groups;
+}
 
 interface Props {
   copy: Copy;
@@ -332,6 +381,27 @@ export function SettingsPage({ copy, locale, section = "basic", onUpdated, onRef
   const renderGroup = (titleKey: string) => {
     const group = groupsByTitle.get(titleKey);
     if (!group) return null;
+    if (titleKey === "settingsGroupContext") {
+      return (
+        <Collapse
+          key={titleKey}
+          className="context-settings-collapse"
+          defaultActiveKey={["budget"]}
+          items={partitionContextFields(group.fields).map((part) => ({
+            key: part.key,
+            label: text(copy, part.titleKey),
+            children: (
+              <>
+                <Typography.Paragraph type="secondary" className="settings-group-hint">
+                  {text(copy, part.hintKey)}
+                </Typography.Paragraph>
+                {renderFields(part.fields)}
+              </>
+            ),
+          }))}
+        />
+      );
+    }
     return (
       <Panel key={titleKey} title={text(copy, group.titleKey)}>
         <Typography.Paragraph type="secondary" className="settings-group-hint">

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { sectionGroups } from "../../src/app/ui/pages/SettingsPage.js";
+import { partitionContextFields, sectionGroups } from "../../src/app/ui/pages/SettingsPage.js";
 import { settingGroups } from "../../src/app/ui/lib/types.js";
 
 const settingsPage = fileURLToPath(new URL("../../src/app/ui/pages/SettingsPage.tsx", import.meta.url));
@@ -23,5 +23,14 @@ describe("operations UI settings groups", () => {
     const validated = new Set(Object.values(sectionGroups).flat());
     expect([...validated].filter((key) => !declared.has(key))).toEqual([]);
     expect([...declared].filter((key) => !validated.has(key))).toEqual([]);
+  });
+
+  it("partitions every context field exactly once", () => {
+    const fields = settingGroups.find((group) => group.titleKey === "settingsGroupContext")!.fields;
+    const parts = partitionContextFields(fields);
+    const keys = parts.flatMap((part) => part.fields.map((field) => field.key));
+    expect(new Set(keys)).toEqual(new Set(fields.map((field) => field.key)));
+    expect(keys).toHaveLength(fields.length);
+    expect(parts.every((part) => part.fields.length > 0)).toBe(true);
   });
 });

@@ -23,7 +23,7 @@ Compression state carries a model/window fingerprint. Forked conversations do no
 
 ## Related settings
 
-These runtime settings are grouped under **Context governance** in the admin console. See [Configuration](./configuration.md) for full types and limits.
+These runtime settings are grouped under **Context governance** in the admin console, split into collapsible sections for budgets, compaction, hard limits and observability. See [Configuration](./configuration.md) for full types and limits.
 
 | Group | Keys |
 |---|---|
