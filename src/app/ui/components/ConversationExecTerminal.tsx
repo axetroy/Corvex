@@ -2,13 +2,11 @@ import { memo, useEffect, useRef, useState } from "react";
 import type { Terminal, ITheme } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import { Button, Tag } from "antd";
-import { FiClock } from "react-icons/fi";
 import { sendJson } from "../lib/api.js";
-import { copyText } from "../lib/clipboard.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
-import { formatExecDuration, type ExecDisplay } from "./execDisplay.js";
-import { CopyIcon } from "./icons.js";
+import { type ExecDisplay } from "./execDisplay.js";
+import { CopyButton } from "./CopyButton.js";
 import "@xterm/xterm/css/xterm.css";
 import "./ConversationExecTerminal.css";
 
@@ -65,11 +63,8 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
   const pinnedRef = useRef(true);
   const wasDoneRef = useRef(entry.done);
   const [ready, setReady] = useState(false);
-  // 运行中每秒推进一次，让耗时持续更新；命令结束后停止定时器。
-  const [now, setNow] = useState(() => Date.now());
   // 历史记录里已成功结束的命令默认收起；正在运行的默认展开。
   const [collapsed, setCollapsed] = useState(entry.done && entry.exitCode === 0);
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState("");
 
@@ -147,35 +142,11 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
     if (pinnedRef.current) term.scrollToBottom();
   }, [entry.stdout, entry.stderr, ready]);
 
-  // 复制反馈短暂显示后复原，避免长期占据标题。
-  useEffect(() => {
-    if (copyState === "idle") return;
-    const timer = window.setTimeout(() => setCopyState("idle"), 2_000);
-    return () => window.clearTimeout(timer);
-  }, [copyState]);
-
   // 命令成功结束的瞬间自动收起；失败、被停止或用户手动展开后不再改写。
   useEffect(() => {
     if (entry.done && !wasDoneRef.current && entry.exitCode === 0) setCollapsed(true);
     wasDoneRef.current = entry.done;
   }, [entry.done, entry.exitCode]);
-
-  // 运行中的耗时秒表：每秒刷新一次，结束后定格在落库的 finishedAt。
-  useEffect(() => {
-    if (entry.done) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [entry.done, entry.startedAt]);
-
-  const copyCommand = async () => {
-    try {
-      await copyText(entry.command);
-      setCopyState("copied");
-    } catch {
-      setCopyState("failed");
-    }
-  };
 
   const stop = async () => {
     if (!conversationId || !turnId || stopping) return;
@@ -200,9 +171,6 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
         ? <Tag color="success">{copy.execExitOk}</Tag>
         : <Tag color="error">{copy.execExitFail.replace("{code}", String(entry.exitCode ?? "?"))}</Tag>
     : <Tag color="processing">{copy.execRunning}</Tag>;
-  const durationMs = (entry.finishedAt ?? now) - entry.startedAt;
-  // 回放数据没有时间戳，不显示耗时，避免误导性的 0ms。
-  const durationLabel = entry.startedAt ? formatExecDuration(durationMs) : "";
   const toggleTitle = collapsed ? copy.execExpand : copy.execCollapse;
 
   return (
@@ -226,25 +194,13 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
         <span className="conversation-exec-command" title={entry.command}>
           $ {entry.command}
         </span>
-        <button
-          type="button"
-          className={`conversation-exec-copy${copyState === "copied" ? " is-copied" : ""}${copyState === "failed" ? " is-failed" : ""}`}
-          title={copyState === "copied" ? copy.codeCopied : copyState === "failed" ? copy.codeCopyFailed : copy.execCopyCommand}
-          aria-label={copy.execCopyCommand}
-          onClick={(event) => { event.stopPropagation(); void copyCommand(); }}
-        >
-          <CopyIcon />
-        </button>
-        {status}
-        {durationLabel ? (
-          <span
-            className={`conversation-exec-duration${entry.done ? "" : " is-running"}`}
-            title={copy.execDurationTitle}
-          >
-            <FiClock aria-hidden="true" />
-            {durationLabel}
-          </span>
-        ) : null}
+        <CopyButton
+          value={entry.command}
+          copy={copy}
+          label={copy.execCopyCommand}
+          stopPropagation
+        />
+        <span className="conversation-exec-status">{status}</span>
         {!entry.done && conversationId && turnId ? (
           <Button size="small" danger loading={stopping} onClick={(event) => { event.stopPropagation(); void stop(); }}>
             {copy.execStop}

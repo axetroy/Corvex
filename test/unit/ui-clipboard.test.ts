@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyText } from "../../src/app/ui/lib/clipboard.js";
 
@@ -19,6 +20,19 @@ afterEach(() => {
 });
 
 describe("operations UI clipboard", () => {
+  it("keeps icon and feedback consistent in the shared CopyButton", () => {
+    const source = readFileSync(
+      new URL("../../src/app/ui/components/CopyButton.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain('import { copyText } from "../lib/clipboard.js"');
+    expect(source).toContain("CheckIcon");
+    expect(source).toContain("CopyIcon");
+    expect(source).toContain("is-copied");
+    expect(source).toContain("is-failed");
+    expect(source).toContain("stopPropagation");
+  });
+
   it("prefers the Clipboard API when available", async () => {
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });

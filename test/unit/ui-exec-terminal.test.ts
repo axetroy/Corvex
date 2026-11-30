@@ -11,13 +11,12 @@ describe("operations UI exec terminal", () => {
     expect(source).toContain('className="conversation-exec-header"');
     expect(source).toContain('role="button"');
     expect(source).toContain("aria-expanded={!collapsed}");
-    expect(source).toContain("import { copyText } from \"../lib/clipboard.js\"");
-    expect(source).toContain("await copyText(entry.command)");
+    expect(source).toContain('import { CopyButton } from "./CopyButton.js"');
+    expect(source).toContain("value={entry.command}");
+    expect(source).toContain("stopPropagation");
     expect(source).toContain("copy.execCopyCommand");
-    // 命令文本只负责展示并冒泡展开；复制由独立小图标完成，图标阻断冒泡避免折叠。
+    // 命令文本只负责展示并冒泡展开；复制由统一组件完成，阻断冒泡避免折叠。
     expect(source).toContain('<span className="conversation-exec-command"');
-    expect(source).toContain('className={`conversation-exec-copy');
-    expect(source).toContain("event.stopPropagation(); void copyCommand();");
     expect(source).not.toContain("Popover");
     expect(source).not.toContain("execViewCommand");
   });

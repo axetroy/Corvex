@@ -1,9 +1,8 @@
-import { isValidElement, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { isValidElement, lazy, Suspense, type ReactNode } from "react";
 import type { ComponentProps } from "@ant-design/x-markdown";
 import type { Copy } from "../lib/i18n.js";
 import { highlightCode } from "../lib/codeHighlight.js";
-import { copyText } from "../lib/clipboard.js";
-import { CheckIcon, CopyIcon } from "./icons.js";
+import { CopyButton } from "./CopyButton.js";
 
 /** 图表渲染器按需加载，普通代码块不会引入 Mermaid 的体积。 */
 const MarkdownDiagram = lazy(() => import("./MarkdownDiagram.js"));
@@ -23,46 +22,6 @@ interface CodeProps extends ComponentProps {
   failedLabel?: string;
   diagramLoadingLabel?: string;
   diagramFailedLabel?: string;
-}
-
-type CopyState = "idle" | "copied" | "failed";
-
-/** 复制按钮用局部状态反馈，不调用全局 message（控制台的 CSP 不允许无 nonce 的静态提示）。 */
-function CopyButton({ source, copy, copiedLabel, failedLabel }: {
-  source: string;
-  copy: Copy;
-  copiedLabel: string;
-  failedLabel: string;
-}) {
-  const [state, setState] = useState<CopyState>("idle");
-
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = window.setTimeout(() => setState("idle"), 2_000);
-    return () => window.clearTimeout(timer);
-  }, [state]);
-
-  const copyCode = async () => {
-    try {
-      await copyText(source);
-      setState("copied");
-    } catch {
-      setState("failed");
-    }
-  };
-
-  const title = state === "copied" ? copiedLabel : state === "failed" ? failedLabel : copy.copyMessage;
-  return (
-    <button
-      type="button"
-      className={`conversation-code-copy${state === "copied" ? " is-copied" : ""}${state === "failed" ? " is-failed" : ""}`}
-      onClick={() => void copyCode()}
-      aria-label={title}
-      title={title}
-    >
-      {state === "copied" ? <CheckIcon /> : <CopyIcon />}
-    </button>
-  );
 }
 
 /** 替换 XMarkdown 的 code 节点：块级代码高亮并提供复制，行内代码保持原样。 */
@@ -88,8 +47,9 @@ function MarkdownCode({ children, block, lang, streamStatus, copy, copiedLabel, 
       {/* 流式生成中的代码块不完整，不提供复制。 */}
       {copy && streamStatus !== "loading" ? (
         <CopyButton
-          source={source}
+          value={source}
           copy={copy}
+          className="conversation-code-copy"
           copiedLabel={copiedLabel ?? copy.copyMessage}
           failedLabel={failedLabel ?? copy.copyMessage}
         />
