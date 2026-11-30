@@ -12,6 +12,9 @@ import type { ExecChunkCallback, ExecutionBackend, ExecutionRequest, ExecutionRe
  * 非 root、丢能力、只读 rootfs、只挂 worktree、资源限额。
  * 容器不可用时明确报错，绝不静默回退到本地后端（fail-closed）。
  *
+ * 命令通过 `bash -o pipefail -c` 执行，镜像必须提供 bash；管道中上游失败会成为整条命令的退出码。
+ * `/tmp` 默认挂会话级宿主目录，使同一会话内多条命令共享临时文件；未配置时退回每命令独立的 tmpfs。
+ *
  * 注意：`--mount type=bind` 让容器只能看到 worktree 这一个宿主目录；`df` 等命令在
  * 该挂载点上显示的是底层文件系统的容量（Linux bind mount 的 statvfs 语义），
  * 这不等于容器能读取宿主其它路径。除此之外不注入任何宿主路径或凭据。
@@ -40,9 +43,12 @@ export function buildContainerArgs(
     "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges:true",
     "--read-only",
+    // 会话级临时目录跨命令复用；未配置时退回每命令独立的 tmpfs。
     // tmpfs 大小必须与 maxOutputBytes 解耦：后者是输出捕获上限（默认 256 KiB），
     // 不能当作临时文件系统容量，否则 npm/yarn/pip 的缓存写不进去，必然 ENOSPC。
-    "--tmpfs", `/tmp:rw,size=${config.tmpfsSizeMb}m`,
+    ...(request.tmpPath
+      ? ["--mount", `type=bind,source=${request.tmpPath},target=/tmp`]
+      : ["--tmpfs", `/tmp:rw,size=${config.tmpfsSizeMb}m`]),
     "--memory", config.memory,
     "--cpus", String(config.cpus),
     "--pids-limit", String(config.pidsLimit),
@@ -58,7 +64,7 @@ export function buildContainerArgs(
       : []),
     "--workdir", workspaceMount,
     "--env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    // 临时文件走 tmpfs；包管理器缓存走专用持久挂载（空间大、不污染 worktree、跨命令可续跑）。
+    // 临时文件走会话级 /tmp；包管理器缓存走专用持久挂载（空间大、不污染 worktree、跨命令可续跑）。
     "--env", "HOME=/tmp",
     "--env", "TMPDIR=/tmp",
     "--env", `XDG_CACHE_HOME=${cacheMount}/xdg`,
@@ -71,7 +77,9 @@ export function buildContainerArgs(
   for (const mount of config.readOnlyMounts) {
     args.push("--mount", `type=bind,source=${mount},target=${mount},readonly`);
   }
-  args.push(config.image, "/bin/sh", "-c", request.command);
+  // pipefail 让管道里上游命令的失败成为整条命令的退出码，避免 `cmd | head` 恒返回 0。
+  // 沙箱镜像需提供 bash；配置镜像时请确认。
+  args.push(config.image, "/bin/bash", "-o", "pipefail", "-c", request.command);
   return args;
 }
 

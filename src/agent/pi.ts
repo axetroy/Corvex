@@ -517,6 +517,12 @@ export class PiAgent {
       ? join(resolve(config.storage.root), "exec-cache", String(request.conversationProjectId))
       : undefined;
     if (cacheDir) await mkdir(cacheDir, { recursive: true, mode: 0o750 });
+    // 会话级 /tmp：同一会话的多条命令共享，避免「上一条写到 /tmp、下一条读不到」。
+    // 会话 ID 来自存储层，仍按格式收窄，防止异常值拼进宿主路径。
+    const tmpDir = request.conversationId && /^[0-9a-f-]{36}$/i.test(request.conversationId)
+      ? join(resolve(config.storage.root), "exec-tmp", request.conversationId)
+      : undefined;
+    if (tmpDir) await mkdir(tmpDir, { recursive: true, mode: 0o750 });
     const managedRoots = request.managedSkillRoots ?? [];
     const skillPathsResolved = [
       ...config.agent.skillPaths.map((path) => resolve(path)),
@@ -737,6 +743,8 @@ export class PiAgent {
           cwd: repositoryRoot,
           mirrorPath,
           cachePath: cacheDir,
+          tmpPath: tmpDir,
+          tmpMaxBytes: config.execution.sandbox.tmpfsSizeMb * 1024 * 1024,
           signal,
           maxTimeoutMs: executionLimits.timeoutMs,
           maxOutputBytes: executionLimits.maxOutputBytes,

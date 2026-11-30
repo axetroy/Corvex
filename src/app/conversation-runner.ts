@@ -180,6 +180,15 @@ export class ConversationRunner {
         context.errors.push(errorMessage(error));
       }
     });
+    // 会话级 /tmp 随会话一起清理；「放弃改动」不删除，避免中断的命令产物被误清。
+    this.hooks.conversationDelete.tapPromise({ name: "exec-tmp", stage: 350 }, async (context) => {
+      if (context.reason === "changes") return;
+      try {
+        await rm(resolve(this.config.storage.root, "exec-tmp", context.conversationId), { recursive: true, force: true });
+      } catch (error) {
+        context.errors.push(errorMessage(error));
+      }
+    });
   }
 
   /** 运维台修改 GitLab 地址后同步更新镜像来源校验；认证始终使用当前用户 token。 */

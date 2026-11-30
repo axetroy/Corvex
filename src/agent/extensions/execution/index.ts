@@ -1,4 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "../../../errors.js";
@@ -85,6 +87,10 @@ export interface RunCommandToolOptions {
   mirrorPath?: string;
   /** 专用持久缓存目录；沙箱挂到 /corvex-cache。 */
   cachePath?: string;
+  /** 会话级临时目录；沙箱挂到 /tmp，使同一会话的多条命令共享临时文件。 */
+  tmpPath?: string;
+  /** 会话临时目录的字节上限，超出时清空并提示模型。 */
+  tmpMaxBytes?: number;
   signal?: AbortSignal;
   /** 配置给出的超时/输出上限；工具参数只能进一步收紧，不能放宽。 */
   maxTimeoutMs: number;
@@ -108,6 +114,44 @@ export function previewCommand(command: string): string {
   return redacted.length > commandPreviewChars ? `${redacted.slice(0, commandPreviewChars)}…` : redacted;
 }
 
+/** 命令执行结果：工具正文与是否应标记为失败，调用方据此设置 `isError`。 */
+export interface BoundedCommandResult {
+  text: string;
+  /** 非 0 退出、被中止或被拒绝时为 true。 */
+  failed: boolean;
+}
+
+/** 递归统计目录字节数；单文件 stat 失败时忽略，避免临时文件被并发删除导致整轮失败。 */
+async function directoryBytes(path: string): Promise<number> {
+  try {
+    const entries = await readdir(path, { withFileTypes: true });
+    let total = 0;
+    for (const entry of entries) {
+      const child = join(path, String(entry.name));
+      if (entry.isDirectory()) total += await directoryBytes(child);
+      else if (entry.isFile()) total += (await stat(child).catch(() => ({ size: 0 }))).size;
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * 会话级临时目录没有 tmpfs 的硬性上限，执行前检查大小，超限则清空并给出提示。
+ * 返回给模型的提示文本（为空表示无需提示）。
+ */
+async function guardSessionTmp(options: RunCommandToolOptions): Promise<string> {
+  const path = options.tmpPath;
+  const limit = options.tmpMaxBytes;
+  if (!path || !limit || limit <= 0) return "";
+  await mkdir(path, { recursive: true, mode: 0o750 }).catch(() => undefined);
+  if (await directoryBytes(path) <= limit) return "";
+  await rm(path, { recursive: true, force: true }).catch(() => undefined);
+  await mkdir(path, { recursive: true, mode: 0o750 }).catch(() => undefined);
+  return `notice: session temporary directory exceeded the size limit and was cleared; files written to /tmp in earlier commands are gone. Store cross-command data in /workspace or /corvex-cache instead.`;
+}
+
 /**
  * 执行一次受控命令：独立 AbortController、单命令停止、流式终端、脱敏结果。
  * run_command 与技能命令共用这条链路，安全边界和配置上限完全一致。
@@ -116,9 +160,10 @@ export async function executeBoundedCommand(
   options: RunCommandToolOptions,
   toolCallId: string,
   input: { command: string; timeoutMs?: number; maxOutputBytes?: number; cwd?: string; readonlyCwd?: boolean },
-): Promise<string> {
+): Promise<BoundedCommandResult> {
   const rejected = rejectCommitCommand(input.command);
-  if (rejected) return rejected;
+  if (rejected) return { text: rejected, failed: true };
+  const tmpNotice = await guardSessionTmp(options);
   // 每条命令用自己的 AbortController：停止单条命令不能 abort 整个 turn 的 signal。
   // 但与 turn signal 关联，整轮取消时命令同样被 kill。
   const controller = new AbortController();
@@ -140,6 +185,7 @@ export async function executeBoundedCommand(
         ...(input.readonlyCwd ? { readonlyCwd: true } : {}),
         ...(options.mirrorPath ? { mirrorPath: options.mirrorPath } : {}),
         ...(options.cachePath ? { cachePath: options.cachePath } : {}),
+        ...(options.tmpPath ? { tmpPath: options.tmpPath } : {}),
         timeoutMs: Math.min(input.timeoutMs ?? options.maxTimeoutMs, options.maxTimeoutMs),
         maxOutputBytes: Math.min(input.maxOutputBytes ?? options.maxOutputBytes, options.maxOutputBytes),
       },
@@ -161,7 +207,7 @@ export async function executeBoundedCommand(
     truncated: result.truncated,
   });
   options.onExecuted?.(result);
-  return [
+  const lines = [
     `backend: ${result.backend}`,
     `command: ${previewCommand(result.command)}`,
     `exitCode: ${result.exitCode ?? "null"}${result.aborted ? ` (aborted${result.reason ? `: ${result.reason}` : ""})` : ""}`,
@@ -171,7 +217,12 @@ export async function executeBoundedCommand(
     redactModelFacingText(result.stdout),
     "--- stderr ---",
     redactModelFacingText(result.stderr),
-  ].filter(Boolean).join("\n");
+  ];
+  if (tmpNotice) lines.unshift(tmpNotice, "");
+  return {
+    text: lines.filter(Boolean).join("\n"),
+    failed: result.aborted || result.exitCode !== 0,
+  };
 }
 
 /**
@@ -216,6 +267,9 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
         `The command is limited to ${maxCommandCharacters} characters, a ${options.maxTimeoutMs}ms timeout and ${options.maxOutputBytes} output bytes. ` +
         "Set background=true for long builds/tests that may exceed the timeout; the call returns a jobId immediately and you later call wait_exec for the result. " +
         "Output is redacted and bounded; report only what the tool actually returned. " +
+        "A non-zero exit code marks the tool as failed — do not claim success from stdout alone. " +
+        "Pipelines use bash with pipefail: a failure in any stage fails the whole command. " +
+        "Persistence across commands: /workspace (the pinned worktree, writable) and /tmp (session-scoped temporary files) and /corvex-cache (shared package caches) survive between commands; other container paths are recreated for every command, so never install packages system-wide or write outside those mounts. " +
         "Only read-only git inspection is allowed here: git commit, history rewrites, push and git config changes are rejected. Use git_commit or git_push instead so commits carry the user identity and attribution.",
       promptSnippet:
         `run_command: Run a bounded command in the pinned worktree (${options.backend.kind} backend); background=true for long jobs.`,
@@ -228,11 +282,11 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
       }),
       execute: async (toolCallId, params) => {
         const rejected = rejectCommitCommand(params.command);
-        if (rejected) return { content: [{ type: "text" as const, text: rejected }], details: {} };
+        if (rejected) return { content: [{ type: "text" as const, text: rejected }], details: {}, isError: true };
         if (params.background) {
           if (!options.detached || options.backend.kind !== "local") {
             return { content: [{ type: "text" as const, text:
-              "background execution is only available with the local execution backend; with the sandbox backend keep the command within its timeout." }], details: {} };
+              "background execution is only available with the local execution backend; with the sandbox backend keep the command within its timeout." }], details: {}, isError: true };
           }
           const job = await options.detached.start(
             params.command,
@@ -253,12 +307,16 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
           return { content: [{ type: "text" as const, text:
             `Command started in background (not killed on timeout).\njobId: ${job.jobId}\ncommand: ${previewCommand(params.command)}\nCall wait_exec with this jobId to collect the result; you may do other work first.` }], details: {} };
         }
-        const body = await executeBoundedCommand(options, toolCallId, {
+        const result = await executeBoundedCommand(options, toolCallId, {
           command: params.command,
           ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
           ...(params.maxOutputBytes !== undefined ? { maxOutputBytes: params.maxOutputBytes } : {}),
         });
-        return { content: [{ type: "text" as const, text: body }], details: {} };
+        return {
+          content: [{ type: "text" as const, text: result.text }],
+          details: {},
+          ...(result.failed ? { isError: true as const } : {}),
+        };
       },
     });
     pi.registerTool({

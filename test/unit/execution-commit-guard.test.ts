@@ -7,7 +7,7 @@ import {
 
 type Tool = {
   name: string;
-  execute: (id: string, params: Record<string, unknown>) => Promise<{ content: { text: string }[] }>;
+  execute: (id: string, params: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>;
 };
 
 function collectTool(options: RunCommandToolOptions): Tool {
@@ -34,6 +34,22 @@ function options(): { options: RunCommandToolOptions; run: ReturnType<typeof vi.
 }
 
 describe("run_command commit guard", () => {
+  it("marks non-zero exits and rejected commands as failed", async () => {
+    const { options: opts, run } = options();
+    run.mockResolvedValueOnce({
+      command: "npm test", backend: "local", exitCode: 1, stdout: "FAIL", stderr: "",
+      truncated: false, durationMs: 2, aborted: false,
+    });
+    const tool = collectTool(opts);
+    expect((await tool.execute("c1", { command: "npm test" })).isError).toBe(true);
+    expect((await tool.execute("c2", { command: "git commit -m x" })).isError).toBe(true);
+    run.mockResolvedValueOnce({
+      command: "echo ok", backend: "local", exitCode: 0, stdout: "ok", stderr: "",
+      truncated: false, durationMs: 1, aborted: false,
+    });
+    expect((await tool.execute("c3", { command: "echo ok" })).isError).toBeUndefined();
+  });
+
   it("rejects git commits without executing them", async () => {
     const { options: opts, run } = options();
     const tool = collectTool(opts);

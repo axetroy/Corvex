@@ -13,6 +13,11 @@ export interface ExecutionRequest {
   mirrorPath?: string;
   /** 专用持久缓存目录（宿主路径），沙箱挂到 /corvex-cache，避免占用 tmpfs 或污染 worktree。 */
   cachePath?: string;
+  /**
+   * 会话级临时目录（宿主路径），沙箱挂到 /tmp，使同一会话内多条命令共享临时文件。
+   * 未指定时沿用每命令独立的 tmpfs。
+   */
+  tmpPath?: string;
   /** 超时（毫秒），调用方已按配置上限裁剪。 */
   timeoutMs: number;
   /** 输出上限（字节），调用方已按配置上限裁剪。 */

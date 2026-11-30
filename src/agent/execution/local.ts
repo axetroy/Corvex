@@ -10,15 +10,23 @@ export class LocalExecutionBackend implements ExecutionBackend {
   async run(request: ExecutionRequest, signal?: AbortSignal, onChunk?: ExecChunkCallback): Promise<ExecutionResult> {
     const startedAt = Date.now();
     const env = sanitizeEnv();
+    // 本地后端直接跑在宿主上，无法像沙箱那样挂载目录；用 TMPDIR/TMP 让工具把临时文件写进会话目录。
+    if (request.tmpPath) {
+      env.TMPDIR = request.tmpPath;
+      env.TMP = request.tmpPath;
+    }
     return new Promise<ExecutionResult>((resolve) => {
-      const child = spawn(request.command, {
+      // POSIX 上用 bash + pipefail，与沙箱后端一致；Windows 无 bash，沿用系统 shell。
+      const windows = process.platform === "win32";
+      const command = windows ? request.command : "bash";
+      const args = windows ? [] : ["-o", "pipefail", "-c", request.command];
+      const child: ChildProcess = spawn(command, args, {
         cwd: request.cwd,
         env,
-        // 自由命令由 shell 解释（支持管道/重定向）；安全性由沙箱后端提供，本地后端仅限开发。
-        shell: true,
+        shell: windows,
         stdio: ["ignore", "pipe", "pipe"],
         // 独立进程组，便于超时/取消时整组 kill。
-        detached: process.platform !== "win32",
+        detached: !windows,
       });
       let stdout = "";
       let stderr = "";

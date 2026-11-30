@@ -32,8 +32,8 @@ function catalogText(catalog: SkillCommandCatalog): string {
   return body || "(none — enable commands in a skill's SKILL.md metadata)";
 }
 
-function failure(text: string): { content: { type: "text"; text: string }[]; details: Record<string, never> } {
-  return { content: [{ type: "text", text }], details: {} };
+function failure(text: string): { content: { type: "text"; text: string }[]; details: Record<string, never>; isError: true } {
+  return { content: [{ type: "text", text }], details: {}, isError: true };
 }
 
 /**
@@ -50,7 +50,9 @@ export function createSkillCommandExtension(options: SkillCommandToolOptions): (
       description:
         `Run a predefined command declared by an enabled skill, inside this conversation's pinned worktree via the ${options.backend.kind} backend. ` +
         "You choose only the skill name and command name; the shell command itself comes from the skill document and cannot be changed or given user arguments. " +
-        "Use it when a skill describes a command for validating, generating or checking work.\n" +
+        "Use it when a skill describes a command for validating, generating or checking work. " +
+        "A non-zero exit code marks the tool as failed. Pipelines use bash with pipefail. " +
+        "Only /workspace, /tmp (session-scoped) and /corvex-cache persist across commands; other container paths are recreated each time.\n" +
         `Available skill commands:\n${catalogText(options.catalog)}`,
       promptSnippet:
         `run_skill_command: Run a fixed command declared by a skill (${options.backend.kind} backend).`,
@@ -77,13 +79,17 @@ export function createSkillCommandExtension(options: SkillCommandToolOptions): (
         if (declared.cwd === "skill" && !skillDir) {
           return failure(`skill "${params.skill}" directory is not available`);
         }
-        const body = await executeBoundedCommand(options, toolCallId, {
+        const result = await executeBoundedCommand(options, toolCallId, {
           command: declared.command,
           ...(skillDir ? { cwd: skillDir, readonlyCwd: true } : {}),
           ...(declared.timeoutMs !== undefined ? { timeoutMs: declared.timeoutMs } : {}),
           ...(declared.maxOutputBytes !== undefined ? { maxOutputBytes: declared.maxOutputBytes } : {}),
         });
-        return { content: [{ type: "text" as const, text: body }], details: {} };
+        return {
+          content: [{ type: "text" as const, text: result.text }],
+          details: {},
+          ...(result.failed ? { isError: true as const } : {}),
+        };
       },
     });
   };

@@ -45,7 +45,9 @@ describe("sandbox container args", () => {
     expect(args[args.indexOf("--log-driver") + 1]).toBe("json-file");
     expect(args).toContain("max-size=4m");
     expect(args).toContain("max-file=2");
-    expect(args.at(-3)).toBe("/bin/sh");
+    expect(args.at(-5)).toBe("/bin/bash");
+    expect(args.at(-4)).toBe("-o");
+    expect(args.at(-3)).toBe("pipefail");
     expect(args.at(-2)).toBe("-c");
     expect(args.at(-1)).toBe("echo hello");
   });
@@ -61,6 +63,16 @@ describe("sandbox container args", () => {
     expect(args).toContain(`type=bind,source=${cachePath},target=/corvex-cache`);
     const without = buildContainerArgs(sandboxConfig, request, "c");
     expect(without.some((arg) => arg.includes("target=/corvex-cache"))).toBe(false);
+  });
+
+  it("mounts a session-scoped host directory at /tmp instead of tmpfs when configured", () => {
+    const tmpPath = "/data/exec-tmp/session-1";
+    const args = buildContainerArgs(sandboxConfig, { ...request, tmpPath }, "c");
+    expect(args).toContain(`type=bind,source=${tmpPath},target=/tmp`);
+    expect(args).not.toContain("--tmpfs");
+    const without = buildContainerArgs(sandboxConfig, request, "c");
+    expect(without).toContain("--tmpfs");
+    expect(without[without.indexOf("--tmpfs") + 1]).toBe("/tmp:rw,size=512m");
   });
 
   it("mounts the project mirror read-only at its host path so linked worktrees resolve", () => {
