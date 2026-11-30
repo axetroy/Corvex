@@ -1131,7 +1131,7 @@ export interface ModelCallMetric {
 /** 上下文治理计数：按事件类型累计，供概览页观察压缩与裁剪成本。 */
 export interface ContextMetric {
   /** 计数事件类型。 */
-  key: "compaction" | "compaction_threshold" | "compaction_overflow" | "microcompact" | "microcompact_chars" | "token_count_real" | "token_count_fallback";
+  key: "compaction" | "compaction_threshold" | "compaction_overflow" | "token_count_real" | "token_count_fallback";
   /** 计数值。 */
   value: number;
 }
@@ -1141,8 +1141,6 @@ export const contextMetricKeys: readonly ContextMetric["key"][] = [
   "compaction",
   "compaction_threshold",
   "compaction_overflow",
-  "microcompact",
-  "microcompact_chars",
   "token_count_real",
   "token_count_fallback",
 ];

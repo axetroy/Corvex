@@ -6,12 +6,9 @@ export interface MergeableSegment {
   count?: number;
 }
 
-/**
- * 同类上下文提示共用一个段：微压缩通知会随每次新增裁剪反复出现，
- * 合并后只显示一条并带次数，既不刷屏也不丢失「发生了多次」的信息。
- */
+/** 上下文提示按 id 合并：同一来源的多次更新只保留一条。 */
 export function contextSegmentKey(id: string): string {
-  return id.startsWith("microcompact-") ? "microcompact" : `context-${id}`;
+  return `context-${id}`;
 }
 
 export function mergeContextNotice<T extends MergeableSegment>(

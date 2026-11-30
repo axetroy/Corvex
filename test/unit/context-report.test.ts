@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppStore } from "../../src/store.js";
 import type { CorvexConfig } from "../../src/config/config.js";
-import { analyzeConversation, renderContextAbReport } from "../../src/app/context-ab.js";
+import { analyzeConversation, renderContextReport } from "../../src/app/context-report.js";
 
 const config = {
   agent: {
@@ -9,13 +9,12 @@ const config = {
     maxOutputTokens: 4_096,
     compactionReserveTokens: 0,
     compactionKeepRecentTokens: 20_000,
-    compactionTriggerPercent: 85,
     model: "test-model",
   },
 } as unknown as CorvexConfig;
 
-describe("context engine A/B analysis", () => {
-  it("compares both engines on stored history without writing state", async () => {
+describe("context governance report", () => {
+  it("analyzes stored history without writing state", async () => {
     const store = await AppStore.open(":memory:");
     try {
       const created = store.createConversation({
@@ -29,14 +28,12 @@ describe("context engine A/B analysis", () => {
       const row = await analyzeConversation(store, config, conversation);
       expect(row.turns).toBe(1);
       expect(row.tokens).toBeGreaterThan(0);
-      expect(row.corvex.threshold).toBeGreaterThan(0);
-      expect(typeof row.corvex.wouldCompact).toBe("boolean");
-      expect(row.acp.contextUsage).toBeGreaterThanOrEqual(0);
-      expect(typeof row.acp.shouldInject).toBe("boolean");
+      expect(row.contextUsage).toBeGreaterThanOrEqual(0);
+      expect(typeof row.shouldInject).toBe("boolean");
       expect(store.getAcpState(created.conversationId)).toBeUndefined();
 
-      const report = renderContextAbReport([row]);
-      expect(report).toContain("# Context engine A/B");
+      const report = renderContextReport([row]);
+      expect(report).toContain("# Context governance report");
       expect(report).toContain("| 1 |");
     } finally {
       store.close();

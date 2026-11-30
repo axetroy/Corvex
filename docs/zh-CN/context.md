@@ -3,22 +3,13 @@
 当一轮对话产生的内容远超模型上下文窗口时，Corvex 依靠多层机制保持对话可用，而不是只做一次截断：
 
 1. **请求预算**限制单次请求注入多少早期历史与工具输出。
-2. **上下文引擎**把较早的内容折叠成由模型自己撰写的摘要。
-3. **SDK 安全网**在接近物理窗口上限时仍会压缩，作为引擎未及时处理的兜底。
+2. **ACP 折叠**把较早的内容交给模型写成摘要。
+3. **SDK 安全网**在接近物理窗口上限时压缩，作为折叠未及时触发的兜底。
 4. **滚动摘要**跨请求保留被裁剪掉的对话轮次。
 
-引擎通过 `agent.context_engine` 选择。
+主动折叠由 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 这个无状态压缩库负责；Corvex 负责模型调用、持久化、工具注册与脱敏，不再提供内置的替代引擎。
 
-## 引擎
-
-| 取值 | 行为 |
-|---|---|
-| `acp-kernel`（默认） | 主动折叠交给 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 这个无状态压缩库；Corvex 负责模型调用、持久化、工具注册与脱敏。 |
-| `corvex` | 回退方案：只保留 Pi SDK 的近窗口压缩，没有主动折叠、微压缩或自适应阈值。 |
-
-修改运行时设置后，后续轮次立即生效，无需重启或迁移数据。模型或上下文窗口变化时，已有的 ACP 状态会自动失效。
-
-## ACP 引擎如何工作
+## 折叠流程
 
 每轮开始、历史注入 Pi 会话之前，Corvex 会：
 
@@ -32,38 +23,35 @@
 
 ## 相关设置
 
-以下是管理中心「上下文治理」菜单中可编辑的运行时设置；完整类型与范围见[配置参考](./configuration.md)。
+这些运行时设置集中在管理中心的「上下文治理」菜单；完整类型与范围见[配置参考](./configuration.md)。
 
-| 键 | 用途 |
+| 分组 | 键 |
 |---|---|
-| `context_engine` | 选择 `acp-kernel` 或 `corvex` 回退方案。 |
-| `context_window` / `max_input_tokens` | 模型窗口与单次请求的输入硬上限。 |
-| `history_token_budget` | 重新注入早期历史的 token 预算。 |
-| `turn_tool_result_bytes` | 单轮累计工具输出的软提示阈值。 |
-| `compaction_reserve_tokens` / `compaction_keep_recent_tokens` | SDK 压缩输出预留与保留的最近 token。 |
-| `summary_enabled` | 持久化被裁剪历史的滚动摘要。 |
-
-`compaction_trigger_percent` 与 `compaction_dynamic_threshold` 为旧版本兼容和 A/B 报告保留，不再驱动任一套引擎的运行时压缩。
+| 与引擎无关的预算 | `max_input_tokens`、`history_token_budget`、`turn_tool_result_bytes`、`auto_context_tune`、`agent_overflow_retry_attempts` |
+| SDK 安全网 | `compaction_reserve_tokens`、`compaction_keep_recent_tokens` |
+| 历史摘要 | `summary_enabled`、`daily_token_budget` |
+| 上限 | `git_tool_call_limit`、`task_max_rounds`、`task_max_output_tokens`、`task_max_rounds_hard`、`task_max_output_tokens_hard`、`max_tool_calls_hard` |
+| 观测 | `context_inspect_enabled`、`context_inspect_max_items`、`context_inspect_max_preview_chars` |
 
 ## 可观测性
 
-对话的「上下文」面板按请求展示窗口占用、估算 token、SDK 压缩阈值与缓存命中率。启用 `acp-kernel` 时还会显示活跃摘要块数与已压缩 token 总数。折叠产生的上下文提示与时间线里的其它过程事件一样展示。
+对话的「上下文」面板按请求展示窗口占用、估算 token、SDK 压缩阈值与缓存命中率，并显示活跃摘要块数与已压缩 token 总数。折叠产生的上下文提示与时间线里的其它过程事件一样展示。
 
 所有摘要、提示与快照在进入 SQLite 或 UI 前都会经过统一的脱敏与大小限制。
 
-## 离线 A/B 对比
+## 离线上下文报告
 
-`context-ab` 在已有会话上重放判定逻辑，不调用模型、也不修改会话：
+`context-report` 在已有会话上重放 ACP 判定逻辑，不调用模型、也不修改会话：
 
 ```sh
-pnpm start context-ab --config configs/config.yaml --min-turns 10 --limit 20 --output context-ab.md
+pnpm start context-report --config configs/config.yaml --min-turns 10 --limit 20 --output context-report.md
 ```
 
-报告列出每个会话的估算 token、回退引擎的静态阈值与压缩判定，以及 ACP 引擎的上下文占用、提示判定与可压缩 token 数。若存在持久化会话条目，token 统计会优先使用它（因为其中包含工具结果）；旧会话则回退到已存正文。其它 CLI 命令见[运行与运维](./operations.md)。
+报告列出每个会话的估算 token、上下文占用、内核是否会提示折叠、可压缩 token 数与活跃块数。若存在持久化会话条目，token 统计会优先使用它（因为其中包含工具结果）；旧会话则回退到已存正文。其它 CLI 命令见[运行与运维](./operations.md)。
 
 ## 安全边界
 
 - 宿主机绝对路径永不进入模型上下文；仓库文件使用 `worktree://` 虚拟路径。
 - 摘要按不可信历史数据处理，写入前脱敏。
-- 即使启用 `acp-kernel`，SDK 近窗口压缩与物理窗口超限重试仍然存在。
+- SDK 近窗口压缩与物理窗口超限重试仍然存在。
 - `acp-kernel` 采用 MIT 许可并附带署名条款，见 [README](https://github.com/axetroy/Corvex/blob/main/README.zh_CN.md)。

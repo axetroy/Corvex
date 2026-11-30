@@ -96,8 +96,6 @@ describe("validateRuntimeSettings", () => {
     expect(validateRuntimeSettings({ response_language: "zh-CN" })).toEqual([]);
     expect(validateRuntimeSettings({ model: "   " })).toEqual(["model must not be empty"]);
     expect(validateRuntimeSettings({ response_language: "fr" })).toEqual(["response_language must be one of en, zh-CN"]);
-    expect(validateRuntimeSettings({ context_engine: "acp-kernel" })).toEqual([]);
-    expect(validateRuntimeSettings({ context_engine: "bogus" })).toEqual(["context_engine must be one of corvex, acp-kernel"]);
     expect(validateRuntimeSettings({ model: "x".repeat(201) })).toEqual(["model must be at most 200 characters"]);
   });
 
@@ -329,13 +327,6 @@ describe("GitLab runtime settings", () => {
     expect([...secretRuntimeSettingKeys]).toContain("gitlab_oauth_client_secret");
     expect([...secretRuntimeSettingKeys]).not.toContain("gitlab_read_token");
     expect([...secretRuntimeSettingKeys]).not.toContain("gitlab_token");
-  });
-
-  it("accepts a compaction trigger percentage within 50-95", () => {
-    expect(validateRuntimeSettings({ compaction_trigger_percent: "85" })).toEqual([]);
-    expect(validateRuntimeSettings({ compaction_trigger_percent: "96" })).toContain(
-      "compaction_trigger_percent must be at most 95",
-    );
   });
 
   it("validates the GitLab base URL like the model base URL", () => {

@@ -1,8 +1,8 @@
 /**
- * 上下文引擎灰度对比：对已有会话的历史离线运行两套引擎的判定逻辑，
- * 输出结构化的决策差异，帮助决定是否把默认引擎切到 acp-kernel。
+ * 上下文治理报告：对已有会话的历史离线运行 ACP 判定逻辑，
+ * 输出结构化的上下文占用与可压缩量，便于排查压缩是否及时触发。
  *
- * 这是决策对比，不调用模型、不改写会话、不产生真实压缩；token 使用保守估算。
+ * 不调用模型、不改写会话；token 使用保守估算。
  */
 
 import type { CorvexConfig } from "../config/config.js";
@@ -11,20 +11,17 @@ import type { Conversation, ConversationMessage } from "../model.js";
 import { AcpContextEngine } from "../agent/context-engine/acp/index.js";
 import { estimateConservativeTokens } from "../agent/budget.js";
 
-export interface ContextAbRow {
+export interface ContextReportRow {
   conversationId: string;
   title: string;
   turns: number;
   tokens: number;
-  corvex: { threshold: number; growth: number; wouldCompact: boolean };
-  acp: {
-    contextUsage: number;
-    shouldInject: boolean;
-    reason: string;
-    compressibleTokens: number;
-    activeBlocks: number;
-    tokensCompressed: number;
-  };
+  contextUsage: number;
+  shouldInject: boolean;
+  reason: string;
+  compressibleTokens: number;
+  activeBlocks: number;
+  tokensCompressed: number;
 }
 
 type AnalysisMessage = Record<string, unknown>;
@@ -72,7 +69,7 @@ function historyMessages(store: AppStore, conversation: Conversation): AnalysisM
       });
       if (messages.length > 0) return messages;
     } catch {
-      // 会话条目损坏时退回正文，不影响对比工具可用性。
+      // 会话条目损坏时退回正文，不影响报告工具可用性。
     }
   }
   return conversation.messages
@@ -84,56 +81,44 @@ function historyTokens(messages: readonly AnalysisMessage[]): number {
   return estimateConservativeTokens(messages.map(messageText).join("\n"));
 }
 
-/** 对单个会话计算两套引擎的判定。ACP 引擎不落盘，状态仅存在于本次调用。 */
+/** 对单个会话运行 ACP 判定；引擎不落盘，状态只存在于本次调用。 */
 export async function analyzeConversation(
   store: AppStore,
   config: CorvexConfig,
   conversation: Conversation,
-): Promise<ContextAbRow> {
+): Promise<ContextReportRow> {
   const messages = historyMessages(store, conversation);
   const tokens = historyTokens(messages);
-  const ratio = Math.max(0.5, Math.min(0.95, (config.agent.compactionTriggerPercent ?? 85) / 100));
-  const hardCap = config.agent.contextWindow - config.agent.maxOutputTokens - 1_024;
-  const baseThreshold = Math.max(
-    1_024,
-    Math.min(Math.floor(config.agent.contextWindow * ratio), hardCap),
-  );
-  const baselineTokens = historyTokens(messages.slice(0, Math.max(0, messages.length - 2)));
-  const growth = Math.max(0, tokens - baselineTokens);
-
   const engine = new AcpContextEngine({
     conversationId: conversation.id,
     model: config.agent.model,
     contextWindow: config.agent.contextWindow,
-    compactionTriggerPercent: config.agent.compactionTriggerPercent,
   });
-  const acp = await engine.analyze(messages, tokens);
+  const analysis = await engine.analyze(messages, tokens);
 
   return {
     conversationId: conversation.id,
     title: conversation.title,
     turns: conversation.turnCount,
     tokens,
-    corvex: { threshold: baseThreshold, growth, wouldCompact: tokens >= baseThreshold },
-    acp,
+    ...analysis,
   };
 }
 
-/** 把对比结果渲染成 Markdown 报告。 */
-export function renderContextAbReport(rows: readonly ContextAbRow[]): string {
+/** 把报告结果渲染成 Markdown 表格。 */
+export function renderContextReport(rows: readonly ContextReportRow[]): string {
   const lines = [
-    "# Context engine A/B",
+    "# Context governance report",
     "",
     `- conversations: ${rows.length}`,
-    `- corvex would compact: ${rows.filter((row) => row.corvex.wouldCompact).length}`,
-    `- acp would nudge: ${rows.filter((row) => row.acp.shouldInject).length}`,
+    `- would nudge: ${rows.filter((row) => row.shouldInject).length}`,
     "",
-    "| conversation | turns | tokens | corvex threshold | corvex compact? | acp usage | acp nudge? | compressible | blocks |",
-    "|---|---:|---:|---:|:---:|---:|:---:|---:|---:|",
+    "| conversation | turns | tokens | context usage | nudge? | compressible | active blocks |",
+    "|---|---:|---:|---:|:---:|---:|---:|",
   ];
   for (const row of rows) {
     lines.push(
-      `| ${row.title || row.conversationId.slice(0, 8)} | ${row.turns} | ${row.tokens} | ${row.corvex.threshold} | ${row.corvex.wouldCompact ? "yes" : "no"} | ${row.acp.contextUsage.toFixed(3)} | ${row.acp.shouldInject ? "yes" : "no"} | ${row.acp.compressibleTokens} | ${row.acp.activeBlocks} |`,
+      `| ${row.title || row.conversationId.slice(0, 8)} | ${row.turns} | ${row.tokens} | ${row.contextUsage.toFixed(3)} | ${row.shouldInject ? "yes" : "no"} | ${row.compressibleTokens} | ${row.activeBlocks} |`,
     );
   }
   return `${lines.join("\n")}\n`;

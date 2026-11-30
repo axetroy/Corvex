@@ -9,9 +9,6 @@ import { normalizeAllowedOrigin, parseSubmoduleHostTokens } from "../git/submodu
 
 export type { ResponseLanguage };
 
-/** 上下文治理引擎：默认使用 Corvex 内置压缩，acp-kernel 为实验性替代。 */
-export type ContextEngine = "corvex" | "acp-kernel";
-
 export interface CorvexConfig {
   server: {
     listen: string;
@@ -126,12 +123,6 @@ export interface CorvexConfig {
     compactionReserveTokens: number;
     /** SDK 压缩后保留的最近 token 数。 */
     compactionKeepRecentTokens: number;
-    /** 主动压缩触发点，占上下文窗口的百分比。 */
-    compactionTriggerPercent?: number;
-    /** 是否按每轮 token 增长动态调整主动压缩阈值。 */
-    compactionDynamicThreshold: boolean;
-    /** 上下文治理引擎：默认 acp-kernel，corvex 仅保留 SDK 近窗口压缩作为回退。 */
-    contextEngine: ContextEngine;
     /** 是否启用跨轮滚动摘要，把被裁剪的历史压缩成持久化摘要。 */
     summaryEnabled: boolean;
     /** 是否在回复末尾附带下一步建议块，并在界面渲染可点击 chip。 */
@@ -249,9 +240,6 @@ const defaults: CorvexConfig = {
     // 0 表示完全由窗口与工具预算推导；固定 16K 会让 32K 窗口在 50% 就压缩。
     compactionReserveTokens: 0,
     compactionKeepRecentTokens: 20_000,
-    compactionTriggerPercent: 85,
-    compactionDynamicThreshold: true,
-    contextEngine: "acp-kernel",
     summaryEnabled: true,
     followupsEnabled: true,
     followupsCount: 3,
@@ -312,14 +300,6 @@ function responseLanguage(value: unknown, fallback: ResponseLanguage): ResponseL
     throw new Error('agent.response_language must be "en" or "zh-CN"');
   }
   return language;
-}
-
-function contextEngine(value: unknown, fallback: ContextEngine): ContextEngine {
-  const engine = string(value, fallback);
-  if (engine !== "corvex" && engine !== "acp-kernel") {
-    throw new Error('agent.context_engine must be "corvex" or "acp-kernel"');
-  }
-  return engine;
 }
 
 function number(value: unknown, fallback: number): number {
@@ -547,9 +527,6 @@ function parseConfig(raw: unknown): CorvexConfig {
       turnToolResultBytes: number(agent.turn_tool_result_bytes, defaults.agent.turnToolResultBytes),
       compactionReserveTokens: number(agent.compaction_reserve_tokens, defaults.agent.compactionReserveTokens),
       compactionKeepRecentTokens: number(agent.compaction_keep_recent_tokens, defaults.agent.compactionKeepRecentTokens),
-      compactionTriggerPercent: number(agent.compaction_trigger_percent, defaults.agent.compactionTriggerPercent ?? 85),
-      compactionDynamicThreshold: boolean(agent.compaction_dynamic_threshold, defaults.agent.compactionDynamicThreshold),
-      contextEngine: contextEngine(agent.context_engine, defaults.agent.contextEngine),
       summaryEnabled: boolean(agent.summary_enabled, defaults.agent.summaryEnabled),
       followupsEnabled: boolean(agent.followups_enabled, defaults.agent.followupsEnabled),
       followupsCount: number(agent.followups_count, defaults.agent.followupsCount),

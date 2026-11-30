@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { initializeConfig, loadConfig, type ConfigRole } from "./config/config.js";
-import { analyzeConversation, renderContextAbReport } from "./app/context-ab.js";
+import { analyzeConversation, renderContextReport } from "./app/context-report.js";
 import { applyRuntimeSettingRows } from "./config/settings.js";
 import { CorvexServer } from "./app/server.js";
 import { AppStore } from "./store.js";
@@ -156,8 +156,8 @@ async function runStorageCleanup(args: string[]): Promise<void> {
   }
 }
 
-/** 离线对比两套上下文引擎的判定；不调用模型，也不改写任何会话。 */
-async function runContextAb(args: string[]): Promise<void> {
+/** 离线生成上下文治理报告；不调用模型，也不改写任何会话。 */
+async function runContextReport(args: string[]): Promise<void> {
   let configPath = "configs/config.yaml";
   let limit = 20;
   let minTurns = 10;
@@ -181,7 +181,7 @@ async function runContextAb(args: string[]): Promise<void> {
       if (!value) throw new Error("--output requires a path");
       output = value;
     } else {
-      throw new Error(`unknown context-ab argument: ${arg}`);
+      throw new Error(`unknown context-report argument: ${arg}`);
     }
   }
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("--limit must be 1-100");
@@ -194,7 +194,7 @@ async function runContextAb(args: string[]): Promise<void> {
       const conversation = store.getConversation(item.id);
       if (conversation) rows.push(await analyzeConversation(store, config, conversation));
     }
-    const report = renderContextAbReport(rows);
+    const report = renderContextReport(rows);
     if (output) await writeFile(output, report, "utf8");
     else process.stdout.write(report);
   } finally {
@@ -204,8 +204,8 @@ async function runContextAb(args: string[]): Promise<void> {
 
 async function run(): Promise<void> {
   const args = loadEnvironmentFile(process.argv.slice(2));
-  if (args[0] === "context-ab") {
-    await runContextAb(args.slice(1));
+  if (args[0] === "context-report") {
+    await runContextReport(args.slice(1));
     return;
   }
   if (args[0] === "init") {

@@ -4207,16 +4207,18 @@ export class AppStore {
       // 旧的控制台 Basic 凭据不再使用。
       this.db.exec("DELETE FROM runtime_settings WHERE key IN ('operations_username','operations_password')");
     }
-    // 旧版微压缩按消息下标去重，把每次请求的重复裁剪都累计进指标，需要清掉失真值重新计数。
-    const microcompactMetricReset = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:reset-microcompact-metrics'")
+    // 旧压缩引擎的设置键已彻底移除，清掉数据库中残留的覆盖值。
+    const legacyContextSettingsMigration = this.db
+      .prepare("SELECT value FROM runtime_settings WHERE key='schema:drop-legacy-context-settings'")
       .get() as { value: string } | undefined;
-    if (!microcompactMetricReset) {
-      this.db.exec("DELETE FROM context_metrics WHERE key IN ('microcompact','microcompact_chars')");
+    if (!legacyContextSettingsMigration) {
+      this.db.exec(
+        "DELETE FROM runtime_settings WHERE key IN ('context_engine','compaction_trigger_percent','compaction_dynamic_threshold')",
+      );
       const now = new Date().toISOString();
       this.db
         .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:reset-microcompact-metrics", now, now, "migration");
+        .run("schema:drop-legacy-context-settings", now, now, "migration");
     }
     // 自适应阈值已移除，旧的增长样本表不再被读写；一次性删掉遗留数据。
     const samplesTableMigration = this.db

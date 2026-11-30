@@ -32,18 +32,17 @@ describe("conversation notice merging", () => {
     expect(source).not.toContain("String(summary.tools)");
   });
 
-  it("shares one segment for all microcompact notices", () => {
-    expect(contextSegmentKey("microcompact-a,b")).toBe("microcompact");
+  it("keys context notices by id", () => {
     expect(contextSegmentKey("context.compact")).toBe("context-context.compact");
   });
 
-  it("keeps one entry with a repeat count instead of flooding the timeline", () => {
+  it("keeps one entry with a repeat count for updates from the same source", () => {
     const segments: Segment[] = [{ kind: "thinking", key: "thinking-0", text: "..." }];
-    mergeContextNotice(segments, "microcompact-a", "first", make);
-    mergeContextNotice(segments, "microcompact-b", "second", make);
-    mergeContextNotice(segments, "microcompact-c", "third", make);
+    mergeContextNotice(segments, "context.compact", "first", make);
+    mergeContextNotice(segments, "context.compact", "second", make);
+    mergeContextNotice(segments, "context.compact", "third", make);
     expect(segments).toHaveLength(2);
-    expect(segments[1]).toMatchObject({ key: "microcompact", text: "third", count: 3 });
+    expect(segments[1]).toMatchObject({ key: "context-context.compact", text: "third", count: 3 });
   });
 
   it("keeps unrelated context notices separate", () => {

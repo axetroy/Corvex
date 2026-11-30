@@ -1,6 +1,6 @@
 /**
  * acp-kernel 适配器：把 Pi 的 AgentMessage 映射到内核消息，调用内核做上下文治理，
- * 再把结果映射回 Pi 消息。默认不启用；由 `agent.context_engine` 选择。
+ * 再把结果映射回 Pi 消息。对话轮次默认启用；SDK 近窗口压缩仅作安全网。
  *
  * 内核不调用模型、不落盘；摘要由模型通过 compress 工具给出，状态由 AppStore 持久化。
  * 任何内核异常都 fail-open：返回原始消息，绝不因为实验性引擎让对话中断。
@@ -39,7 +39,6 @@ export interface AcpEngineOptions {
   conversationId: string;
   model: string;
   contextWindow: number;
-  compactionTriggerPercent?: number;
   persist?: AcpPersistPort;
   onNotice?: (text: string) => void;
 }
@@ -208,10 +207,7 @@ export class AcpContextEngine {
     this.conversationId = options.conversationId;
     this.model = options.model;
     this.contextWindow = options.contextWindow;
-    const percent = Math.max(0.5, Math.min(0.95, (options.compactionTriggerPercent ?? 85) / 100));
     this.config = defaultConfig(options.contextWindow);
-    this.config.nudge.maxContextLimitPct = percent;
-    this.config.nudge.emergencyThresholdPct = 0.95;
     this.persist = options.persist;
     this.onNotice = options.onNotice;
   }

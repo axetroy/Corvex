@@ -62,7 +62,6 @@ describe("transient context notices", () => {
       "project-guidance-0ab10175",
       "submodule-private-brand",
       "context-trim",
-      "microcompact-3",
     ]) {
       expect(isTransientContextNotice(id), id).toBe(false);
     }

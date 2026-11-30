@@ -196,7 +196,6 @@ export const settingGroups: readonly SettingGroup[] = [
     titleKey: "settingsGroupContext",
     hintKey: "settingsGroupContextHint",
     fields: [
-      { key: "context_engine", kind: "string", values: ["corvex", "acp-kernel"], labelKey: "settingsContextEngine", hintKey: "settingsContextEngineHint" },
       { key: "max_input_tokens", kind: "number", min: 0, max: 10_000_000, step: 1024, unit: "token", labelKey: "settingsMaxInputTokens", hintKey: "settingsMaxInputTokensHint" },
       { key: "auto_context_tune", kind: "boolean", labelKey: "settingsAutoContextTune", hintKey: "settingsAutoContextTuneHint" },
       { key: "agent_overflow_retry_attempts", kind: "number", min: 0, max: 3, step: 1, labelKey: "settingsOverflowRetryAttempts", hintKey: "settingsOverflowRetryAttemptsHint" },
@@ -204,8 +203,6 @@ export const settingGroups: readonly SettingGroup[] = [
       { key: "turn_tool_result_bytes", kind: "number", min: 0, max: 64 << 20, step: 1024, unit: "byte", labelKey: "settingsTurnToolResultBytes", hintKey: "settingsTurnToolResultBytesHint" },
       { key: "compaction_reserve_tokens", kind: "number", min: 0, max: 10_000_000, step: 1000, unit: "token", labelKey: "settingsCompactionReserveTokens", hintKey: "settingsCompactionReserveTokensHint" },
       { key: "compaction_keep_recent_tokens", kind: "number", min: 0, max: 10_000_000, step: 1000, unit: "token", labelKey: "settingsCompactionKeepRecentTokens", hintKey: "settingsCompactionKeepRecentTokensHint" },
-      { key: "compaction_trigger_percent", kind: "number", min: 50, max: 95, step: 5, unit: "%", labelKey: "settingsCompactionTriggerPercent", hintKey: "settingsCompactionTriggerPercentHint" },
-      { key: "compaction_dynamic_threshold", kind: "boolean", labelKey: "settingsCompactionDynamicThreshold", hintKey: "settingsCompactionDynamicThresholdHint" },
       { key: "summary_enabled", kind: "boolean", labelKey: "settingsSummaryEnabled", hintKey: "settingsSummaryEnabledHint" },
       { key: "daily_token_budget", kind: "number", min: 0, max: 1_000_000_000, step: 100_000, unit: "token", labelKey: "settingsDailyTokenBudget", hintKey: "settingsDailyTokenBudgetHint" },
       { key: "context_inspect_enabled", kind: "boolean", labelKey: "settingsContextInspectEnabled", hintKey: "settingsContextInspectEnabledHint" },

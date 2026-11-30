@@ -216,10 +216,10 @@ describe("AppStore", () => {
     store = await AppStore.open(join(directory, "state.db"));
     store.recordContextMetric("compaction", 1);
     store.recordContextMetric("compaction", 1);
-    store.recordContextMetric("microcompact_chars", 4200);
+    store.recordContextMetric("token_count_real", 4200);
     expect(store.contextMetrics()).toEqual(expect.arrayContaining([
       { key: "compaction", value: 2 },
-      { key: "microcompact_chars", value: 4200 },
+      { key: "token_count_real", value: 4200 },
     ]));
   });
 

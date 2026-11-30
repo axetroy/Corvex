@@ -712,18 +712,10 @@ export class PiAgent {
       config.agent.compactionKeepRecentTokens,
       compactionReserveTokens,
     );
-    // SDK 自身的阈值放到接近窗口，只保留溢出压缩；主动压缩由下面的真实 token 计数在
-    // 更早、可控的点触发，避免原始会话里的工具结果把 SDK 估算顶到 62.5% 就压缩。
+    // SDK 自身的阈值放到接近窗口，只保留溢出压缩；主动折叠统一由 ACP 引擎负责。
     const sdkReserveTokens = Math.min(compactionReserveTokens, 1_024);
-    const selfCompactRatio = Math.max(0.5, Math.min(0.95, (config.agent.compactionTriggerPercent ?? 85) / 100));
     const compactionHardCap = config.agent.contextWindow - config.agent.maxOutputTokens - 1_024;
-    const selfCompactThreshold = Math.max(
-      1_024,
-      Math.min(
-        Math.floor(config.agent.contextWindow * selfCompactRatio),
-        compactionHardCap,
-      ),
-    );
+    const selfCompactThreshold = Math.max(1_024, compactionHardCap);
 
     /** 把上下文治理提示推给 UI；回调异常只记日志，不能影响模型循环。 */
     const emitContextStream = (context: ConversationStreamContext) => {
@@ -755,15 +747,13 @@ export class PiAgent {
     const tokenCounter = createProviderTokenCounter(config.agent.baseUrl);
     let acpLastSummary: string | undefined;
     let appendAcpCompaction: ((summary: string, tokens: number) => void) | undefined;
-    // ACP 内核是实验性的可选引擎：只在显式选择且知道 conversationId 时接管主动压缩。
-    // 无论是否启用，都保留 SDK/自触发压缩作为安全网，避免内核失败导致超窗。
+    // 主动折叠统一由 ACP 内核负责；SDK 近窗口压缩仍是安全网。
     // 子代理与父轮次共享 conversationId，避免两个引擎并发覆盖同一份状态。
-    const acpEngine = config.agent.contextEngine === "acp-kernel" && request.conversationId && !request.subagent
+    const acpEngine = request.conversationId && !request.subagent
       ? new AcpContextEngine({
         conversationId: request.conversationId,
         model: config.agent.model,
         contextWindow: config.agent.contextWindow,
-        compactionTriggerPercent: config.agent.compactionTriggerPercent,
         persist: this.store ? {
           load: (id, model, window) => this.store!.getAcpState(id, model, window),
           save: (id, state, contentStore, model, window, report) =>
@@ -1208,6 +1198,7 @@ export class PiAgent {
         } catch (error) {
           console.warn("ACP token count failed; using estimate", { error: errorMessage(error) });
         }
+        this.store?.recordContextMetric(counted === undefined ? "token_count_fallback" : "token_count_real", 1);
         const tokens = counted ?? estimateTokens(historyText);
         const hasState = this.store?.getAcpState(request.conversationId!, config.agent.model, config.agent.contextWindow) !== undefined;
         // 派生会话没有压缩状态：先按复制来的历史重建块与 ref，再做本轮管线。
@@ -1229,18 +1220,11 @@ export class PiAgent {
       } catch (error) {
         console.warn("ACP token count failed; using estimate", { error: errorMessage(error) });
       }
+      this.store?.recordContextMetric(counted === undefined ? "token_count_fallback" : "token_count_real", 1);
       const tokens = counted ?? estimateTokens(text);
       const hasState = this.store?.getAcpState(request.conversationId!, config.agent.model, config.agent.contextWindow) !== undefined;
       if (!hasState) await acpEngine.rebuild(entries, tokens);
       await acpEngine.transform(entries, tokens);
-    }
-    // 记录一次真实 token 计数供运维指标使用；压缩时机交给 ACP 引擎与 SDK 近窗口兜底。
-    if (config.agent.compactionDynamicThreshold) {
-      const baselineText = messagesToText((session.sessionManager as unknown as {
-        buildSessionProjection(): { messages: unknown[] };
-      }).buildSessionProjection().messages);
-      const countedBaseline = await tokenCounter.count(baselineText, signal);
-      this.store?.recordContextMetric(countedBaseline === undefined ? "token_count_fallback" : "token_count_real", 1);
     }
     const activeTools = new Map<string, { traceId: number; startedAt: number }>();
     let modelCallCount = 0;

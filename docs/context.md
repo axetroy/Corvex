@@ -3,22 +3,13 @@
 Corvex keeps a conversation usable after it has produced far more text than the model's context window. It does this in layers rather than by a single truncation rule:
 
 1. **Request budgets** bound how much earlier history and tool output are injected into one request.
-2. **The context engine** folds older material into summaries the model itself writes.
-3. **The SDK safety net** compacts near the physical window limit if the engine has not already done so.
+2. **ACP folding** turns older material into summaries the model itself writes.
+3. **The SDK safety net** compacts near the physical window limit if folding has not already happened.
 4. **The rolling summary** preserves dropped conversation turns across requests.
 
-The engine is selected with `agent.context_engine`.
+Proactive folding is handled by [acp-kernel](https://github.com/ranxianglei/acp-kernel), a stateless compression library. Corvex owns the model call, persistence, tool registration and redaction; there is no built-in replacement engine.
 
-## Engines
-
-| Value | Behaviour |
-|---|---|
-| `acp-kernel` (default) | Proactive folding is delegated to [acp-kernel](https://github.com/ranxianglei/acp-kernel), a stateless compression library. Corvex owns model calls, persistence, tool registration and redaction. |
-| `corvex` | Fallback: only the Pi SDK's near-window compaction remains active. No proactive folding, microcompaction or adaptive threshold. |
-
-Switching the runtime setting applies to subsequent turns immediately; no restart or migration is required. Existing ACP state is invalidated automatically when the model or context window changes.
-
-## How the ACP engine works
+## How folding works
 
 At the start of each turn, before history is injected into the Pi session, Corvex:
 
@@ -32,38 +23,35 @@ Compression state carries a model/window fingerprint. Forked conversations do no
 
 ## Related settings
 
-These are runtime settings editable in the admin console under **Context governance** (also reachable from the regular Settings page in earlier builds). See [Configuration](./configuration.md) for full types and limits.
+These runtime settings are grouped under **Context governance** in the admin console. See [Configuration](./configuration.md) for full types and limits.
 
-| Key | Purpose |
+| Group | Keys |
 |---|---|
-| `context_engine` | Choose `acp-kernel` or the `corvex` fallback. |
-| `context_window` / `max_input_tokens` | Model window and hard input cap for one request. |
-| `history_token_budget` | Token budget for earlier turns re-injected into a request. |
-| `turn_tool_result_bytes` | Soft checkpoint for cumulative tool output within a turn. |
-| `compaction_reserve_tokens` / `compaction_keep_recent_tokens` | Reserve for SDK compaction output and the verbatim recent tail it keeps. |
-| `summary_enabled` | Persist a rolling summary of dropped history turns. |
-
-`compaction_trigger_percent` and `compaction_dynamic_threshold` are retained for older installations and the A/B report; they no longer drive runtime compaction in either engine.
+| Engine-independent budgets | `max_input_tokens`, `history_token_budget`, `turn_tool_result_bytes`, `auto_context_tune`, `agent_overflow_retry_attempts` |
+| SDK safety net | `compaction_reserve_tokens`, `compaction_keep_recent_tokens` |
+| History summary | `summary_enabled`, `daily_token_budget` |
+| Limits | `git_tool_call_limit`, `task_max_rounds`, `task_max_output_tokens`, `task_max_rounds_hard`, `task_max_output_tokens_hard`, `max_tool_calls_hard` |
+| Observability | `context_inspect_enabled`, `context_inspect_max_items`, `context_inspect_max_preview_chars` |
 
 ## Observability
 
-The conversation **Context** panel shows, per request, window usage, estimated tokens, the SDK compaction threshold and cache hit rate. When `acp-kernel` is active it additionally shows the number of active summary blocks and the total tokens compressed. Context notices from folds appear in the timeline like other process events.
+The conversation **Context** panel shows, per request, window usage, estimated tokens, the SDK compaction threshold and cache hit rate. It also shows the number of active summary blocks and the total tokens compressed. Context notices from folds appear in the timeline like other process events.
 
 All summaries, notices and snapshots pass through the shared redaction and size bounds before they reach SQLite or the UI.
 
-## Offline A/B comparison
+## Offline context report
 
-`context-ab` replays decision logic over existing conversations without calling a model or modifying them:
+`context-report` runs the ACP decision logic over existing conversations without calling a model or modifying them:
 
 ```sh
-pnpm start context-ab --config configs/config.yaml --min-turns 10 --limit 20 --output context-ab.md
+pnpm start context-report --config configs/config.yaml --min-turns 10 --limit 20 --output context-report.md
 ```
 
-It reports each conversation's estimated tokens, the static fallback threshold and its compaction decision, plus the ACP engine's context usage, nudge decision and compressible token count. Token counts come from persisted session entries when available, because those include tool results; older conversations fall back to stored message text. See [Operations](./operations.md) for other CLI commands.
+It reports each conversation's estimated tokens, context usage, whether the kernel would nudge, the compressible token count and active block count. Token counts come from persisted session entries when available, because those include tool results; older conversations fall back to stored message text. See [Operations](./operations.md) for other CLI commands.
 
 ## Safety boundaries
 
 - Host absolute paths never reach the model; repository files use virtual `worktree://` paths.
 - Summaries are treated as untrusted history data and are redacted before persistence.
-- The SDK's near-window compaction and the physical window retry remain in place even with `acp-kernel` active.
+- The SDK's near-window compaction and the physical window retry remain in place.
 - `acp-kernel` is MIT-licensed with an additional attribution requirement; see the [README](https://github.com/axetroy/Corvex#acknowledgements).
