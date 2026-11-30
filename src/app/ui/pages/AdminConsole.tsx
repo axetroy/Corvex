@@ -26,8 +26,9 @@ interface Props {
   onRefresh: () => void;
 }
 
-const sections: { key: SettingsSection; labelKey: "settingsTabBasic" | "settingsTabModel" | "settingsTabGitLab" | "settingsTabWorkflow" | "settingsTabSearch" | "settingsTabStorage" | "settingsTabSkills" | "settingsTabAdvanced" }[] = [
+const sections: { key: SettingsSection; labelKey: "settingsTabBasic" | "settingsTabModel" | "settingsTabGitLab" | "settingsTabWorkflow" | "settingsTabSearch" | "settingsTabStorage" | "settingsTabSkills" | "settingsTabAdvanced" | "settingsTabContext" }[] = [
   { key: "basic", labelKey: "settingsTabBasic" },
+  { key: "context", labelKey: "settingsTabContext" },
   { key: "model", labelKey: "settingsTabModel" },
   { key: "gitlab", labelKey: "settingsTabGitLab" },
   { key: "workflow", labelKey: "settingsTabWorkflow" },

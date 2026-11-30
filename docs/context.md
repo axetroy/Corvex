@@ -32,7 +32,7 @@ Compression state carries a model/window fingerprint. Forked conversations do no
 
 ## Related settings
 
-These are runtime settings editable in the console **Settings** page. See [Configuration](./configuration.md) for full types and limits.
+These are runtime settings editable in the admin console under **Context governance** (also reachable from the regular Settings page in earlier builds). See [Configuration](./configuration.md) for full types and limits.
 
 | Key | Purpose |
 |---|---|

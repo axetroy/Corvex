@@ -36,7 +36,7 @@ function formatFieldValue(field: SettingField, value: SettingValue): string {
   return value.toLocaleString("en-US");
 }
 
-export type SettingsSection = "basic" | "model" | "gitlab" | "workflow" | "search" | "storage" | "skills" | "advanced";
+export type SettingsSection = "basic" | "model" | "gitlab" | "workflow" | "search" | "storage" | "skills" | "advanced" | "context";
 
 /** 每个设置分组用侧栏同名标签作为页头标题，避免六个页面都显示「Agent 设置」。 */
 const sectionTitleKeys: Record<SettingsSection, CopyTextKey> = {
@@ -48,6 +48,7 @@ const sectionTitleKeys: Record<SettingsSection, CopyTextKey> = {
   storage: "settingsTabStorage",
   skills: "settingsTabSkills",
   advanced: "settingsTabAdvanced",
+  context: "settingsTabContext",
 };
 
 /** 页头描述复用对应设置分组的说明，避免所有页面都显示同一段上下文预算文案。 */
@@ -60,18 +61,20 @@ const sectionDescriptionKeys: Record<SettingsSection, CopyTextKey> = {
   storage: "settingsGroupStorageHint",
   skills: "skillManagerHint",
   advanced: "settingsGroupAdvancedHint",
+  context: "settingsGroupContextHint",
 };
 
 /** 每个设置分区实际渲染的字段分组；校验只对当前可见字段生效，避免其他分区的隐藏字段禁用保存按钮。 */
 export const sectionGroups: Record<SettingsSection, readonly string[]> = {
   basic: ["settingsGroupBudget"],
-  model: ["settingsGroupModel", "settingsGroupQuota"],
+  model: ["settingsGroupModel"],
   gitlab: ["settingsGroupGitLab"],
   workflow: ["settingsGroupTools"],
   search: ["settingsGroupSearch"],
   storage: ["settingsGroupStorage"],
   skills: [],
   advanced: ["settingsGroupRuntime", "settingsGroupAdvanced"],
+  context: ["settingsGroupContext"],
 };
 
 interface Props {
@@ -381,7 +384,6 @@ export function SettingsPage({ copy, locale, section = "basic", onUpdated, onRef
           <ModelManager copy={copy} onChanged={() => setSettingsToken((value) => value + 1)} />
           {derivedPanel}
           {renderGroup("settingsGroupModel")}
-          {renderGroup("settingsGroupQuota")}
         </>
       ) : null}
       {section === "gitlab" ? renderGroup("settingsGroupGitLab") : null}
@@ -404,6 +406,12 @@ export function SettingsPage({ copy, locale, section = "basic", onUpdated, onRef
             locale={locale}
             retentionDays={Number(data.effective.storage_retention_days ?? 30)}
           />
+        </>
+      ) : null}
+      {section === "context" ? (
+        <>
+          {derivedPanel}
+          {renderGroup("settingsGroupContext")}
         </>
       ) : null}
       {section === "skills" ? <SkillManager copy={copy} scope="global" /> : null}
