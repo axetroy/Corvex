@@ -35,7 +35,9 @@ type ProcessSegment = ThinkingSegment | ToolSegment;
 type FlowItem =
   | { type: "text"; segment: TextSegment }
   | { type: "process"; key: string; segments: ProcessSegment[] }
-  | { type: "single"; segment: SingleSegment };
+  | { type: "single"; segment: SingleSegment }
+  /** 子代理卡片等过程附属块，始终排在最终回答之前。 */
+  | { type: "before-final"; key: string; node: ReactNode };
 
 /** 会修改文件的工具，过程摘要里归到「编辑」。 */
 const editToolNames = new Set(["edit_file", "write_file", "delete_file", "move_file", "copy_file"]);
@@ -272,6 +274,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   turnId,
   finalText,
   renderAssistantText,
+  beforeFinal,
 }: {
   segments: readonly ConversationTimelineSegment[];
   active: boolean;
@@ -284,6 +287,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   finalText?: string;
   /** 助手正文的渲染器；由对话页注入 markdown 组件，避免本组件依赖浏览器专用包。 */
   renderAssistantText?: (text: string) => ReactNode;
+  /** 插在最终回答前的附加块（子代理卡片）；不存在时不渲染。 */
+  beforeFinal?: ReactNode;
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const items = useMemo<FlowItem[]>(() => {
@@ -307,6 +312,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
       }
     });
     flushProcess();
+    // 子代理卡片属于过程附属信息，排在思考/工具之后、最终回答之前。
+    if (beforeFinal) result.push({ type: "before-final", key: "before-final", node: beforeFinal });
     // 最终回答与中间回复同构渲染；已出现在过程里的相同正文不重复输出。
     const answer = normalizeAssistantText(finalText ?? "");
     if (answer) {
@@ -319,12 +326,15 @@ export const ConversationTimeline = memo(function ConversationTimeline({
       }
     }
     return result;
-  }, [segments, finalText]);
+  }, [segments, finalText, beforeFinal]);
 
   if (items.length === 0) return null;
   return (
     <div className={`conversation-flow${active ? " is-active" : ""}`}>
       {items.map((item) => {
+        if (item.type === "before-final") {
+          return <div className="conversation-before-final" key={item.key}>{item.node}</div>;
+        }
         if (item.type === "text") {
           const isFinal = item.segment.key === "final-answer";
           return (

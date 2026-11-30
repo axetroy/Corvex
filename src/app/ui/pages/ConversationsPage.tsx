@@ -159,6 +159,12 @@ function SubagentCard({
   const [busy, setBusy] = useState<"steer" | "stop" | null>(null);
   const [notice, setNotice] = useState("");
   const running = item.status === "running";
+  // 运行中默认展开实时过程；结束后自动收起，用户可再手动展开查看完整输出。
+  const [open, setOpen] = useState(running);
+  useEffect(() => {
+    if (!running) setOpen(false);
+  }, [running]);
+  const hasDetail = Boolean((item.steps && item.steps.length > 0) || item.result || item.error);
   const stop = async () => {
     if (!onCancel || busy) return;
     setBusy("stop");
@@ -187,13 +193,23 @@ function SubagentCard({
     }
   };
   return (
-    <div className={`conversation-subagent is-${item.status}`}>
+    <div className={`conversation-subagent is-${item.status}${open ? " is-open" : ""}`}>
       <div className="conversation-subagent-head">
         <span className="conversation-subagent-role">{item.name}</span>
         <span className="conversation-subagent-status">{subagentStatusLabel(item.status, copy)}</span>
         {item.durationMs !== undefined
           ? <span className="conversation-subagent-elapsed">{Math.floor(item.durationMs / 1_000)}s</span>
           : null}
+        {hasDetail ? (
+          <button
+            type="button"
+            className="conversation-subagent-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? copy.conversationMessageCollapse : copy.conversationMessageExpand}
+          </button>
+        ) : null}
         {running && onCancel ? (
           <button
             type="button"
@@ -207,22 +223,26 @@ function SubagentCard({
         ) : null}
       </div>
       <div className="conversation-subagent-task">{item.task}</div>
-      {item.steps && item.steps.length > 0 ? (
-        <div className="conversation-subagent-steps" aria-label={copy.subagentActivityLabel}>
-          {item.steps.map((step) => (
-            <div className={`conversation-subagent-step is-${step.kind}${step.status ? ` is-${step.status}` : ""}`} key={step.id}>
-              <span className="conversation-subagent-step-kind">
-                {step.kind === "steer" ? copy.subagentSteer : step.kind === "tool" ? copy.subagentStepTool : copy.subagentStepText}
-              </span>
-              <span className="conversation-subagent-step-text">{step.text}</span>
+      {open && hasDetail ? (
+        <div className="conversation-subagent-detail">
+          {item.steps && item.steps.length > 0 ? (
+            <div className="conversation-subagent-steps" aria-label={copy.subagentActivityLabel}>
+              {item.steps.map((step) => (
+                <div className={`conversation-subagent-step is-${step.kind}${step.status ? ` is-${step.status}` : ""}`} key={step.id}>
+                  <span className="conversation-subagent-step-kind">
+                    {step.kind === "steer" ? copy.subagentSteer : step.kind === "tool" ? copy.subagentStepTool : copy.subagentStepText}
+                  </span>
+                  <span className="conversation-subagent-step-text">{step.text}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          ) : running ? <div className="conversation-subagent-empty">{copy.subagentNoActivity}</div> : null}
+          {item.result ? <div className="conversation-subagent-result">{item.result}</div> : null}
+          {item.error && item.status !== "cancelled"
+            ? <div className="conversation-subagent-error">{item.error}</div>
+            : null}
         </div>
-      ) : running ? <div className="conversation-subagent-empty">{copy.subagentNoActivity}</div> : null}
-      {item.result ? <div className="conversation-subagent-result">{item.result}</div> : null}
-      {item.error && item.status !== "cancelled"
-        ? <div className="conversation-subagent-error">{item.error}</div>
-        : null}
+      ) : null}
       {running && onSteer ? (
         <div className="conversation-subagent-steer">
           <input
@@ -380,6 +400,19 @@ function MessageContent({
         turnId={message.turnId ?? undefined}
         finalText={message.content}
         renderAssistantText={renderAssistantText}
+        beforeFinal={subagents && subagents.length > 0 ? (
+          <div className="conversation-subagents">
+            {subagents.map((item) => (
+              <SubagentCard
+                item={item}
+                copy={copy}
+                key={item.id}
+                onSteer={onSubagentSteer}
+                onCancel={onSubagentCancel}
+              />
+            ))}
+          </div>
+        ) : undefined}
       />
       {cards?.map((card, index) => (
         <ScheduledTaskCardView key={`${message.id}-card-${index}`} card={card} copy={copy} locale={locale} />
@@ -404,19 +437,6 @@ function MessageContent({
               ? `day cost ${Math.round(progress.dailyCostRemainingRatio * 100)}%`
               : "",
           ].filter(Boolean).join(" · ")}
-        </div>
-      ) : null}
-      {subagents && subagents.length > 0 ? (
-        <div className="conversation-subagents">
-          {subagents.map((item) => (
-            <SubagentCard
-              item={item}
-              copy={copy}
-              key={item.id}
-              onSteer={onSubagentSteer}
-              onCancel={onSubagentCancel}
-            />
-          ))}
         </div>
       ) : null}
       {settled ? (

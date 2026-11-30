@@ -983,6 +983,10 @@
   text-overflow: ellipsis;
 }
 
+.conversation-before-final {
+  margin: 6px 0 10px;
+}
+
 .conversation-subagents {
   display: flex;
   flex-direction: column;
@@ -1046,6 +1050,12 @@
 .conversation-subagent-error,
 .conversation-subagent-notice { color: var(--danger); }
 
+.conversation-subagent-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 .conversation-subagent-steps {
   display: flex;
   flex-direction: column;
@@ -1081,8 +1091,8 @@
 }
 
 .conversation-subagent-stop,
-.conversation-subagent-steer-send {
-  margin-left: auto;
+.conversation-subagent-steer-send,
+.conversation-subagent-toggle {
   padding: 2px 8px;
   border: 1px solid var(--border-soft);
   border-radius: 6px;
@@ -1091,6 +1101,8 @@
   font-size: 11px;
   cursor: pointer;
 }
+
+.conversation-subagent-toggle { margin-left: auto; }
 
 .conversation-subagent-stop:hover,
 .conversation-subagent-steer-send:hover { background: var(--bg-hover); color: var(--primary); }
