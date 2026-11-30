@@ -16,7 +16,13 @@ pnpm run build
 pnpm start -- --config configs/config.yaml server
 ```
 
-默认配置路径是 `configs/config.yaml`；可通过 `--config /path/to/config.yaml` 指定其他文件。启动前可用 `check-config --config ... [--for server|storage]` 校验配置。CLI 仅有 `init`、`check-config`、`server`、`backup` 和 `storage cleanup`；Webhook 事件及其 `events` 命令已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
+默认配置路径是 `configs/config.yaml`；可通过 `--config /path/to/config.yaml` 指定其他文件。启动前可用 `check-config --config ... [--for server|storage]` 校验配置。CLI 仅有 `init`、`check-config`、`server`、`backup`、`storage cleanup` 和 `context-ab`；`context-ab` 对已有会话离线对比两套上下文引擎的判定，不调用模型、也不改写会话：
+
+```sh
+pnpm start -- context-ab --config configs/config.yaml --min-turns 10 --limit 20 --output context-ab.md
+```
+
+报告是 Markdown 表格，逐会话列出估算 token、内置引擎的自适应阈值与压缩判定，以及 ACP 引擎的上下文占用、提示判定与可压缩 token 数，用于判断是否切换 `agent.context_engine`。Webhook 事件及其 `events` 命令已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
 ## Docker Compose
 

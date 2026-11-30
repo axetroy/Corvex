@@ -302,6 +302,37 @@ export class AcpContextEngine {
     ));
   }
 
+  /** 只跑判定管线、不改写消息也不落盘，供灰度对比工具使用。 */
+  async analyze(messages: readonly unknown[], tokenCount?: number): Promise<{
+    contextUsage: number;
+    shouldInject: boolean;
+    reason: string;
+    compressibleTokens: number;
+    activeBlocks: number;
+    tokensCompressed: number;
+  }> {
+    const mapped = toCoreMessages(messages);
+    return this.withState(() => {
+      const counted = tokenCount ?? estimateTokens(mapped.core.map((item) => item.text ?? "").join("\n"));
+      const result = this.core.processTurn({
+        messages: mapped.core,
+        state: this.state,
+        config: this.config,
+        tokenCount: counted,
+        renderTags: "none",
+      });
+      const decision = result.nudge;
+      return {
+        contextUsage: decision?.contextUsage ?? 0,
+        shouldInject: decision?.shouldInject ?? false,
+        reason: decision?.reason ?? "",
+        compressibleTokens: decision?.compressibleRanges.reduce((sum, range) => sum + range.tokens, 0) ?? 0,
+        activeBlocks: this.core.status(result.state, counted, this.config).activeBlocks,
+        tokensCompressed: result.state.stats.tokensCompressed,
+      };
+    });
+  }
+
   async decompress(blockId: string): Promise<string> {
     return this.withState(() => {
       const block = this.core.decompress(blockId, this.state);

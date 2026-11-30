@@ -1471,6 +1471,21 @@ export class AppStore {
     return { items: rows.map((row) => this.readConversationSummary(row as Record<string, unknown>)), total: numberColumn(count, "count") };
   }
 
+  /** 供灰度对比工具列出会话：不按 owner 过滤，按轮次数倒序取长会话。 */
+  listConversationsForAnalysis(limit = 20, minTurns = 1): Array<{ id: string; title: string; turnCount: number; updatedAt: string }> {
+    const rows = this.db.prepare(
+      `SELECT id, title, updated_at, turn_count FROM (
+         SELECT conversations.id, conversations.title, conversations.updated_at,
+           (SELECT COUNT(*) FROM conversation_turns
+            WHERE conversation_id=conversations.id AND role='assistant') AS turn_count
+         FROM conversations
+       ) WHERE turn_count >= ? ORDER BY turn_count DESC, updated_at DESC LIMIT ?`,
+    ).all(minTurns, limit) as { id: string; title: string; updated_at: string; turn_count: number }[];
+    return rows.map((row) => ({
+      id: row.id, title: row.title, turnCount: row.turn_count, updatedAt: row.updated_at,
+    }));
+  }
+
   getConversation(conversationId: string): Conversation | undefined {
     const row = this.db.prepare(
       `SELECT conversations.*,

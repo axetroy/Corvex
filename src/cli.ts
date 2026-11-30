@@ -1,4 +1,6 @@
+import { writeFile } from "node:fs/promises";
 import { initializeConfig, loadConfig, type ConfigRole } from "./config/config.js";
+import { analyzeConversation, renderContextAbReport } from "./app/context-ab.js";
 import { applyRuntimeSettingRows } from "./config/settings.js";
 import { CorvexServer } from "./app/server.js";
 import { AppStore } from "./store.js";
@@ -154,8 +156,58 @@ async function runStorageCleanup(args: string[]): Promise<void> {
   }
 }
 
+/** 离线对比两套上下文引擎的判定；不调用模型，也不改写任何会话。 */
+async function runContextAb(args: string[]): Promise<void> {
+  let configPath = "configs/config.yaml";
+  let limit = 20;
+  let minTurns = 10;
+  let output: string | undefined;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--config") {
+      const value = args[++index];
+      if (!value) throw new Error("--config requires a path");
+      configPath = value;
+    } else if (arg === "--limit") {
+      const value = args[++index];
+      if (!value) throw new Error("--limit requires a number");
+      limit = Number(value);
+    } else if (arg === "--min-turns") {
+      const value = args[++index];
+      if (!value) throw new Error("--min-turns requires a number");
+      minTurns = Number(value);
+    } else if (arg === "--output") {
+      const value = args[++index];
+      if (!value) throw new Error("--output requires a path");
+      output = value;
+    } else {
+      throw new Error(`unknown context-ab argument: ${arg}`);
+    }
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("--limit must be 1-100");
+  if (!Number.isSafeInteger(minTurns) || minTurns < 0) throw new Error("--min-turns must be >= 0");
+  const config = await loadConfig(configPath);
+  const store = await AppStore.open(config.storage.database);
+  try {
+    const rows = [];
+    for (const item of store.listConversationsForAnalysis(limit, minTurns)) {
+      const conversation = store.getConversation(item.id);
+      if (conversation) rows.push(await analyzeConversation(store, config, conversation));
+    }
+    const report = renderContextAbReport(rows);
+    if (output) await writeFile(output, report, "utf8");
+    else process.stdout.write(report);
+  } finally {
+    store.close();
+  }
+}
+
 async function run(): Promise<void> {
   const args = loadEnvironmentFile(process.argv.slice(2));
+  if (args[0] === "context-ab") {
+    await runContextAb(args.slice(1));
+    return;
+  }
   if (args[0] === "init") {
     const configPath = parseInitArgs(args.slice(1));
     await initializeConfig(configPath);

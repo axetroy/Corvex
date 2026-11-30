@@ -15,7 +15,13 @@ pnpm run build
 pnpm start -- --config configs/config.yaml server
 ```
 
-The default config path is `configs/config.yaml`; pass `--config /path/to/config.yaml` to use another file. `check-config` validates the file, `init` writes a template, and `backup` and `storage cleanup` are maintenance commands. There is no `events` command.
+The default config path is `configs/config.yaml`; pass `--config /path/to/config.yaml` to use another file. `check-config` validates the file, `init` writes a template, and `backup` and `storage cleanup` are maintenance commands. `context-ab` is an offline comparison of the two context engines on existing conversations; it does not call a model or modify conversations:
+
+```sh
+pnpm start -- context-ab --config configs/config.yaml --min-turns 10 --limit 20 --output context-ab.md
+```
+
+It prints a Markdown table with each conversation's estimated tokens, the built-in engine's adaptive threshold and compaction decision, and the ACP engine's context usage, nudge decision and compressible token count. Use it to decide whether to switch `agent.context_engine`. There is no `events` command.
 
 ## Docker Compose
 
