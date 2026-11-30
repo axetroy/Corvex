@@ -18,6 +18,7 @@ interface ControlTestView {
     note: (text: string) => void;
   }>;
   running: Map<string, { controller: AbortController }>;
+  subagentCounts: Map<string, number>;
 }
 
 describe("ConversationRunner subagent steer and cancel isolation", () => {
@@ -37,7 +38,10 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
     const config = {
       storage: { root: directory },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: {},
+      agent: {
+        subagentMaxConcurrent: 1, subagentMaxDepth: 1, subagentOutputChars: 8_000,
+        subagentResultChars: 1_500, subagentPatchChars: 16_000, subagentMaxSteps: 24,
+      },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const view = runner as unknown as ControlTestView;
@@ -89,5 +93,37 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
     view.running.delete("turn-1");
     expect(await runner.steerSubagent("turn-1", "run-a", "late")).toBe("unavailable");
     expect(runner.cancelSubagent("turn-1", "run-a")).toBe(false);
+  });
+
+  it("enforces the configured per-turn concurrency limit", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-subagent-limit-"));
+    store = await AppStore.open(join(directory, "state.db"));
+    const config = {
+      storage: { root: directory },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: {
+        subagentMaxConcurrent: 1, subagentMaxDepth: 1, subagentOutputChars: 8_000,
+        subagentResultChars: 1_500, subagentPatchChars: 16_000, subagentMaxSteps: 24,
+      },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const view = runner as unknown as ControlTestView;
+    // 另一轮已经占满额度时，本轮也应能启动自己的子代理。
+    view.subagentCounts.set("other-turn", 5);
+    view.subagentCounts.set("turn-3", 1);
+    const hooks = (runner as unknown as {
+      subagentHooks: (...args: unknown[]) => { spawn: (input: unknown) => Promise<string> };
+    }).subagentHooks(
+      { turnId: "turn-3", conversationId: "c1" },
+      { generate: () => { throw new Error("should not be called"); } },
+      { path: directory, projectId: 1, workspaceName: "ws", headSha: "a".repeat(40), submodules: [] },
+      new AbortController().signal, "zh-CN", {},
+    );
+    await expect(hooks.spawn({
+      definition: { name: "explore", description: "", systemPrompt: "", allowedTools: [] },
+      task: "inspect",
+      runId: "33333333-3333-4333-8333-333333333333",
+      depth: 1,
+    })).rejects.toThrow(/limit 1/);
   });
 });

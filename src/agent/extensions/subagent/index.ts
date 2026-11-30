@@ -84,6 +84,8 @@ export interface SubagentSpawnInput {
   definition: SubagentDefinition;
   task: string;
   runId: string;
+  /** 本次委派的深度；子代理据此决定还能不能再往下委派。 */
+  depth: number;
 }
 
 export interface SubagentHooks {
@@ -94,6 +96,10 @@ export interface SubagentHooks {
 export interface SubagentExtensionOptions {
   hooks?: SubagentHooks;
   depth: number;
+  /** 最大委派深度；由运行时配置提供。 */
+  maxDepth: number;
+  /** 回传给父模型的最终文本上限；由运行时配置提供。 */
+  outputChars: number;
 }
 
 /** 注册 spawn_subagent：全新上下文、前台同步、只回传最终文本。 */
@@ -114,7 +120,7 @@ export function createSubagentExtension(options: SubagentExtensionOptions): (pi:
         task: Type.String({ minLength: 1, maxLength: 12_000 }),
       }),
       execute: async (_toolCallId, params) => {
-        if (options.depth >= maxSubagentDepth) {
+        if (options.depth >= options.maxDepth) {
           return { content: [{ type: "text", text: "subagents cannot spawn further subagents" }], details: {} };
         }
         if (!options.hooks) {
@@ -126,8 +132,8 @@ export function createSubagentExtension(options: SubagentExtensionOptions): (pi:
         }
         const runId = randomUUID();
         try {
-          const result = await options.hooks.spawn({ definition, task: params.task, runId });
-          const bounded = redactSensitiveText(result).slice(0, maxSubagentOutputChars);
+          const result = await options.hooks.spawn({ definition, task: params.task, runId, depth: options.depth + 1 });
+          const bounded = redactSensitiveText(result).slice(0, options.outputChars);
           return { content: [{ type: "text", text: bounded || "(the subagent returned no report)" }], details: {} };
         } catch (error) {
           if (error instanceof SubagentStoppedError) {

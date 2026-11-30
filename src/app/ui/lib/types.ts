@@ -225,6 +225,12 @@ export const settingGroups: readonly SettingGroup[] = [
       { key: "agent_cost_per_million_input_usd", kind: "number", min: 0, max: 10_000, step: 0.1, labelKey: "settingsCostPerMillionInputUsd", hintKey: "settingsCostPerMillionInputUsdHint" },
       { key: "agent_cost_per_million_output_usd", kind: "number", min: 0, max: 10_000, step: 0.1, labelKey: "settingsCostPerMillionOutputUsd", hintKey: "settingsCostPerMillionOutputUsdHint" },
       { key: "agent_max_concurrent_turns", kind: "number", min: 0, max: 1_000, step: 1, labelKey: "settingsAgentMaxConcurrentTurns", hintKey: "settingsAgentMaxConcurrentTurnsHint" },
+      { key: "subagent_max_concurrent", kind: "number", min: 0, max: 100, step: 1, labelKey: "settingsSubagentMaxConcurrent", hintKey: "settingsSubagentMaxConcurrentHint" },
+      { key: "subagent_max_depth", kind: "number", min: 1, max: 5, step: 1, labelKey: "settingsSubagentMaxDepth", hintKey: "settingsSubagentMaxDepthHint" },
+      { key: "subagent_output_chars", kind: "number", min: 100, max: 200_000, step: 1_000, unit: "byte", labelKey: "settingsSubagentOutputChars", hintKey: "settingsSubagentOutputCharsHint" },
+      { key: "subagent_result_chars", kind: "number", min: 100, max: 50_000, step: 100, unit: "byte", labelKey: "settingsSubagentResultChars", hintKey: "settingsSubagentResultCharsHint" },
+      { key: "subagent_patch_chars", kind: "number", min: 100, max: 500_000, step: 1_000, unit: "byte", labelKey: "settingsSubagentPatchChars", hintKey: "settingsSubagentPatchCharsHint" },
+      { key: "subagent_max_steps", kind: "number", min: 1, max: 200, step: 1, labelKey: "settingsSubagentMaxSteps", hintKey: "settingsSubagentMaxStepsHint" },
     ],
   },
   {

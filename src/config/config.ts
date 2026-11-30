@@ -106,6 +106,18 @@ export interface CorvexConfig {
     costPerMillionOutputUsd: number;
     /** 进程内最大并发对话轮次；0 表示不限制。 */
     maxConcurrentTurns: number;
+    /** 同一轮次内最大并发子代理数；0 表示禁用子代理。 */
+    subagentMaxConcurrent: number;
+    /** 允许的最大委派深度；1 表示子代理不能再委派。 */
+    subagentMaxDepth: number;
+    /** 子代理回传给父轮的最终文本字符上限。 */
+    subagentOutputChars: number;
+    /** 子代理结果在 UI 卡片中展示的字符上限。 */
+    subagentResultChars: number;
+    /** 写入型子代理补丁回传的字符上限。 */
+    subagentPatchChars: number;
+    /** 子代理活动轨迹最多保留的条数。 */
+    subagentMaxSteps: number;
     /** 单任务模型调用轮次硬上限，达到后中止本轮；0 表示不限制。 */
     taskMaxRoundsHard?: number;
     /** 单任务输出 token 硬上限，达到后中止本轮；0 表示不限制。 */
@@ -244,6 +256,12 @@ const defaults: CorvexConfig = {
     costPerMillionInputUsd: 0,
     costPerMillionOutputUsd: 0,
     maxConcurrentTurns: 0,
+    subagentMaxConcurrent: 2,
+    subagentMaxDepth: 1,
+    subagentOutputChars: 8_000,
+    subagentResultChars: 1_500,
+    subagentPatchChars: 16_000,
+    subagentMaxSteps: 24,
     taskMaxRoundsHard: 0,
     taskMaxOutputTokensHard: 0,
     maxToolCallsHard: 0,
@@ -538,6 +556,12 @@ function parseConfig(raw: unknown): CorvexConfig {
       costPerMillionInputUsd: number(agent.cost_per_million_input_usd, defaults.agent.costPerMillionInputUsd),
       costPerMillionOutputUsd: number(agent.cost_per_million_output_usd, defaults.agent.costPerMillionOutputUsd),
       maxConcurrentTurns: number(agent.max_concurrent_turns, defaults.agent.maxConcurrentTurns),
+      subagentMaxConcurrent: number(agent.subagent_max_concurrent, defaults.agent.subagentMaxConcurrent),
+      subagentMaxDepth: number(agent.subagent_max_depth, defaults.agent.subagentMaxDepth),
+      subagentOutputChars: number(agent.subagent_output_chars, defaults.agent.subagentOutputChars),
+      subagentResultChars: number(agent.subagent_result_chars, defaults.agent.subagentResultChars),
+      subagentPatchChars: number(agent.subagent_patch_chars, defaults.agent.subagentPatchChars),
+      subagentMaxSteps: number(agent.subagent_max_steps, defaults.agent.subagentMaxSteps),
       taskMaxRoundsHard: number(agent.task_max_rounds_hard, defaults.agent.taskMaxRoundsHard ?? 0),
       taskMaxOutputTokensHard: number(agent.task_max_output_tokens_hard, defaults.agent.taskMaxOutputTokensHard ?? 0),
       maxToolCallsHard: number(agent.max_tool_calls_hard, defaults.agent.maxToolCallsHard ?? 0),

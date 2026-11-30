@@ -74,6 +74,8 @@ describe("read-only subagents", () => {
     } as unknown as ExtensionAPI;
     createSubagentExtension({
       depth: 0,
+      maxDepth: 1,
+      outputChars: 8_000,
       hooks: {
         definitions: () => builtinSubagents,
         spawn: async () => { throw new SubagentStoppedError(); },

@@ -105,6 +105,13 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   { key: "agent_cost_per_million_input_usd", section: "agent", field: "costPerMillionInputUsd", type: "number", min: 0, max: 10_000 },
   { key: "agent_cost_per_million_output_usd", section: "agent", field: "costPerMillionOutputUsd", type: "number", min: 0, max: 10_000 },
   { key: "agent_max_concurrent_turns", section: "agent", field: "maxConcurrentTurns", type: "number", min: 0, max: 1_000 },
+  // 子代理：并发按轮次限制，深度与输出预算决定委派的成本与嵌套上限。
+  { key: "subagent_max_concurrent", section: "agent", field: "subagentMaxConcurrent", type: "number", min: 0, max: 100 },
+  { key: "subagent_max_depth", section: "agent", field: "subagentMaxDepth", type: "number", min: 1, max: 5 },
+  { key: "subagent_output_chars", section: "agent", field: "subagentOutputChars", type: "number", min: 100, max: 200_000 },
+  { key: "subagent_result_chars", section: "agent", field: "subagentResultChars", type: "number", min: 100, max: 50_000 },
+  { key: "subagent_patch_chars", section: "agent", field: "subagentPatchChars", type: "number", min: 100, max: 500_000 },
+  { key: "subagent_max_steps", section: "agent", field: "subagentMaxSteps", type: "number", min: 1, max: 200 },
   { key: "max_tool_calls_hard", section: "agent", field: "maxToolCallsHard", type: "number", min: 0, max: 10_000 },
   // 运行时长：秒为界面单位，配置内部仍用毫秒。
   { key: "agent_request_timeout", section: "agent", field: "requestTimeout", type: "number", min: 1, max: 3_600, scale: 1_000 },

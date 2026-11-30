@@ -44,7 +44,7 @@ import { createProjectGuidanceExtension } from "./extensions/project-guidance/in
 import { contextNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./extensions/plan/index.js";
 import { createGoalExtension } from "./extensions/goal/index.js";
-import { createSubagentExtension, filterSubagentTools, maxSubagentDepth } from "./extensions/subagent/index.js";
+import { createSubagentExtension, filterSubagentTools } from "./extensions/subagent/index.js";
 import { createScheduledTaskExtension } from "./extensions/scheduled-task/index.js";
 import { createTurnToolsExtension } from "./extensions/turn-tools/index.js";
 import { createFsWriteExtension } from "./fs/index.js";
@@ -1083,8 +1083,13 @@ export class PiAgent {
                 : {}),
             })]
           : []),
-        ...(request.subagentHooks && (request.subagentDepth ?? 0) < maxSubagentDepth
-          ? [createSubagentExtension({ hooks: request.subagentHooks, depth: request.subagentDepth ?? 0 })]
+        ...(request.subagentHooks && (request.subagentDepth ?? 0) < config.agent.subagentMaxDepth
+          ? [createSubagentExtension({
+              hooks: request.subagentHooks,
+              depth: request.subagentDepth ?? 0,
+              maxDepth: config.agent.subagentMaxDepth,
+              outputChars: config.agent.subagentOutputChars,
+            })]
           : []),
         ...(request.taskType === "conversation" && request.turnTools
           ? [createTurnToolsExtension(request.turnTools)]

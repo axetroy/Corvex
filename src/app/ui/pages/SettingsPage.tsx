@@ -89,7 +89,7 @@ const contextFieldGroups = [
   },
   {
     key: "limits", titleKey: "contextGroupLimits", hintKey: "contextGroupLimitsHint",
-    keys: ["git_tool_call_limit", "task_max_rounds", "task_max_output_tokens", "task_max_rounds_hard", "task_max_output_tokens_hard", "max_tool_calls_hard", "task_continuation_enabled", "task_continuation_max_rounds", "task_continuation_max_output_tokens", "agent_max_cost_usd", "agent_cost_per_million_input_usd", "agent_cost_per_million_output_usd", "agent_max_concurrent_turns", "daily_token_budget"],
+    keys: ["git_tool_call_limit", "task_max_rounds", "task_max_output_tokens", "task_max_rounds_hard", "task_max_output_tokens_hard", "max_tool_calls_hard", "task_continuation_enabled", "task_continuation_max_rounds", "task_continuation_max_output_tokens", "agent_max_cost_usd", "agent_cost_per_million_input_usd", "agent_cost_per_million_output_usd", "agent_max_concurrent_turns", "daily_token_budget", "subagent_max_concurrent", "subagent_max_depth", "subagent_output_chars", "subagent_result_chars", "subagent_patch_chars", "subagent_max_steps"],
   },
   {
     key: "observability", titleKey: "contextGroupObservability", hintKey: "contextGroupObservabilityHint",
