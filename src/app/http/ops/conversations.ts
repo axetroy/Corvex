@@ -697,6 +697,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     sendJson(reply, 200, {
       conversationId,
       cacheStats: ctx.store.conversationCacheStats(conversationId),
+      acp: ctx.store.getAcpStatus(conversationId),
       snapshots: snapshots.map((snapshot) => ({
         conversationId: snapshot.conversationId,
         turnId: snapshot.turnId,

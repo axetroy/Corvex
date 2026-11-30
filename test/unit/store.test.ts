@@ -1580,8 +1580,12 @@ describe("fork conversation state", () => {
       headSha: "a".repeat(40), actorId: 0, request: "first",
     });
     const id = created.conversationId;
-    local.saveAcpState(id, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000);
+    local.saveAcpState(
+      id, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000,
+      "{\"contextUsage\":0.4,\"activeBlocks\":2,\"totalBlocks\":3,\"tokensCompressed\":900}",
+    );
     expect(local.getAcpState(id, "m1", 100_000)).toBeDefined();
+    expect(local.getAcpStatus(id)).toMatchObject({ contextUsage: 0.4, activeBlocks: 2, tokensCompressed: 900 });
     expect(local.getAcpState(id, "m2", 100_000)).toBeUndefined();
     local.saveAcpState(id, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000);
     expect(local.getAcpState(id, "m1", 200_000)).toBeUndefined();

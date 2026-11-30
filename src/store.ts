@@ -720,17 +720,43 @@ export class AppStore {
     return { state: row.state, contentStore: row.content_store };
   }
 
+  /** 读取会话最近一次 ACP 状态报告，供上下文面板展示；未启用或状态失效时返回 undefined。 */
+  getAcpStatus(conversationId: string): {
+    contextUsage: number; activeBlocks: number; totalBlocks: number; tokensCompressed: number; updatedAt: string;
+  } | undefined {
+    const row = this.db.prepare(
+      "SELECT report, updated_at FROM conversation_acp_state WHERE conversation_id=?",
+    ).get(conversationId) as { report: string; updated_at: string } | undefined;
+    if (!row?.report) return undefined;
+    try {
+      const parsed = JSON.parse(row.report) as Record<string, unknown>;
+      const number = (key: string) => typeof parsed[key] === "number" && Number.isFinite(parsed[key]) ? parsed[key] as number : 0;
+      return {
+        contextUsage: number("contextUsage"),
+        activeBlocks: number("activeBlocks"),
+        totalBlocks: number("totalBlocks"),
+        tokensCompressed: number("tokensCompressed"),
+        updatedAt: row.updated_at,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
   /** 覆盖写入会话的 ACP 压缩状态；传空字符串表示清除该会话状态。 */
-  saveAcpState(conversationId: string, state: string, contentStore: string, model = "", contextWindow = 0): void {
+  saveAcpState(
+    conversationId: string, state: string, contentStore: string,
+    model = "", contextWindow = 0, report = "",
+  ): void {
     if (!state || !contentStore) {
       this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
       return;
     }
     this.db.prepare(
-      `INSERT INTO conversation_acp_state (conversation_id,state,content_store,model,context_window,updated_at) VALUES (?,?,?,?,?,?)
+      `INSERT INTO conversation_acp_state (conversation_id,state,content_store,model,context_window,report,updated_at) VALUES (?,?,?,?,?,?,?)
        ON CONFLICT(conversation_id) DO UPDATE SET state=excluded.state, content_store=excluded.content_store,
-         model=excluded.model, context_window=excluded.context_window, updated_at=excluded.updated_at`,
-    ).run(conversationId, state, contentStore, model, contextWindow, new Date().toISOString());
+         model=excluded.model, context_window=excluded.context_window, report=excluded.report, updated_at=excluded.updated_at`,
+    ).run(conversationId, state, contentStore, model, contextWindow, report, new Date().toISOString());
   }
 
   /** 删除会话的 ACP 压缩状态。 */
@@ -3973,7 +3999,8 @@ export class AppStore {
       );
       CREATE TABLE IF NOT EXISTS conversation_acp_state (
         conversation_id TEXT PRIMARY KEY, state TEXT NOT NULL, content_store TEXT NOT NULL,
-        model TEXT NOT NULL DEFAULT '', context_window INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+        model TEXT NOT NULL DEFAULT '', context_window INTEGER NOT NULL DEFAULT 0,
+        report TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS provider_models (
         id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,
@@ -4076,6 +4103,7 @@ export class AppStore {
     if (acpStateColumns.size > 0) {
       if (!acpStateColumns.has("model")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN model TEXT NOT NULL DEFAULT ''");
       if (!acpStateColumns.has("context_window")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0");
+      if (!acpStateColumns.has("report")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN report TEXT NOT NULL DEFAULT ''");
     }
     // 运行时设置记录修改者，便于回答「谁把窗口改小了」；旧库留空。
     const runtimeColumns = new Set(

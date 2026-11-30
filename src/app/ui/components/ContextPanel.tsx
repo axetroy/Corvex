@@ -11,6 +11,11 @@ import type { ContextCategory, ContextSnapshotData } from "../../../agent/extens
 type Category = ContextCategory;
 const categories: Category[] = ["system", "tools", "user", "inject", "assistant", "tool"];
 type SnapshotSummary = Omit<ContextSnapshotData, "items">;
+interface AcpStatus {
+  contextUsage: number;
+  activeBlocks: number;
+  tokensCompressed: number;
+}
 
 interface Props {
   conversationId: string;
@@ -36,6 +41,7 @@ function label(copy: Copy, category: Category): string {
 export function ContextPanel({ conversationId, copy, locale, refreshToken }: Props) {
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
   const [events, setEvents] = useState<TraceEntry[]>([]);
+  const [acp, setAcp] = useState<AcpStatus>();
   const [selectedSeq, setSelectedSeq] = useState<number>();
   const [detail, setDetail] = useState<ContextSnapshotData>();
   const [loading, setLoading] = useState(false);
@@ -46,7 +52,7 @@ export function ContextPanel({ conversationId, copy, locale, refreshToken }: Pro
     setLoading(true);
     setError("");
     Promise.all([
-      fetchJson<{ snapshots: SnapshotSummary[] }>(
+      fetchJson<{ snapshots: SnapshotSummary[]; acp?: AcpStatus }>(
         `/api/ops/conversations/${encodeURIComponent(conversationId)}/context`, copy,
       ),
       fetchJson<{ trajectory: TraceEntry[] }>(
@@ -55,6 +61,7 @@ export function ContextPanel({ conversationId, copy, locale, refreshToken }: Pro
     ]).then(([context, turns]) => {
       if (!active) return;
       setSnapshots(context.snapshots ?? []);
+      setAcp(context.acp);
       setEvents((turns.trajectory ?? []).filter((entry) => entry.kind === "context"));
       // 刷新/切换会话后总是回到最新请求，避免停留在上一轮的旧快照。
       setSelectedSeq(context.snapshots?.[0]?.requestSeq);
@@ -123,6 +130,12 @@ export function ContextPanel({ conversationId, copy, locale, refreshToken }: Pro
           <strong>{thresholdPercent === null ? copy.none : `${thresholdPercent}%`}</strong>
         </div>
         <div><span>{copy.contextPanelRequests}</span><strong>{snapshots.length}</strong></div>
+        {acp ? (
+          <>
+            <div><span>{copy.contextPanelAcpBlocks}</span><strong>{acp.activeBlocks}</strong></div>
+            <div><span>{copy.contextPanelAcpCompressed}</span><strong>{acp.tokensCompressed}</strong></div>
+          </>
+        ) : null}
       </div>
 
       <section className="context-panel-section">

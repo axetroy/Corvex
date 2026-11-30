@@ -29,7 +29,10 @@ import { estimateTokens } from "../../budget.js";
 /** 与 AppStore 的持久化端口；字符串是内核状态的 JSON 序列化结果。 */
 export interface AcpPersistPort {
   load(conversationId: string, model?: string, contextWindow?: number): { state: string; contentStore: string } | undefined;
-  save(conversationId: string, state: string, contentStore: string, model?: string, contextWindow?: number): void;
+  save(
+    conversationId: string, state: string, contentStore: string,
+    model?: string, contextWindow?: number, report?: string,
+  ): void;
 }
 
 export interface AcpEngineOptions {
@@ -362,6 +365,7 @@ export class AcpContextEngine {
         JSON.stringify(this.contentStore),
         this.model,
         this.contextWindow,
+        JSON.stringify(this.core.status(this.state, this.lastTokenCount(), this.config)),
       );
       this.dirty = false;
     } catch (error) {

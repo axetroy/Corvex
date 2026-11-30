@@ -770,8 +770,8 @@ export class PiAgent {
         compactionTriggerPercent: config.agent.compactionTriggerPercent,
         persist: this.store ? {
           load: (id, model, window) => this.store!.getAcpState(id, model, window),
-          save: (id, state, contentStore, model, window) =>
-            this.store!.saveAcpState(id, state, contentStore, model, window),
+          save: (id, state, contentStore, model, window, report) =>
+            this.store!.saveAcpState(id, state, contentStore, model, window, report),
         } : undefined,
         onNotice: (text) => emitContextStream({
           id: `acp-${request.conversationId}`,

@@ -114,8 +114,9 @@ describe("ACP context engine adapter", () => {
     await engine.transform(history, 100);
     expect(loads[0]).toEqual(["conv-fork", "gpt-x", 64_000]);
     expect(saves.at(-1)).toEqual([
-      "conv-fork", expect.any(String), expect.any(String), "gpt-x", 64_000,
+      "conv-fork", expect.any(String), expect.any(String), "gpt-x", 64_000, expect.any(String),
     ]);
+    expect(JSON.parse(String(saves.at(-1)?.at(-1)))).toMatchObject({ activeBlocks: expect.any(Number) });
   });
 
   it("redacts credentials in model-written summaries before storing them", async () => {

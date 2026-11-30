@@ -85,7 +85,7 @@ OAuth Application 的三个字段由安装页写入 SQLite，必须与客户端 
 | `agent.compaction_keep_recent_tokens` | `20000` | 0–`context_window` | SDK 压缩时原样保留的最近 Token 数。若与预留相加超出窗口，运行时会下调。 |
 | `agent.compaction_trigger_percent` | `85` | 50–95 | 回合结束后触发主动压缩的窗口占比；实际阈值还会为回答输出预留空间。 |
 | `agent.compaction_dynamic_threshold` | `true` | 布尔 | 按每轮 token 增长调整触发点：增长快则下调阈值提前压缩，增长慢则上调延后。调整幅度限制为窗口的 10%（下调）/ 5%（上调），并用最近四轮增长做平滑；关闭后固定使用上面的静态百分比。 |
-| `agent.context_engine` | `corvex` | `corvex` / `acp-kernel` | 实验性：把主动上下文折叠交给 `acp-kernel` 库。内置近窗口压缩仍作为安全网，跨轮滚动摘要不变；压缩状态按会话存入 SQLite。 |
+| `agent.context_engine` | `corvex` | `corvex` / `acp-kernel` | 实验性：把主动上下文折叠交给 `acp-kernel` 库。内置近窗口压缩仍作为安全网，跨轮滚动摘要不变；压缩状态按会话存入 SQLite，Context 面板会显示活跃摘要块数与已压缩 token。 |
 | `agent.summary_enabled` | `true` | 布尔值 | 把被裁剪的对话历史压缩成持久化滚动摘要，供后续轮次复用。 |
 | `agent.project_agents_md` | `true` | 布尔值 | 每轮从固定版本 worktree 根目录读取 AGENTS.md（或 AGENTS.override.md）并作为项目指导注入。它被视为不可信的仓库数据，不能覆盖系统提示词或当前请求。 |
 | `agent.project_agents_md_max_bytes` | `32768` | 1024–262144 | 每轮注入的项目指导最大字节数，超出部分会被截断。 |
