@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildGoalValidationRequest,
   createGoalValidationExtension,
+  parseValidationCommands,
   parseGoalValidation,
   type GoalValidationResult,
 } from "../../../src/agent/extensions/goal-validation/index.js";
@@ -40,6 +41,35 @@ describe("goal validation", () => {
     expect(request).toContain("+line");
     expect(request).toContain("diff truncated");
     expect(request.length).toBeLessThan(40_000);
+  });
+
+  it("parses executable checks from acceptance criteria", () => {
+    expect(parseValidationCommands([
+      "tests pass || run: npm test",
+      "lint clean || run: pnpm lint",
+      "plain criterion",
+    ])).toEqual([
+      { criterion: "tests pass", command: "npm test" },
+      { criterion: "lint clean", command: "pnpm lint" },
+    ]);
+  });
+
+  it("renders real executed checks ahead of self-reports", () => {
+    const request = buildGoalValidationRequest({
+      criteria: ["tests pass || run: npm test"],
+      answer: "tests pass",
+      evidence: "git_diff: succeeded",
+      diff: "",
+      diffTruncated: false,
+      language: "en",
+      checks: [{
+        criterion: "tests pass", command: "npm test", exitCode: 1,
+        output: "FAIL test/a.test.ts", truncated: false,
+      }],
+    });
+    expect(request).toContain("Executed black-box checks");
+    expect(request).toContain("exitCode=1");
+    expect(request).toContain("FAIL test/a.test.ts");
   });
 });
 

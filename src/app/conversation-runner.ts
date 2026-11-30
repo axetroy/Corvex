@@ -37,7 +37,9 @@ import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } fro
 import { verifyAnswerClaims, type ClaimVerificationResult } from "../agent/extensions/claim-verification/index.js";
 import { parseFollowups, type ParsedFollowups } from "../agent/extensions/followups/index.js";
 import { getConversationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
-import { buildGoalValidationRequest, getGoalValidationSystemPrompt, type GoalValidationResult } from "../agent/extensions/goal-validation/index.js";
+import { buildGoalValidationRequest, getGoalValidationSystemPrompt, parseValidationCommands, type GoalValidationResult, type ValidationCheck } from "../agent/extensions/goal-validation/index.js";
+import { LocalExecutionBackend } from "../agent/execution/local.js";
+import { SandboxExecutionBackend } from "../agent/execution/sandbox.js";
 import { buildContinuationPrompt, evaluateContinuation } from "../agent/extensions/continuation/index.js";
 import {
   buildCommitMessagePrompt, getCommitMessageSystemPrompt, normalizeCommitMessage,
@@ -1564,6 +1566,45 @@ export class ConversationRunner {
    * 独立验收：用全新上下文的模型只按验收条件、工具证据与工作区改动核对，
    * 不信任助手自称完成。验收器故障时放行，不让基础设施问题惩罚任务。
    */
+  /** 执行验收条件里声明的黑盒检查；仅在启用执行环境时运行，受配置上限约束。 */
+  private async runValidationChecks(
+    criteria: readonly string[],
+    workspace: Workspace,
+    signal: AbortSignal,
+  ): Promise<ValidationCheck[]> {
+    if (!this.config.execution.enabled) return [];
+    const commands = parseValidationCommands(criteria);
+    if (commands.length === 0) return [];
+    const sandbox = this.config.execution.backend === "sandbox";
+    const limits = sandbox ? this.config.execution.sandbox : this.config.execution.local;
+    const backend = sandbox
+      ? new SandboxExecutionBackend(this.config.execution.sandbox)
+      : new LocalExecutionBackend();
+    const checks: ValidationCheck[] = [];
+    for (const { criterion, command } of commands) {
+      try {
+        const result = await backend.run({
+          command,
+          cwd: workspace.path,
+          timeoutMs: Math.min(limits.timeoutMs, 600_000),
+          maxOutputBytes: Math.min(limits.maxOutputBytes, 64 << 10),
+        }, signal);
+        checks.push({
+          criterion, command,
+          exitCode: result.exitCode,
+          output: `${result.stdout}\n${result.stderr}`.trim(),
+          truncated: result.truncated,
+        });
+      } catch (error) {
+        checks.push({
+          criterion, command, exitCode: null,
+          output: `execution failed: ${errorMessage(error)}`, truncated: false,
+        });
+      }
+    }
+    return checks;
+  }
+
   private async validateGoal(
     turn: ConversationTurnContext,
     agent: PiAgent,
@@ -1575,6 +1616,7 @@ export class ConversationRunner {
     const criteria = this.store.getConversationGoal(turn.conversationId);
     if (criteria.length === 0) return undefined;
     const evidence = buildToolEvidence(this.store.getToolEvidence([turn.turnId]));
+    const checks = await this.runValidationChecks(criteria, workspace, signal);
     let diff = "";
     let diffTruncated = false;
     try {
@@ -1589,7 +1631,7 @@ export class ConversationRunner {
       await agent.generate({
         taskType: "conversation",
         systemPrompt: getGoalValidationSystemPrompt(language),
-        userPrompt: buildGoalValidationRequest({ criteria, answer, evidence, diff, diffTruncated, language }),
+        userPrompt: buildGoalValidationRequest({ criteria, answer, evidence, diff, diffTruncated, language, checks }),
         noTools: true,
         responseLanguage: language,
         // 验收器的 PASS/FAIL 由扩展在 message_end 解析后回传。

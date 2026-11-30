@@ -9,6 +9,28 @@ export interface GoalValidationInput {
   diff: string;
   diffTruncated: boolean;
   language: ResponseLanguage;
+  /** 真实执行的黑盒检查结果；优先于助手自述与文本证据。 */
+  checks?: readonly ValidationCheck[];
+}
+
+export interface ValidationCheck {
+  criterion: string;
+  command: string;
+  exitCode: number | null;
+  output: string;
+  truncated: boolean;
+}
+
+/** 从验收条件解析可执行检查：`描述 || run: <command>`。 */
+export function parseValidationCommands(criteria: readonly string[]): Array<{ criterion: string; command: string }> {
+  const checks: Array<{ criterion: string; command: string }> = [];
+  for (const item of criteria) {
+    const match = /\s*\|\|\s*run:\s*(.+)$/i.exec(item);
+    if (!match) continue;
+    const command = match[1]!.trim().slice(0, 2_000);
+    if (command) checks.push({ criterion: item.slice(0, match.index).trim(), command });
+  }
+  return checks;
 }
 
 /** 全新上下文的验收器只看到这些 bounded 输入，不信任助手的自述。 */
@@ -23,8 +45,17 @@ export function buildGoalValidationRequest(input: GoalValidationInput): string {
         "## 工作区改动（相对本轮基线）",
         input.diff.trim() ? redactSensitiveText(input.diff).slice(0, 8_000) : "（无改动）",
         input.diffTruncated ? "（diff 已截断，不能据此确认被省略的部分）" : "",
+        ...(input.checks && input.checks.length > 0
+          ? [
+              "",
+              "## 真实执行的黑盒检查（优先于自述）",
+              ...input.checks.map((check) =>
+                `- ${check.criterion}: exitCode=${check.exitCode ?? "null"}\n  command: ${check.command}\n  output: ${redactSensitiveText(check.output).slice(0, 2_000) || "(empty)"}${check.truncated ? "\n  [truncated]" : ""}`,
+              ),
+            ]
+          : []),
         "",
-        "逐条核对：只依据上面的证据与改动判断，不把助手自称「已完成」当作证据。",
+        "逐条核对：有黑盒检查时以真实执行结果为准；否则只依据证据与改动，不把助手自称「已完成」当作证据。",
         "第一行只输出 PASS 或 FAIL，随后用简短要点列出仍未满足的条件；全部满足则写 PASS 并给出一句依据。",
       ].filter((line) => line !== "").join("\n")
     : [
@@ -34,8 +65,17 @@ export function buildGoalValidationRequest(input: GoalValidationInput): string {
         "## Workspace diff against the turn baseline",
         input.diff.trim() ? redactSensitiveText(input.diff).slice(0, 8_000) : "(no changes)",
         input.diffTruncated ? "(diff truncated; omitted parts cannot be confirmed)" : "",
+        ...(input.checks && input.checks.length > 0
+          ? [
+              "",
+              "## Executed black-box checks (take precedence over self-reports)",
+              ...input.checks.map((check) =>
+                `- ${check.criterion}: exitCode=${check.exitCode ?? "null"}\n  command: ${check.command}\n  output: ${redactSensitiveText(check.output).slice(0, 2_000) || "(empty)"}${check.truncated ? "\n  [truncated]" : ""}`,
+              ),
+            ]
+          : []),
         "",
-        "Check each criterion against the evidence and diff only. Do not treat the assistant's claim of completion as evidence.",
+        "Check each criterion: prefer real executed checks when present; otherwise use only evidence and diff. Do not treat the assistant's claim of completion as evidence.",
         "Output PASS or FAIL on the first line, then short bullets for unmet criteria; on PASS give one sentence of evidence.",
       ].filter((line) => line !== "").join("\n");
 }
