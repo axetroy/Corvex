@@ -1375,7 +1375,7 @@ export class AppStore {
       };
 
       const sourceTurns = this.db.prepare(
-        "SELECT * FROM conversation_turns WHERE conversation_id=? AND rowid<=?",
+        "SELECT * FROM conversation_turns WHERE conversation_id=? AND rowid<=? ORDER BY rowid",
       ).all(sourceId, cutoff.rowid) as Record<string, unknown>[];
       for (const row of sourceTurns) {
         const newId = randomUUID();
@@ -1383,12 +1383,13 @@ export class AppStore {
         insert("conversation_turns", row, { id: newId, conversation_id: targetId });
       }
 
+      // 必须按 rowid 读取：同一轮的用户/助手消息时间戳相同，按索引顺序读会把助手消息排在用户前面。
       const sourceMessages = cutoff.message_id
         ? this.db.prepare(
-            "SELECT * FROM conversation_messages WHERE conversation_id=? AND rowid<=(SELECT rowid FROM conversation_messages WHERE id=?)",
+            "SELECT * FROM conversation_messages WHERE conversation_id=? AND rowid<=(SELECT rowid FROM conversation_messages WHERE id=?) ORDER BY rowid",
           ).all(sourceId, cutoff.message_id) as Record<string, unknown>[]
         : this.db.prepare(
-            "SELECT * FROM conversation_messages WHERE conversation_id=? AND created_at<=(SELECT created_at FROM conversation_turns WHERE id=?)",
+            "SELECT * FROM conversation_messages WHERE conversation_id=? AND created_at<=(SELECT created_at FROM conversation_turns WHERE id=?) ORDER BY rowid",
           ).all(sourceId, untilTurnId) as Record<string, unknown>[];
       for (const row of sourceMessages) {
         const newId = randomUUID();

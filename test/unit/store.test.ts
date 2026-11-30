@@ -1518,6 +1518,11 @@ describe("fork conversation state", () => {
     const targetMessages = opened.getConversation(target.conversationId)?.messages ?? [];
     expect(targetMessages.some((message) => message.content === "second")).toBe(false);
     expect(targetMessages.some((message) => message.content === "first answer")).toBe(true);
+    // 复制过来的同一轮必须保持「用户问题 → 助手回复」的顺序。
+    const userIndex = targetMessages.findIndex((message) => message.content === "first");
+    const answerIndex = targetMessages.findIndex((message) => message.content === "first answer");
+    expect(userIndex).toBeGreaterThanOrEqual(0);
+    expect(answerIndex).toBeGreaterThan(userIndex);
     opened.close();
   });
 
