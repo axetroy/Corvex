@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NudgeDecision } from "acp-kernel";
-import { AcpContextEngine, fromCoreMessages, toCoreMessages } from "../../src/agent/context-engine/acp/index.js";
+import {
+  AcpContextEngine, createAcpExtension, fromCoreMessages, toCoreMessages,
+} from "../../src/agent/context-engine/acp/index.js";
 
 function nudge(shouldInject: boolean): NudgeDecision {
   return {
@@ -117,6 +119,29 @@ describe("ACP context engine adapter", () => {
       "conv-fork", expect.any(String), expect.any(String), "gpt-x", 64_000, expect.any(String),
     ]);
     expect(JSON.parse(String(saves.at(-1)?.at(-1)))).toMatchObject({ activeBlocks: expect.any(Number) });
+  });
+
+  it("hands folded summaries to the compaction boundary callback", async () => {
+    const engine = new AcpContextEngine({ conversationId: "conv-summary", model: "m", contextWindow: 100_000 });
+    await engine.transform(
+      Array.from({ length: 7 }, (_, index) => ({
+        role: "user", content: `x${index}`.repeat(3_000), timestamp: index,
+      })),
+    );
+    const emitted: Array<{ summary: string; tokens: number }> = [];
+    const registered: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown> }> = [];
+    const pi = { registerTool: (tool: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => registered.push(tool) };
+    createAcpExtension(engine, (summary, tokens) => { emitted.push({ summary, tokens }); })(
+      pi as never,
+    );
+    const compress = registered.find((tool) => tool.name === "compress")!;
+    await compress.execute("call-1", {
+      startRef: "m00001", endRef: "m00002",
+      summary: "the agent refactored the parser and verified all tests pass".repeat(2),
+    });
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.summary).toContain("refactored the parser");
+    expect(engine.takeSummary()).toBeUndefined();
   });
 
   it("redacts credentials in model-written summaries before storing them", async () => {

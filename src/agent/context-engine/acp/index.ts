@@ -201,6 +201,7 @@ export class AcpContextEngine {
   private readonly model: string;
   private readonly contextWindow: number;
   private readonly onNotice?: (text: string) => void;
+  private pendingSummary: string | undefined;
   private dirty = false;
 
   constructor(options: AcpEngineOptions) {
@@ -295,8 +296,18 @@ export class AcpContextEngine {
       });
       this.state = result.state;
       this.dirty = true;
+      if (result.result.blocksCreated > 0) {
+        this.pendingSummary = safe.map((range) => range.summary).join("\n\n").slice(0, 8_000);
+      }
       return result.result;
     });
+  }
+
+  /** 取走本轮折叠产生的摘要，供会话压缩检查点与滚动摘要复用。 */
+  takeSummary(): string | undefined {
+    const summary = this.pendingSummary;
+    this.pendingSummary = undefined;
+    return summary;
   }
 
   async status(): Promise<string> {
@@ -375,7 +386,10 @@ export class AcpContextEngine {
 }
 
 /** 注册 ACP 上下文工具；请求改写由 PiAgent 在每轮开始前完成，只在选择 acp-kernel 引擎时加载。 */
-export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI) => void {
+export function createAcpExtension(
+  engine: AcpContextEngine,
+  onCompress?: (summary: string, tokensCompressed: number) => void,
+): (pi: ExtensionAPI) => void {
   const result = (value: unknown) => ({
     content: [{ type: "text" as const, text: JSON.stringify(value) }], details: {},
   });
@@ -397,7 +411,10 @@ export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI)
         if (parsed.ranges.length === 0) {
           return result({ compressed: false, reason: parsed.diagnostics.kind });
         }
-        return result(await engine.compress(parsed.ranges));
+        const applied = await engine.compress(parsed.ranges);
+        const summary = engine.takeSummary();
+        if (summary && onCompress) onCompress(summary, applied.tokensCompressed);
+        return result(applied);
       },
     });
     pi.registerTool({

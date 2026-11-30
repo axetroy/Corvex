@@ -759,6 +759,8 @@ export class PiAgent {
       threshold: number;
     } | undefined;
     const tokenCounter = createProviderTokenCounter(config.agent.baseUrl);
+    let acpLastSummary: string | undefined;
+    let appendAcpCompaction: ((summary: string, tokens: number) => void) | undefined;
     // ACP 内核是实验性的可选引擎：只在显式选择且知道 conversationId 时接管主动压缩。
     // 无论是否启用，都保留 SDK/自触发压缩作为安全网，避免内核失败导致超窗。
     // 子代理与父轮次共享 conversationId，避免两个引擎并发覆盖同一份状态。
@@ -1132,7 +1134,10 @@ export class PiAgent {
             });
           },
         })]),
-        ...(acpEngine ? [createAcpExtension(acpEngine)] : []),
+        ...(acpEngine ? [createAcpExtension(acpEngine, (summary, tokens) => {
+          acpLastSummary = redactSensitiveText(summary);
+          appendAcpCompaction?.(summary, tokens);
+        })] : []),
         // 上下文洞察通过 hook 接入：PiAgent 只产出有界快照，落库由默认 tap 完成。
         // 关闭时完全不注册扩展，避免每次请求多做一次 token 计数调用。
         ...(this.hooks && config.agent.contextInspectEnabled && request.conversationId && request.turnId
@@ -1185,6 +1190,18 @@ export class PiAgent {
       // 显式使用当前生效等级；全局关闭推理时统一为 off。
       thinkingLevel: config.agent.reasoningEnabled ? config.agent.thinkingLevel : "off",
     });
+    if (acpEngine) {
+      // ACP 折叠后写入 SDK 原生压缩检查点：下一轮恢复时会从摘要处继续，且不再重复生成摘要。
+      appendAcpCompaction = (summary, tokens) => {
+        try {
+          session.sessionManager.appendCompaction(
+            redactSensitiveText(summary), null, tokens, { engine: "acp-kernel" }, true,
+          );
+        } catch (error) {
+          console.warn("ACP compaction checkpoint could not be appended", { error: errorMessage(error) });
+        }
+      };
+    }
     // 插话在会话就绪后才可投递：一次边界把积压的补充消息一起交给模型，避免
     // 逐条拆散到多次模型调用里，让用户误以为补充只被看见一半。
     if (request.steer) {
@@ -1656,6 +1673,11 @@ export class PiAgent {
       } catch (error) {
         activeCompactionTrigger = undefined;
         console.warn("self-triggered context compaction failed", { error: errorMessage(error) });
+      }
+      // ACP 折叠产生的摘要复用为滚动摘要，避免 Runner 再调一次模型做同样的事。
+      if (acpEngine && acpLastSummary) {
+        lastCompactionSummary = redactSensitiveText(acpLastSummary);
+        this.store?.recordContextMetric("compaction", 1);
       }
       return {
         content,
