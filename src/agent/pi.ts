@@ -23,6 +23,7 @@ import { callAsyncHook, type CorvexHooks } from "../app/hooks.js";
 import type { GitManager } from "../git/manager.js";
 import { estimateTokens, isContextOverflowError, nextOverflowRetryContextWindow } from "./budget.js";
 import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
+import { AcpContextEngine, createAcpExtension } from "./context-engine/acp/index.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension } from "./extensions/tool-catalog/index.js";
 import { createStreamBridgeExtension } from "./extensions/stream-bridge/index.js";
@@ -34,7 +35,7 @@ import { buildSkillCatalogSection, createSkillExtension } from "./extensions/ski
 import { createFollowupsExtension } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
-import { redactSensitiveText } from "../redact.js";
+import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./extensions/plan/index.js";
@@ -758,6 +759,24 @@ export class PiAgent {
       threshold: number;
     } | undefined;
     const tokenCounter = createProviderTokenCounter(config.agent.baseUrl);
+    // ACP 内核是实验性的可选引擎：只在显式选择且知道 conversationId 时接管主动压缩。
+    // 无论是否启用，都保留 SDK/自触发压缩作为安全网，避免内核失败导致超窗。
+    // 子代理与父轮次共享 conversationId，避免两个引擎并发覆盖同一份状态。
+    const acpEngine = config.agent.contextEngine === "acp-kernel" && request.conversationId && !request.subagent
+      ? new AcpContextEngine({
+        conversationId: request.conversationId,
+        contextWindow: config.agent.contextWindow,
+        compactionTriggerPercent: config.agent.compactionTriggerPercent,
+        persist: this.store ? {
+          load: (id) => this.store!.getAcpState(id),
+          save: (id, state, contentStore) => this.store!.saveAcpState(id, state, contentStore),
+        } : undefined,
+        onNotice: (text) => emitContextStream({
+          id: `acp-${request.conversationId}`,
+          text: redactModelFacingText(text).slice(0, 2_000),
+        }),
+      })
+      : undefined;
     const contextObservation: { before?: ContextSnapshot; failures?: number } = {};
     // 命令输出流桥接：定义在扩展工厂之前，便于 run_command 工具在注册时捕获。
     const emitExecStream = (delta: ExecDelta) => {
@@ -1098,7 +1117,8 @@ export class PiAgent {
             usage,
           };
         }),
-        createMicrocompactExtension({
+        // ACP 引擎自己处理工具结果，避免两套压缩器同时改写同一批消息。
+        ...(acpEngine ? [] : [createMicrocompactExtension({
           ...resolveMicrocompactPolicy(config.agent.contextWindow, config.agent.compactionTriggerPercent),
           estimateTokens: (messages) => estimateConservativeTokens(messagesToText(messages)),
           onPruned: (pruned, savedChars, signature) => {
@@ -1109,7 +1129,8 @@ export class PiAgent {
               text: microcompactNoticeText(noticeLanguage, pruned, savedChars),
             });
           },
-        }),
+        })]),
+        ...(acpEngine ? [createAcpExtension(acpEngine)] : []),
         // 上下文洞察通过 hook 接入：PiAgent 只产出有界快照，落库由默认 tap 完成。
         // 关闭时完全不注册扩展，避免每次请求多做一次 token 计数调用。
         ...(this.hooks && config.agent.contextInspectEnabled && request.conversationId && request.turnId
@@ -1585,7 +1606,8 @@ export class PiAgent {
             this.store?.saveCompactionSamples(key, adaptive.samples);
           }
         }
-        if (tokens >= effectiveThreshold) {
+        // ACP 引擎接管主动压缩时不再调用 session.compact()；SDK 自身的近窗口压缩仍是安全网。
+        if (!acpEngine && tokens >= effectiveThreshold) {
           activeCompactionTrigger = {
             reason: "threshold",
             tokens,

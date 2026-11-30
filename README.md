@@ -42,3 +42,7 @@ pnpm run build
 ```
 
 Corvex performs every GitLab API and Git network operation with the signed-in user's OAuth token; it has no shared read/write PAT. GitLab write tools still require explicit user intent. No untrusted-code executor is included.
+
+## Acknowledgements
+
+When `agent.context_engine` is set to `acp-kernel`, Corvex uses [acp-kernel](https://github.com/ranxianglei/acp-kernel) for context compression. acp-kernel is MIT-licensed with an additional attribution requirement; this notice satisfies it.

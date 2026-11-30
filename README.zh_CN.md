@@ -42,3 +42,7 @@ pnpm run build
 ```
 
 Corvex 的所有 GitLab API 与 Git 网络操作都使用当前登录用户的 OAuth 令牌，没有共享的读/写令牌；GitLab 写操作仍需要用户明确要求。不可信代码不会被执行。
+
+## 致谢
+
+当 `agent.context_engine` 设为 `acp-kernel` 时，Corvex 使用 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 进行上下文压缩。该项目采用 MIT 许可并附加署名条款，本声明即为其署名。

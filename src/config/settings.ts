@@ -67,6 +67,7 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   { key: "compaction_keep_recent_tokens", section: "agent", field: "compactionKeepRecentTokens", type: "number", min: 0, max: 10_000_000 },
   { key: "compaction_trigger_percent", section: "agent", field: "compactionTriggerPercent", type: "number", min: 50, max: 95 },
   { key: "compaction_dynamic_threshold", section: "agent", field: "compactionDynamicThreshold", type: "boolean" },
+  { key: "context_engine", section: "agent", field: "contextEngine", type: "string", values: ["corvex", "acp-kernel"] },
   // 输出上限没有固定天花板：由模型能力决定，只要求小于上下文窗口（见 checkRelations）。
   { key: "max_output_tokens", section: "agent", field: "maxOutputTokens", type: "number", min: 1, hidden: true },
   { key: "daily_token_budget", section: "agent", field: "dailyTokenBudget", type: "number", min: 0, max: 1_000_000_000 },

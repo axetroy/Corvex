@@ -89,6 +89,7 @@ Corvex creates the database parent directory, mirror directory, and workspace di
 | `agent.compaction_keep_recent_tokens` | `20000` | 0–`context_window` | Recent tokens the SDK keeps verbatim when it compacts. The runtime lowers it when it would not fit next to the reserve. |
 | `agent.compaction_trigger_percent` | `85` | 50–95 | Share of the context window that triggers proactive compaction after a turn. The effective threshold also reserves the answer tokens. |
 | `agent.compaction_dynamic_threshold` | `true` | Boolean | Adjust the trigger by each turn's token growth: lower it (compact sooner) when context grows fast, raise it (compact later) when growth is slow. Adjustments are bounded to 10% down / 5% up of the window and smoothed over the last four turns; disable it to keep the static percentage. |
+| `agent.context_engine` | `corvex` | `corvex` / `acp-kernel` | Experimental: move proactive context folding to the `acp-kernel` library. The built-in near-window compaction remains as a safety net and the rolling history summary is unchanged. State is stored per conversation in SQLite. |
 | `agent.summary_enabled` | `true` | Boolean | Compress trimmed conversation history into a stored rolling summary that later turns reuse. |
 | `agent.project_agents_md` | `true` | Boolean | Read `AGENTS.md` (or `AGENTS.override.md`) from the root of the pinned conversation worktree each turn and inject it as project guidance. It is treated as untrusted repository data and cannot override the system prompt or the current request. |
 | `agent.project_agents_md_max_bytes` | `32768` | 1,024–262,144 | Maximum bytes of project guidance injected per turn; longer files are truncated. |
@@ -124,6 +125,7 @@ Editable keys (stored in SQLite with these underscored names; the YAML equivalen
 | `compaction_dynamic_threshold` | Boolean | Adapt the trigger to each turn's token growth. |
 | `daily_token_budget` | 0–1,000,000,000 | UTC-day token budget; `0` disables it. |
 | `summary_enabled` | Boolean | Rolling summary for trimmed history. |
+| `context_engine` | `corvex` / `acp-kernel` | Select the context governance engine (experimental). |
 | `project_agents_md` | Boolean | Load the pinned worktree's root `AGENTS.md` as project guidance. |
 | `project_agents_md_max_bytes` | 1,024–262,144 | Byte budget for injected project guidance. |
 | `web_enabled` | Boolean | Enable the read-only `web_fetch` tool. |

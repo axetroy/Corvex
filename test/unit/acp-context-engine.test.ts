@@ -1,0 +1,101 @@
+import { describe, expect, it, vi } from "vitest";
+import type { NudgeDecision } from "acp-kernel";
+import { AcpContextEngine, fromCoreMessages, toCoreMessages } from "../../src/agent/context-engine/acp/index.js";
+
+function nudge(shouldInject: boolean): NudgeDecision {
+  return {
+    shouldInject,
+    reason: "test",
+    compressibleRanges: [],
+    protectedRanges: [],
+    contextUsage: 0.1,
+    tier: null,
+    breakdown: { usage: 0.1, growth: 0, growthReference: 0, effectiveThreshold: 1, nudgeGrowthTokens: 1, growthFloor: 1, hasPendingNudge: 0, overLimit: 0, emergencyOverride: 0, pendingT1: 0, pendingT2: 0, pendingT3: 0, maxPending: 0 },
+  } as unknown as NudgeDecision;
+}
+
+describe("ACP context engine adapter", () => {
+  it("maps Pi messages to core messages and back", () => {
+    const messages = [
+      { role: "system", content: "system prompt", timestamp: 1 },
+      { role: "user", content: "please fix it", timestamp: 2 },
+      {
+        role: "assistant", api: "openai-completions", provider: "p", model: "m", usage: {}, stopReason: "stop",
+        content: [
+          { type: "text", text: "working on it" },
+          { type: "toolCall", id: "call-1", name: "read_file", arguments: { path: "a.ts" } },
+        ],
+        timestamp: 3,
+      },
+      { role: "toolResult", toolCallId: "call-1", toolName: "read_file", content: [{ type: "text", text: "file body" }], isError: false, timestamp: 4 },
+    ];
+    const mapped = toCoreMessages(messages);
+    expect(mapped.core.map((item) => item.role)).toEqual(["system", "user", "assistant", "assistant", "tool"]);
+    expect(mapped.core.at(-1)?.toolCallId).toBe("call-1");
+
+    const rebuilt = fromCoreMessages(mapped.originals, mapped.core, undefined) as Array<Record<string, unknown>>;
+    expect(rebuilt).toHaveLength(4);
+    expect(rebuilt[0]).toBe(messages[0]);
+    expect(rebuilt[1]).toMatchObject({ content: "please fix it" });
+    expect(rebuilt[2]).toMatchObject({ content: messages[2].content });
+  });
+
+  it("drops folded messages and injects a nudge only when requested", () => {
+    const originals = [
+      { role: "user", content: "first", timestamp: 1 },
+      { role: "user", content: "second", timestamp: 2 },
+    ];
+    const mapped = toCoreMessages(originals);
+    const kept = mapped.core.slice(1);
+    const without = fromCoreMessages(mapped.originals, kept, nudge(false)) as Array<Record<string, unknown>>;
+    expect(without).toHaveLength(1);
+    expect(without[0]?.content).toBe("second");
+
+    const withNudge = fromCoreMessages(mapped.originals, mapped.core, nudge(true)) as Array<Record<string, unknown>>;
+    expect(withNudge).toHaveLength(3);
+    expect(withNudge.at(-1)?.role).toBe("user");
+  });
+
+  it("persists state and fails open when stored state is corrupt", () => {
+    const saved = new Map<string, { state: string; contentStore: string }>();
+    const onNotice = vi.fn();
+    const engine = new AcpContextEngine({
+      conversationId: "conv-1",
+      contextWindow: 100_000,
+      persist: {
+        load: (id) => saved.get(id),
+        save: (id, state, contentStore) => { saved.set(id, { state, contentStore }); },
+      },
+      onNotice,
+    });
+    engine.transform([
+      { role: "user", content: "hello world", timestamp: 1 },
+      { role: "assistant", api: "openai-completions", provider: "p", model: "m", usage: {}, stopReason: "stop", content: [{ type: "text", text: "answer" }], timestamp: 2 },
+    ]);
+    expect(saved.has("conv-1")).toBe(true);
+    expect(saved.get("conv-1")?.state).toContain("blocks");
+
+    saved.set("conv-1", { state: "{broken", contentStore: "{broken" });
+    const recovered = new AcpContextEngine({
+      conversationId: "conv-1",
+      contextWindow: 100_000,
+      persist: { load: (id) => saved.get(id), save: () => {} },
+    });
+    expect(recovered.transform([{ role: "user", content: "still works", timestamp: 3 }])).toHaveLength(1);
+  });
+
+  it("redacts credentials in model-written summaries before storing them", () => {
+    const engine = new AcpContextEngine({ conversationId: "conv-2", contextWindow: 100_000 });
+    engine.transform(
+      Array.from({ length: 7 }, (_, index) => ({
+        role: "user", content: `x${index}`.repeat(3_000), timestamp: index,
+      })),
+    );
+    const result = engine.compress([{
+      startRef: "m00001", endRef: "m00002",
+      summary: `token=abc123 ${"the agent changed the login flow and verified it".repeat(3)}`,
+    }]);
+    expect(result, JSON.stringify(result)).toMatchObject({ blocksCreated: 1 });
+    expect(engine.decompress("b1")).not.toContain("abc123");
+  });
+});

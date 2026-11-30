@@ -693,6 +693,38 @@ export class AppStore {
     ).run(conversationId, JSON.stringify(samples.slice(-12)), new Date().toISOString());
   }
 
+  /** 读取会话的 ACP 压缩状态与内容缓存；不存在或损坏时返回 undefined。 */
+  getAcpState(conversationId: string): { state: string; contentStore: string } | undefined {
+    const row = this.db.prepare(
+      "SELECT state, content_store FROM conversation_acp_state WHERE conversation_id=?",
+    ).get(conversationId) as { state: string; content_store: string } | undefined;
+    if (!row) return undefined;
+    try {
+      JSON.parse(row.state);
+      JSON.parse(row.content_store);
+    } catch {
+      return undefined;
+    }
+    return { state: row.state, contentStore: row.content_store };
+  }
+
+  /** 覆盖写入会话的 ACP 压缩状态；传空字符串表示清除该会话状态。 */
+  saveAcpState(conversationId: string, state: string, contentStore: string): void {
+    if (!state || !contentStore) {
+      this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
+      return;
+    }
+    this.db.prepare(
+      `INSERT INTO conversation_acp_state (conversation_id,state,content_store,updated_at) VALUES (?,?,?,?)
+       ON CONFLICT(conversation_id) DO UPDATE SET state=excluded.state, content_store=excluded.content_store, updated_at=excluded.updated_at`,
+    ).run(conversationId, state, contentStore, new Date().toISOString());
+  }
+
+  /** 删除会话的 ACP 压缩状态。 */
+  deleteAcpState(conversationId: string): void {
+    this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
+  }
+
   /** 读取会话条目对应的基线 SHA；没有记录时返回 undefined。 */
   conversationSessionHead(conversationId: string): string | undefined {
     const row = this.db.prepare(
@@ -1080,6 +1112,9 @@ export class AppStore {
           .run(...ids);
         this.db
           .prepare(`DELETE FROM conversation_compaction_samples WHERE conversation_id IN (${placeholders})`)
+          .run(...ids);
+        this.db
+          .prepare(`DELETE FROM conversation_acp_state WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
           .prepare(`DELETE FROM conversation_followups WHERE conversation_id IN (${placeholders})`)
@@ -2770,6 +2805,7 @@ export class AppStore {
       this.db.prepare("DELETE FROM conversation_goals WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_push_compensations WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_compaction_samples WHERE conversation_id=?").run(conversationId);
+      this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_turns WHERE conversation_id=?").run(conversationId);
       return this.db.prepare("DELETE FROM conversations WHERE id=?").run(conversationId).changes === 1;
     });
@@ -3904,6 +3940,9 @@ export class AppStore {
       );
       CREATE TABLE IF NOT EXISTS conversation_compaction_samples (
         conversation_id TEXT PRIMARY KEY, samples TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS conversation_acp_state (
+        conversation_id TEXT PRIMARY KEY, state TEXT NOT NULL, content_store TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS provider_models (
         id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,

@@ -96,6 +96,8 @@ describe("validateRuntimeSettings", () => {
     expect(validateRuntimeSettings({ response_language: "zh-CN" })).toEqual([]);
     expect(validateRuntimeSettings({ model: "   " })).toEqual(["model must not be empty"]);
     expect(validateRuntimeSettings({ response_language: "fr" })).toEqual(["response_language must be one of en, zh-CN"]);
+    expect(validateRuntimeSettings({ context_engine: "acp-kernel" })).toEqual([]);
+    expect(validateRuntimeSettings({ context_engine: "bogus" })).toEqual(["context_engine must be one of corvex, acp-kernel"]);
     expect(validateRuntimeSettings({ model: "x".repeat(201) })).toEqual(["model must be at most 200 characters"]);
   });
 

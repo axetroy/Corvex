@@ -9,6 +9,9 @@ import { normalizeAllowedOrigin, parseSubmoduleHostTokens } from "../git/submodu
 
 export type { ResponseLanguage };
 
+/** 上下文治理引擎：默认使用 Corvex 内置压缩，acp-kernel 为实验性替代。 */
+export type ContextEngine = "corvex" | "acp-kernel";
+
 export interface CorvexConfig {
   server: {
     listen: string;
@@ -127,6 +130,8 @@ export interface CorvexConfig {
     compactionTriggerPercent?: number;
     /** 是否按每轮 token 增长动态调整主动压缩阈值。 */
     compactionDynamicThreshold: boolean;
+    /** 上下文治理引擎：corvex 为内置压缩，acp-kernel 交由 ACP 内核（实验性）。 */
+    contextEngine: ContextEngine;
     /** 是否启用跨轮滚动摘要，把被裁剪的历史压缩成持久化摘要。 */
     summaryEnabled: boolean;
     /** 是否在回复末尾附带下一步建议块，并在界面渲染可点击 chip。 */
@@ -246,6 +251,7 @@ const defaults: CorvexConfig = {
     compactionKeepRecentTokens: 20_000,
     compactionTriggerPercent: 85,
     compactionDynamicThreshold: true,
+    contextEngine: "corvex",
     summaryEnabled: true,
     followupsEnabled: true,
     followupsCount: 3,
@@ -306,6 +312,14 @@ function responseLanguage(value: unknown, fallback: ResponseLanguage): ResponseL
     throw new Error('agent.response_language must be "en" or "zh-CN"');
   }
   return language;
+}
+
+function contextEngine(value: unknown, fallback: ContextEngine): ContextEngine {
+  const engine = string(value, fallback);
+  if (engine !== "corvex" && engine !== "acp-kernel") {
+    throw new Error('agent.context_engine must be "corvex" or "acp-kernel"');
+  }
+  return engine;
 }
 
 function number(value: unknown, fallback: number): number {
@@ -535,6 +549,7 @@ function parseConfig(raw: unknown): CorvexConfig {
       compactionKeepRecentTokens: number(agent.compaction_keep_recent_tokens, defaults.agent.compactionKeepRecentTokens),
       compactionTriggerPercent: number(agent.compaction_trigger_percent, defaults.agent.compactionTriggerPercent ?? 85),
       compactionDynamicThreshold: boolean(agent.compaction_dynamic_threshold, defaults.agent.compactionDynamicThreshold),
+      contextEngine: contextEngine(agent.context_engine, defaults.agent.contextEngine),
       summaryEnabled: boolean(agent.summary_enabled, defaults.agent.summaryEnabled),
       followupsEnabled: boolean(agent.followups_enabled, defaults.agent.followupsEnabled),
       followupsCount: number(agent.followups_count, defaults.agent.followupsCount),
