@@ -33,8 +33,8 @@ import { toSkillInstallRequest } from "../agent/extensions/skill/index.js";
 import { imageUploadMaxBytes, maxImageBytesPerMessage, maxImagesPerMessage } from "../upload-constants.js";
 import { verifyAnswerClaims, type ClaimVerificationResult } from "../agent/extensions/claim-verification/index.js";
 import { parseFollowups, type ParsedFollowups } from "../agent/extensions/followups/index.js";
-import { getConversationSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
-import { buildGoalValidationRequest, parseGoalValidation, type GoalValidationResult } from "../agent/goal-validation.js";
+import { getConversationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
+import { buildGoalValidationRequest, getGoalValidationSystemPrompt, type GoalValidationResult } from "../agent/extensions/goal-validation/index.js";
 import {
   buildCommitMessagePrompt, getCommitMessageSystemPrompt, normalizeCommitMessage,
 } from "../agent/commit-message.js";
@@ -1502,14 +1502,17 @@ export class ConversationRunner {
       console.warn("goal validation workspace diff failed", { turnId: turn.turnId, error: errorMessage(error) });
     }
     try {
-      const response = await agent.generate({
+      let result: GoalValidationResult | undefined;
+      await agent.generate({
         taskType: "conversation",
         systemPrompt: getGoalValidationSystemPrompt(language),
         userPrompt: buildGoalValidationRequest({ criteria, answer, evidence, diff, diffTruncated, language }),
         noTools: true,
         responseLanguage: language,
+        // 验收器的 PASS/FAIL 由扩展在 message_end 解析后回传。
+        onGoalValidation: (value) => { result = value; },
       }, workspace.path, signal);
-      return parseGoalValidation(response.content, language);
+      return result;
     } catch (error) {
       console.warn("goal validation model call failed", { turnId: turn.turnId, error: errorMessage(error) });
       return undefined;

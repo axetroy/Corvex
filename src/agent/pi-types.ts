@@ -19,6 +19,7 @@ import type { ExecDelta } from "./extensions/execution/index.js";
 import type { SubagentHooks } from "./extensions/subagent/index.js";
 import type { ParsedFollowups } from "./extensions/followups/index.js";
 import type { ClaimVerificationResult } from "./extensions/claim-verification/index.js";
+import type { GoalValidationResult } from "./extensions/goal-validation/index.js";
 import type { SkillCommandCatalog, SkillInstallToolOptions } from "./extensions/skill/index.js";
 
 /**
@@ -144,6 +145,8 @@ export interface ModelRequest {
   onFollowupsParsed?: (result: ParsedFollowups, source: string) => void;
   /** 回答中的事实声明与工具证据比对后的校验结果。 */
   onClaimVerification?: (result: ClaimVerificationResult) => void;
+  /** 验收器回复的解析结果；由扩展回传。 */
+  onGoalValidation?: (result: GoalValidationResult) => void;
   /** 首轮标题生成上下文；非首轮不提供。 */
   titleContext?: {
     /** 用于生成标题的用户输入（已剥离斜杠指令）。 */

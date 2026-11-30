@@ -33,6 +33,7 @@ import { timeoutAfter } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension } from "./extensions/skill/index.js";
 import { createFollowupsExtension } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
+import { createGoalValidationExtension } from "./extensions/goal-validation/index.js";
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
@@ -916,6 +917,19 @@ export class PiAgent {
             }
           },
         }),
+        // 验收器回复由扩展解析，外层只消费 PASS/FAIL 结果。
+        ...(request.onGoalValidation
+          ? [createGoalValidationExtension({
+              language: noticeLanguage,
+              onResult: (result) => {
+                try {
+                  request.onGoalValidation?.(result);
+                } catch (error) {
+                  console.warn("goal validation callback failed", { error: errorMessage(error) });
+                }
+              },
+            })]
+          : []),
         // 首轮标题：开始时用用户输入生成，结束后再用用户输入 + 回答精炼。
         ...(request.titleContext && request.onTitle && request.isFirstTurn
           ? [createConversationTitleExtension({
