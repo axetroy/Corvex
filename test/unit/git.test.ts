@@ -532,10 +532,15 @@ describe("Git workflows", () => {
     const restored = await manager.prepareConversationWorkspace(7, conversationId, repositoryUrl, baseSha);
     expect(await readFile(join(restored.path, "a.txt"), "utf8")).toBe("edited\n");
     expect(await readFile(join(restored.path, "new.txt"), "utf8")).toBe("new file\n");
+    // 工作区记录的是真实检出的会话 ref 提交，不是旧的基线；
+    // git_push 省略 sha 时用的就是这个值，否则会把未发布改动留在本地。
+    expect(await git(restored.path, "rev-parse", "HEAD")).toBe(saved!.sha);
+    expect(restored.headSha).toBe(saved!.sha);
 
     await manager.discardConversationChanges(7, conversationId);
     expect(await manager.getConversationChanges(7, conversationId)).toBeUndefined();
     const fresh = await manager.prepareConversationWorkspace(7, conversationId, repositoryUrl, baseSha);
+    expect(fresh.headSha).toBe(baseSha);
     expect(await readFile(join(fresh.path, "a.txt"), "utf8")).toBe("original\n");
     await expect(lstat(join(fresh.path, "new.txt"))).rejects.toMatchObject({ code: "ENOENT" });
 

@@ -757,7 +757,9 @@ export class GitManager {
         authToken,
       );
       await this.touch(workspacePath);
-      return { projectId, workspaceName, path: workspacePath, headSha: expectedSha, submodules };
+      // 返回真实检出的提交：有未发布改动时 targetSha 是会话 ref 的提交，
+      // 调用方（git_push 默认 sha、新提交的父节点、检查点）期望的都是当前 HEAD，不是基线。
+      return { projectId, workspaceName, path: workspacePath, headSha: targetSha, submodules };
     });
   }
 
