@@ -12,22 +12,51 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: 'Home', link: '/' },
-          { text: 'Guide', link: '/guide' },
+          {
+            text: 'Guide',
+            items: [
+              { text: 'Getting started', link: '/guide' },
+              { text: 'Using the console', link: '/console' },
+              { text: 'What the agent can do', link: '/capabilities' },
+            ],
+          },
+          {
+            text: 'Reference',
+            items: [
+              { text: 'Configuration', link: '/configuration' },
+              { text: 'Context management', link: '/context' },
+              { text: 'HTTP API', link: '/http-api' },
+            ],
+          },
           { text: 'Architecture', link: '/architecture' },
-          { text: 'Configuration', link: '/configuration' },
-          { text: 'Context', link: '/context' },
-          { text: 'HTTP API', link: '/http-api' },
           { text: 'Operations', link: '/operations' },
         ],
         sidebar: [
           {
-            text: 'Documentation',
+            text: 'Get started',
             items: [
               { text: 'Getting started', link: '/guide' },
+              { text: 'Using the console', link: '/console' },
+            ],
+          },
+          {
+            text: 'Capabilities and concepts',
+            items: [
+              { text: 'What the agent can do', link: '/capabilities' },
               { text: 'Architecture and workflow', link: '/architecture' },
-              { text: 'Configuration reference', link: '/configuration' },
               { text: 'Context management', link: '/context' },
+            ],
+          },
+          {
+            text: 'Reference',
+            items: [
+              { text: 'Configuration reference', link: '/configuration' },
               { text: 'HTTP API reference', link: '/http-api' },
+            ],
+          },
+          {
+            text: 'Operations',
+            items: [
               { text: 'Runtime and operations', link: '/operations' },
             ],
           },
@@ -42,22 +71,51 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: '首页', link: '/zh-CN/' },
-          { text: '使用指南', link: '/zh-CN/guide' },
-          { text: '架构与流程', link: '/zh-CN/architecture' },
-          { text: '配置参考', link: '/zh-CN/configuration' },
-          { text: '上下文管理', link: '/zh-CN/context' },
-          { text: 'HTTP 接口', link: '/zh-CN/http-api' },
-          { text: '运行与运维', link: '/zh-CN/operations' },
+          {
+            text: '指南',
+            items: [
+              { text: '快速开始', link: '/zh-CN/guide' },
+              { text: '使用运维台', link: '/zh-CN/console' },
+              { text: 'Agent 能力', link: '/zh-CN/capabilities' },
+            ],
+          },
+          {
+            text: '参考',
+            items: [
+              { text: '配置参考', link: '/zh-CN/configuration' },
+              { text: '上下文管理', link: '/zh-CN/context' },
+              { text: 'HTTP 接口', link: '/zh-CN/http-api' },
+            ],
+          },
+          { text: '架构', link: '/zh-CN/architecture' },
+          { text: '运维', link: '/zh-CN/operations' },
         ],
         sidebar: [
           {
-            text: '文档',
+            text: '开始',
             items: [
               { text: '快速开始', link: '/zh-CN/guide' },
+              { text: '使用运维台', link: '/zh-CN/console' },
+            ],
+          },
+          {
+            text: '能力与概念',
+            items: [
+              { text: 'Agent 能力', link: '/zh-CN/capabilities' },
               { text: '架构与工作流程', link: '/zh-CN/architecture' },
-              { text: '配置参考', link: '/zh-CN/configuration' },
               { text: '上下文管理', link: '/zh-CN/context' },
+            ],
+          },
+          {
+            text: '参考',
+            items: [
+              { text: '配置参考', link: '/zh-CN/configuration' },
               { text: 'HTTP 接口参考', link: '/zh-CN/http-api' },
+            ],
+          },
+          {
+            text: '运维',
+            items: [
               { text: '运行环境与运维', link: '/zh-CN/operations' },
             ],
           },
