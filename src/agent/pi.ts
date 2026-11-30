@@ -81,7 +81,7 @@ export { getAgentToolAccess } from "./tool-access.js";
 
 /** 128K-token 窗口下的保守请求字节下限；窗口更大时由 `resolveMaxPromptBytes` 放大。 */
 export const maxAgentPromptBytes = 96 << 10;
-/** Keep initial workflow payload below the total prompt cap to reserve system prompt space. */
+/** 初始请求正文的字节上限，低于总提示词上限以给 system 提示留出空间。 */
 export const maxAgentUserPromptBytes = 80 << 10;
 /** 估算用的固定开销：system 提示、工具定义与消息框架。 */
 const framingOverheadTokens = 2_000;
@@ -119,6 +119,7 @@ export function resolveThinkingBudgets(maxOutputTokens: number): Record<string, 
  * 仅在尚未执行任何工具时上层才据此降级思考等级重试；已执行工具则直接判失败，避免重放外部写入。
  */
 export class EmptyCompletionError extends Error {
+  /** 固定错误文案，便于上层按类型判断是否降级思考等级重试。 */
   constructor() {
     super("Pi returned an empty completion");
     this.name = "EmptyCompletionError";
@@ -212,6 +213,7 @@ export function createSteerChannel(): SteerChannel {
     return steer(text);
   };
   return {
+    /** 绑定会话就绪后的投递函数，并立即排空此前缓冲的插话。 */
     bind(steer) {
       if (closed) return;
       deliver = steer;
@@ -222,6 +224,7 @@ export function createSteerChannel(): SteerChannel {
         });
       }
     },
+    /** 投递一条插话；未就绪时缓冲，已结束时返回 unavailable。 */
     async send(text) {
       if (closed) return "unavailable";
       if (!deliver) {
@@ -238,6 +241,7 @@ export function createSteerChannel(): SteerChannel {
         return "unavailable";
       }
     },
+    /** 关闭通道并返回尚未投递的缓冲，交给上层降级为排队消息。 */
     close() {
       closed = true;
       deliver = undefined;
@@ -246,12 +250,15 @@ export function createSteerChannel(): SteerChannel {
       statusListeners.length = 0;
       return undelivered;
     },
+    /** 返回已投递的文本，供上下文超限重试时重新注入新会话。 */
     delivered() {
       return sent;
     },
+    /** 注册插话状态监听：排队等待工具轮结束，送达表示已进入模型上下文。 */
     onStatus(listener) {
       statusListeners.push(listener);
     },
+    /** 由 SDK 队列变化驱动：文本离开 steering 队列即视为已送达，按新增条数通知。 */
     markDelivered(pendingSteering) {
       // SDK 从 steering 队列移除的文本 = 已被模型消费；按新增条数通知，避免重复提示。
       const remaining = sent.filter((text) => pendingSteering.includes(text));
@@ -264,6 +271,10 @@ export function createSteerChannel(): SteerChannel {
   };
 }
 
+/**
+ * 判断一次流式事件是否已经产出可见内容（正文、思考或工具调用）。
+ * 空正文重试据此区分「模型什么都没生成」与「生成后才失败」，避免重放已执行的工具。
+ */
 function hasGeneratedOutput(event: AssistantMessageEvent): boolean {
   if (event.type === "text_delta" || event.type === "thinking_delta" || event.type === "toolcall_delta") {
     return event.delta.length > 0;
@@ -278,7 +289,19 @@ function hasGeneratedOutput(event: AssistantMessageEvent): boolean {
   return false;
 }
 
+/**
+ * 模型调用封装：每次请求创建独立的 Pi 会话，注入受限工具与扩展，
+ * 负责提示词预算、超限/空正文重试、轨迹记录、每日额度与会话状态持久化。
+ * 存储与 GitLab 客户端都是可选依赖，便于在测试里只提供必要能力。
+ */
 export class PiAgent {
+  /**
+   * @param config 全局配置，每次请求可传入覆盖值用于重试降级。
+   * @param store 可选的持久化存储，用于轨迹、额度与会话条目。
+   * @param git 可选的 Git 只读能力，供 grep / diff 扩展使用。
+   * @param gitlab 可选的 GitLab 客户端，未传时回退到请求级客户端。
+   * @param hooks 可选的生命周期钩子，用于指标与插件扩展。
+   */
   constructor(
     private readonly config: CorvexConfig,
     private readonly store?: AppStore,
@@ -290,10 +313,15 @@ export class PiAgent {
   /** 每个对话最近几轮的 token 增长样本，用于平滑自适应压缩阈值。 */
   private readonly growthByConversation = new Map<string, number[]>();
 
+  /** 读取指定轮次与尝试的轨迹条目；没有存储时返回空数组。 */
   getTraceEntries(scope: TraceScope, attempt: number): TraceEntry[] {
     return this.store?.getTraceEntries(scope, attempt) ?? [];
   }
 
+  /**
+   * 执行一次完整模型请求：校验提示词与字节预算、预留每日额度、创建会话并运行循环，
+   * 遇到上下文超限或空正文时按策略降级重试。失败不重试外部写入已发生的轮次。
+   */
   async generate(
     request: ModelRequest,
     workingDirectory: string,
@@ -466,6 +494,11 @@ export class PiAgent {
     return response;
   }
 
+  /**
+   * 创建并驱动一次 Pi 会话：装配工具与扩展、订阅流式事件、记录轨迹与用量、
+   * 维护会话条目与自适应压缩阈值，最后返回助手正文与 token 统计。
+   * 不改变外部状态，所有副作用通过注入的回调与存储完成。
+   */
   private async runSession(
     request: ModelRequest,
     workingDirectory: string,
@@ -697,6 +730,7 @@ export class PiAgent {
       ),
     );
 
+    /** 把上下文治理提示推给 UI；回调异常只记日志，不能影响模型循环。 */
     const emitContextStream = (context: ConversationStreamContext) => {
       if (!request.onContextDelta) return;
       try {
@@ -767,7 +801,10 @@ export class PiAgent {
           },
         }
       : undefined;
-    // 硬熔断共用同一出口：预算扩展与工具循环扩展各自判定，但都经这里落终态并 abort。
+    /**
+     * 硬熔断的统一出口：预算扩展与工具循环扩展各自判定，都经这里落终态并中止会话。
+     * 只处理第一次，避免多个扩展同时触发时重复 abort。
+     */
     const handleExhausted = (reason: BudgetExhaustedReason, value: number) => {
       if (hardStopError) return;
       const error = new BudgetExhaustedError(reason, value, noticeLanguage);
@@ -1409,6 +1446,7 @@ export class PiAgent {
         activeTools.delete(event.toolCallId);
       }
     });
+    /** 外部取消信号到达时中止当前会话；在 finally 里统一解绑。 */
     const abort = () => {
       void session.abort();
     };
@@ -1451,8 +1489,10 @@ export class PiAgent {
           }
         }, 1_000)
       : undefined;
-    // 成功、超时、取消或报错都把已积累的会话条目落盘：下一轮用当前提示词重建系统消息，
-    // 只恢复真实的 tool_use/tool_result 链，让中断后仍能接着做而不是只靠文本摘要。
+    /**
+     * 成功、超时、取消或报错都把已积累的会话条目落盘：下一轮用当前提示词重建系统消息，
+     * 只恢复真实的 tool_use/tool_result 链，让中断后仍能接着做而不是只靠文本摘要。
+     */
     const persistSessionEntries = () => {
       if (!sessionKey) return;
       try {
@@ -1631,6 +1671,7 @@ export class PiAgent {
     }
   }
 
+  /** 记录一条轨迹的开始；没有存储或写入失败时返回 undefined，不影响主流程。 */
   private startTrace(
     trace: TraceContext,
     kind: TraceKind,
@@ -1661,6 +1702,7 @@ export class PiAgent {
     }
   }
 
+  /** 用终态与用量补全一条轨迹；写入失败只记日志，不改变模型执行结果。 */
   private finishTrace(
     traceId: number | undefined,
     status: "succeeded" | "failed",
