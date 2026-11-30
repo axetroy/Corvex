@@ -90,6 +90,8 @@ export function getGoalValidationSystemPrompt(language: ResponseLanguage): strin
 export interface GoalValidationResult {
   passed: boolean;
   reason: string;
+  /** 验收器本身不可用；分明「未验证」与「验证未通过」，避免静默放行。 */
+  unavailable?: boolean;
 }
 
 /** 解析验收器回复；无法识别时按失败处理，避免把乱码当成通过。 */

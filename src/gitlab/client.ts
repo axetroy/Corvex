@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isRecord } from "../guards.js";
 
@@ -1484,9 +1485,14 @@ export class GitLabClient {
     signal?: AbortSignal,
     method: "POST" | "PUT" | "DELETE" = "POST",
   ): Promise<GitLabWriteReceipt> {
+    // 确定性幂等键：同一操作的重试携带同一个键，便于服务端去重；
+    // GitLab 不识别该头时也无害，不会改变请求语义。
+    const idempotencyKey = createHash("sha256")
+      .update(`${method}:${path}:${form.toString()}`)
+      .digest("hex");
     let response: Response;
     try {
-      response = await this.request(path, this.currentToken(), method, signal, form);
+      response = await this.request(path, this.currentToken(), method, signal, form, idempotencyKey);
     } catch (error) {
       throw new GitLabWriteError(`GitLab write outcome is unknown: ${String(error)}`, error);
     }
@@ -1510,6 +1516,7 @@ export class GitLabClient {
     method: "GET" | "POST" | "PUT" | "DELETE",
     signal?: AbortSignal,
     form?: URLSearchParams,
+    idempotencyKey?: string,
   ): Promise<Response> {
     if (!token) throw new Error("GitLab API token is required for this request");
     const baseUrl = this.requireBaseUrl();
@@ -1525,6 +1532,7 @@ export class GitLabClient {
           headers: {
             authorization: `Bearer ${token}`,
             ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+            ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
           },
           body: form,
           signal: requestSignal,

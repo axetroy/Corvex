@@ -537,6 +537,9 @@ export class PiAgent {
   ): Promise<ModelResponse> {
     // 轮次级语言优先于全局配置：UI 按用户语言发送，所有可见提示必须一致使用。
     const noticeLanguage = request.responseLanguage ?? config.agent.responseLanguage;
+    // 墙钟硬顶的倒计时基准；与 generate 的 wallTimer 同源，供 UI 显示剩余时间。
+    const wallLimitMs = config.agent.sessionMaxWallTime ?? 0;
+    const wallStartedAt = Date.now();
     // 无响应看门狗独立于上级信号：超时后中止当前会话，让轮次尽快以明确错误收尾，
     // 而不是在「运行中」状态下空等 SDK 多次重试。
     const stallController = new AbortController();
@@ -1581,7 +1584,16 @@ export class PiAgent {
                 id: waitingId,
                 limitMs: stallMs,
                 remainingMs: Math.max(0, stallMs - idleMs),
+                kind: "stall",
               });
+              if (wallLimitMs > 0) {
+                request.onDeadlineDelta?.({
+                  id: `wall-${request.turnId ?? "turn"}`,
+                  limitMs: wallLimitMs,
+                  remainingMs: Math.max(0, wallLimitMs - (Date.now() - wallStartedAt)),
+                  kind: "wall",
+                });
+              }
             } catch (error) {
               console.warn("deadline stream callback failed", { error: errorMessage(error) });
             }

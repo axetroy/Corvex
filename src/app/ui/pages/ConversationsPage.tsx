@@ -143,6 +143,7 @@ function MessageContent({
   timeline,
   waitingSince,
   progress,
+  deadline,
   onSuggestion,
   showSuggestions,
   execs,
@@ -164,6 +165,7 @@ function MessageContent({
   waitingSince?: number | null;
   /** 长任务进度快照；仅在流式期间展示。 */
   progress?: ConversationProgress;
+  deadline?: Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"];
   onSuggestion?: (text: string) => void;
   /** 命令终端状态：execId → 显示条目；流式期间用实时状态，刷新后从落库输出还原。 */
   execs?: ReadonlyMap<string, ExecDisplay>;
@@ -258,9 +260,22 @@ function MessageContent({
       {streaming && waitingSince !== null && waitingSince !== undefined ? (
         <ModelWaiting since={waitingSince} copy={copy} />
       ) : null}
-      {streaming && progress ? (
+      {streaming && (progress || deadline) ? (
         <div className="conversation-progress" role="status" aria-live="off">
-          {`${progress.round}${progress.maxRounds ? `/${progress.maxRounds}` : ""} rounds · ${progress.toolCalls}${progress.maxToolCalls ? `/${progress.maxToolCalls}` : ""} tools · ${progress.outputTokens} tok · ${Math.floor(progress.elapsedMs / 1_000)}s`}
+          {[
+            progress
+              ? `${progress.round}${progress.maxRounds ? `/${progress.maxRounds}` : ""} rounds · ${progress.toolCalls}${progress.maxToolCalls ? `/${progress.maxToolCalls}` : ""} tools · ${progress.outputTokens} tok · ${Math.floor(progress.elapsedMs / 1_000)}s`
+              : "",
+            deadline
+              ? `${deadline.kind === "wall" ? "wall" : "idle"} left ${Math.ceil(deadline.remainingMs / 1_000)}s`
+              : "",
+            progress?.dailyTokenRemainingRatio !== undefined
+              ? `day tokens ${Math.round(progress.dailyTokenRemainingRatio * 100)}%`
+              : "",
+            progress?.dailyCostRemainingRatio !== undefined
+              ? `day cost ${Math.round(progress.dailyCostRemainingRatio * 100)}%`
+              : "",
+          ].filter(Boolean).join(" · ")}
         </div>
       ) : null}
       {settled ? (
@@ -477,6 +492,7 @@ export function ConversationsPage({
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   /** 最近一次结构化进度快照；按轮次替换，轮次结束后清空。 */
   const [progress, setProgress] = useState<ConversationProgress | undefined>(undefined);
+  const [deadline, setDeadline] = useState<Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"] | undefined>(undefined);
   useEffect(() => {
     let active = true;
     if (!selectedConversationId) {
@@ -697,6 +713,7 @@ export function ConversationsPage({
         },
         onQueue: () => void loadFollowUps(),
         onProgress: (snapshot) => setProgress(snapshot),
+        onDeadline: (snapshot) => setDeadline(snapshot),
         onDone: (status) => {
           if (flushTimer !== undefined) window.clearTimeout(flushTimer);
           flushTimer = undefined;
@@ -1409,6 +1426,7 @@ export function ConversationsPage({
         timeline={timeline}
         waitingSince={streaming ? waitingSince : null}
         progress={streaming ? progress : undefined}
+        deadline={streaming ? deadline : undefined}
         execs={execs}
         conversationId={selectedConversationId}
         onSuggestion={(text) => applySuggestion(text)}

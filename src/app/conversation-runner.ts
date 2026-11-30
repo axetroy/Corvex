@@ -93,6 +93,8 @@ export class ConversationRunner {
   private readonly execStops = new Map<string, { turnId: string; stop: (reason: string) => void }>();
   /** 每个对话只允许一个排队消费者，避免并发轮次重复取出同一条补充。 */
   private readonly draining = new Set<string>();
+  /** 排队消息连续失败后的指数退避，避免同一失败项被高频重试。 */
+  private readonly followUpBackoff = new Map<string, { attempts: number; nextAt: number }>();
   /** 上次检查 worktree 大小的时间：高频对话不必每轮都遍历（node_modules 可达百万文件）。 */
   private readonly workspaceSizeCheckedAt = new Map<string, number>();
   /** 正在送进各轮次的插话正文，供 SSE delivered 事件复用（SDK 状态回调本身不带文本）。 */
@@ -1150,6 +1152,8 @@ export class ConversationRunner {
     try {
       const signal = this.shutdownSignal ?? new AbortController().signal;
       while (!this.hasActiveTurn(conversationId)) {
+        const backoff = this.followUpBackoff.get(conversationId);
+        if (backoff && Date.now() < backoff.nextAt) break;
         const item = this.store.takeNextFollowUp(conversationId);
         if (!item) break;
         this.publishQueue(conversationId);
@@ -1175,9 +1179,14 @@ export class ConversationRunner {
           });
           // 排出来的轮次不再触发下一轮消费，避免递归；下面的 while 继续处理队列。
           await this.runTurn(created.turnId, signal, client, responseLanguage, false);
+          this.followUpBackoff.delete(conversationId);
         } catch (error) {
           this.store.restoreFollowUp(conversationId, item.content);
           this.publishQueue(conversationId);
+          // 指数退避：连续失败时逐步拉长重试间隔，上限 30 分钟。
+          const attempts = (this.followUpBackoff.get(conversationId)?.attempts ?? 0) + 1;
+          const delayMs = Math.min(30_000 * 2 ** (attempts - 1), 30 * 60_000);
+          this.followUpBackoff.set(conversationId, { attempts, nextAt: Date.now() + delayMs });
           console.warn("queued conversation follow-up could not start", {
             conversationId,
             error: errorMessage(error),
@@ -1693,7 +1702,14 @@ export class ConversationRunner {
       return result;
     } catch (error) {
       console.warn("goal validation model call failed", { turnId: turn.turnId, error: errorMessage(error) });
-      return undefined;
+      // 显式标注「未验证」，不再静默按通过处理；但不触发自动续跑（故障不会自行恢复）。
+      return {
+        passed: false,
+        unavailable: true,
+        reason: language === "zh-CN"
+          ? "验收器不可用，本轮结果未能独立验证。"
+          : "The validator was unavailable; this turn could not be independently verified.",
+      };
     }
   }
 
@@ -2015,7 +2031,23 @@ export class ConversationRunner {
               },
               onScheduleCard: (card) => this.publishStream(turn.turnId, { type: "scheduled_task_card", card }),
               onContextDelta: (context) => this.publishStream(turn.turnId, { type: "context", context }),
-              onProgressDelta: (progress) => this.publishStream(turn.turnId, { type: "progress", progress }),
+              onProgressDelta: (progress) => {
+                const usage = this.store.getDailyUsage();
+                const tokenBudget = this.config.agent.dailyTokenBudget;
+                const costBudget = this.config.agent.maxCostUsd;
+                this.publishStream(turn.turnId, {
+                  type: "progress",
+                  progress: {
+                    ...progress,
+                    ...(tokenBudget > 0
+                      ? { dailyTokenRemainingRatio: Math.max(0, 1 - usage.tokens / tokenBudget) }
+                      : {}),
+                    ...(costBudget > 0
+                      ? { dailyCostRemainingRatio: Math.max(0, 1 - usage.costUsd / costBudget) }
+                      : {}),
+                  },
+                });
+              },
               onDeadlineDelta: (deadline) => this.publishStream(turn.turnId, { type: "deadline", deadline }),
               onCheckpointDelta: (checkpoint) => this.publishStream(turn.turnId, { type: "checkpoint", checkpoint }),
               onFollowupsParsed: (result, source) => {
@@ -2122,8 +2154,8 @@ export class ConversationRunner {
           context: {
             id: `goal-validation-${turn.turnId}`,
             text: language === "zh-CN"
-              ? `独立验收未通过：${validation.reason}`
-              : `Independent validation failed: ${validation.reason}`,
+              ? `${validation.unavailable ? "未能独立验证" : "独立验收未通过"}：${validation.reason}`
+              : `${validation.unavailable ? "Not independently verified" : "Independent validation failed"}: ${validation.reason}`,
           },
         });
       }
@@ -2137,7 +2169,10 @@ export class ConversationRunner {
           ? parseFollowups(answer.content, this.config.agent.followupsCount)
           : { content: answer.content, suggestions: [] };
       if (validation && !validation.passed) {
-        parsed.content = `${language === "zh-CN" ? "【独立验收未通过】" : "[Independent validation failed]"} ${validation.reason}\n\n${parsed.content}`;
+        const label = validation.unavailable
+          ? (language === "zh-CN" ? "【未能独立验证】" : "[Not independently verified]")
+          : (language === "zh-CN" ? "【独立验收未通过】" : "[Independent validation failed]");
+        parsed.content = `${label} ${validation.reason}\n\n${parsed.content}`;
       }
       this.store.finishConversationTurn(turn.turnId, parsed.content, answer.model, parsed.suggestions, {
         read: answer.usage.cacheReadTokens,
@@ -2146,7 +2181,8 @@ export class ConversationRunner {
       if (validation) {
         if (validation.passed) {
           this.store.updateContinuationState(turn.conversationId, { status: "completed", reason: "goal_met" });
-        } else {
+        } else if (!validation.unavailable) {
+          // 验收器故障不会自行恢复，不触发自动续跑；只保留显式的「未验证」标注。
           await this.maybeContinue(
             turn.conversationId, "validation_failed", validation.reason, language, answer.usage.outputTokens,
           );

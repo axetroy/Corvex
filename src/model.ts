@@ -559,6 +559,10 @@ export interface ConversationProgress {
   maxOutputTokens?: number;
   /** 工具调用预算。 */
   maxToolCalls?: number;
+  /** 当日 token 预算剩余比例（0–1），未设置预算时省略。 */
+  dailyTokenRemainingRatio?: number;
+  /** 当日费用预算剩余比例（0–1），未设置预算时省略。 */
+  dailyCostRemainingRatio?: number;
 }
 
 /**
@@ -593,7 +597,16 @@ export type ConversationStreamEvent =
   /** 轮次进度：模型轮次、工具调用、输出 token 与预算上限。 */
   | { type: "progress"; progress: ConversationProgress }
   /** 无进展截止时间；剩余时间归零前模型仍有活动就安全。 */
-  | { type: "deadline"; deadline: { id: string; limitMs: number; remainingMs: number } }
+  | {
+      type: "deadline";
+      deadline: {
+        id: string;
+        limitMs: number;
+        remainingMs: number;
+        /** stall=无响应倒计时；wall=单轮墙钟硬顶。 */
+        kind?: "stall" | "wall";
+      };
+    }
   /** 可续跑检查点已落盘（会话条目与基线 SHA）。 */
   | { type: "checkpoint"; checkpoint: { id: string; sha?: string; at: string } }
   /** 插话状态：queued=已接收，等当前工具轮结束；delivered=已进入模型上下文。 */

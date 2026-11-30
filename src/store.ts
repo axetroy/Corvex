@@ -1195,6 +1195,21 @@ export class AppStore {
     return day;
   }
 
+  /** 读取当日已用 + 预留的 token 与费用，供 UI 展示预算余量。 */
+  getDailyUsage(): { tokens: number; costUsd: number } {
+    const day = new Date().toISOString().slice(0, 10);
+    const tokenRow = this.db.prepare(
+      "SELECT used_tokens,reserved_tokens FROM model_token_usage WHERE day=?",
+    ).get(day) as { used_tokens: number; reserved_tokens: number } | undefined;
+    const costRow = this.db.prepare(
+      "SELECT used_usd,reserved_usd FROM model_cost_usage WHERE day=?",
+    ).get(day) as { used_usd: number; reserved_usd: number } | undefined;
+    return {
+      tokens: Number(tokenRow?.used_tokens ?? 0) + Number(tokenRow?.reserved_tokens ?? 0),
+      costUsd: Number(costRow?.used_usd ?? 0) + Number(costRow?.reserved_usd ?? 0),
+    };
+  }
+
   /** 预留当日模型费用；超额抛统一预算错误，按 UTC 日归集。 */
   reserveModelCost(limitUsd: number, costUsd: number): string {
     if (limitUsd <= 0 || costUsd <= 0) {

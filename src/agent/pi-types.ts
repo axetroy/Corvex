@@ -179,6 +179,8 @@ export interface ModelRequest {
     limitMs: number;
     /** 剩余时间（毫秒），最小为 0。 */
     remainingMs: number;
+    /** stall=无响应倒计时；wall=单轮墙钟硬顶。 */
+    kind?: "stall" | "wall";
   }) => void;
   /** 可续跑检查点已落盘。 */
   onCheckpointDelta?: (checkpoint: {
