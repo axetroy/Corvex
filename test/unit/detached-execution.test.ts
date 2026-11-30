@@ -64,4 +64,21 @@ describe("detached execution", () => {
     expect(current.stdout.length).toBeLessThanOrEqual(4);
     expect(current.truncated).toBe(true);
   });
+
+  it("lists finished jobs once until they are marked notified", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    const job = await store.start(`node -e "process.stdout.write('done')"`, root, 1_024);
+    let current = job;
+    for (let i = 0; i < 200 && current.status === "running"; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      current = (await store.poll(job.jobId)) ?? current;
+    }
+    expect(current.status).toBe("completed");
+    const first = await store.listUnnotified();
+    expect(first.some((item) => item.jobId === job.jobId)).toBe(true);
+    await store.markNotified(job.jobId);
+    const second = await store.listUnnotified();
+    expect(second.some((item) => item.jobId === job.jobId)).toBe(false);
+  });
 });

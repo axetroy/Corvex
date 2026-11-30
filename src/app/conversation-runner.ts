@@ -24,6 +24,8 @@ import { buildStaleConflictNote, type StaleConflictDetail } from "./stale-confli
 import { buildConversationPrompt, chunkForSummary, estimateConservativeTokens, resolveHistoryBudgetTokens, trimHistory } from "../agent/budget.js";
 import { buildFailureSummary, buildToolEvidence } from "../agent/tool-evidence.js";
 import { writeTaskStateFile, type TaskStateSnapshot } from "../agent/extensions/task-state/index.js";
+import { DetachedJobStore } from "../agent/execution/detached.js";
+import type { BackgroundResult } from "../agent/extensions/background-notify/index.js";
 import { buildHistoryUploadIndex, buildUploadContext, uploadRoots } from "./upload.js";
 import { isContinuationRequest } from "./conversation-continuation.js";
 import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
@@ -1152,6 +1154,22 @@ export class ConversationRunner {
     }
   }
 
+  /** 收集已结束的后台命令结果并标记已通知；重启后也能从磁盘补收。 */
+  private async collectBackgroundResults(): Promise<BackgroundResult[]> {
+    const jobs = new DetachedJobStore(join(this.config.storage.root, "exec-jobs"));
+    const snapshots = await jobs.listUnnotified();
+    const results: BackgroundResult[] = snapshots.map((item) => ({
+      jobId: item.jobId,
+      command: item.command,
+      status: item.status,
+      exitCode: item.exitCode,
+      stdout: item.stdout,
+      truncated: item.truncated,
+    }));
+    for (const result of results) await jobs.markNotified(result.jobId);
+    return results;
+  }
+
   /** 构造任务交接快照：SQLite 是权威来源，磁盘文档只是可读投影。 */
   private buildTaskStateSnapshot(turn: ConversationTurnContext): TaskStateSnapshot {
     const plan = this.store.getConversationPlan(turn.conversationId)?.steps ?? [];
@@ -1598,6 +1616,8 @@ export class ConversationRunner {
     }
     const stepContext = { turnId: turn.turnId, attempt: turn.attempt };
     try {
+      // 上一轮启动的后台命令若已结束，作为不可信结果注入本轮上下文。
+      const backgroundResults = await this.collectBackgroundResults();
       const branch = await traceExecutionStep(
         this.store,
         stepContext,
@@ -1911,6 +1931,7 @@ export class ConversationRunner {
                 claimResult = result;
               },
               continuationPrompt: isAutoContinuation ? turn.request : undefined,
+              backgroundResults,
               taskState: {
                 snapshot: () => this.buildTaskStateSnapshot(turn),
                 write: (markdown) => writeTaskStateFile(this.config.storage.root, turn.conversationId, markdown),

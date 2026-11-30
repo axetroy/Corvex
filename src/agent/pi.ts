@@ -37,6 +37,7 @@ import { createGoalValidationExtension } from "./extensions/goal-validation/inde
 import { createContinuationExtension } from "./extensions/continuation/index.js";
 import { createIncrementalCheckpointExtension } from "./extensions/checkpoint/index.js";
 import { createTaskStateExtension } from "./extensions/task-state/index.js";
+import { createBackgroundNotifyExtension } from "./extensions/background-notify/index.js";
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
@@ -939,6 +940,12 @@ export class PiAgent {
           : []),
         // 轮内增量 checkpoint：每若干次工具调用落一次会话条目，硬崩溃时少丢进度。
         createIncrementalCheckpointExtension({ onCheckpoint: () => persistSessionEntries() }),
+        ...(request.backgroundResults && request.backgroundResults.length > 0
+          ? [createBackgroundNotifyExtension({
+              results: request.backgroundResults,
+              language: noticeLanguage,
+            })]
+          : []),
         // 任务交接文档：每轮结束刷新磁盘投影，供新 worker 或人工接手。
         ...(request.taskState
           ? [createTaskStateExtension({

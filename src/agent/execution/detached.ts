@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { open, mkdir, readFile, writeFile } from "node:fs/promises";
+import { open, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../../errors.js";
 
@@ -24,6 +24,8 @@ interface DetachedJobMeta {
   status: DetachedJobStatus;
   exitCode: number | null;
   reason?: string;
+  /** 结果是否已作为完成通知注入过后续轮次，避免重复提醒。 */
+  notified?: boolean;
 }
 
 export interface DetachedJobSnapshot {
@@ -122,6 +124,41 @@ export class DetachedJobStore {
       meta.exitCode = null;
     }
     return this.snapshot(jobId, meta);
+  }
+
+  /** 列出已完成但尚未通知的后台 job；进程重启后也能从磁盘恢复。 */
+  async listUnnotified(): Promise<DetachedJobSnapshot[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.root);
+    } catch {
+      return [];
+    }
+    const found: DetachedJobSnapshot[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const jobId = name.slice(0, -5);
+      try {
+        const meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
+        if (meta.status === "running" || meta.notified) continue;
+        found.push(await this.snapshot(jobId, meta));
+      } catch {
+        // 元数据损坏的条目跳过，不影响其它 job。
+      }
+    }
+    return found;
+  }
+
+  /** 标记结果已通知，防止重启后重复注入。 */
+  async markNotified(jobId: string): Promise<void> {
+    let meta: DetachedJobMeta;
+    try {
+      meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
+    } catch {
+      return;
+    }
+    meta.notified = true;
+    await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
   }
 
   /** 停止后台命令；非 Windows 用负 PID 杀掉整个进程组。 */
