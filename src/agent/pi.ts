@@ -33,7 +33,7 @@ import { timeoutAfter } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension } from "./extensions/skill/index.js";
 import { createFollowupsExtension } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
-import { createTitleExtension } from "./extensions/title/index.js";
+import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
 import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
@@ -872,11 +872,13 @@ export class PiAgent {
             }
           },
         }),
-        // 首轮标题精炼：agent 循环结束后由扩展自己调用模型并回传结果。
-        ...(request.titleRequest && request.onTitle && request.isFirstTurn
-          ? [createTitleExtension({
-              firstTurn: true,
-              titleRequest: request.titleRequest,
+        // 首轮标题：开始时用用户输入生成，结束后再用用户输入 + 回答精炼。
+        ...(request.titleContext && request.onTitle && request.isFirstTurn
+          ? [createConversationTitleExtension({
+              isFirstTurn: request.isFirstTurn,
+              userRequest: request.titleContext.userRequest,
+              deterministicTitle: request.titleContext.deterministicTitle,
+              currentTitle: request.titleContext.currentTitle,
               language: noticeLanguage,
               workspacePath: workingDirectory,
               signal: signal ?? new AbortController().signal,

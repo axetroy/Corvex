@@ -6,7 +6,7 @@ import { errorMessage } from "../errors.js";
 import { isTimeoutError } from "../agent/timeout.js";
 import { isBudgetExhaustedError } from "../agent/task-budget.js";
 import { applyActiveModel } from "../config/settings.js";
-import { conversationCapabilities, isTransientContextNotice } from "../model.js";
+import { conversationCapabilities, isTransientContextNotice, normalizeConversationTitle } from "../model.js";
 import { fingerprintToolCatalog } from "../agent/extensions/tool-catalog/index.js";
 import type { Conversation, ConversationFollowUp, ConversationProcessEntry, ConversationSkill, ConversationStreamEvent, ConversationTurnContext, ConversationTurnStatus, ResponseLanguage } from "../model.js";
 import type { AppStore } from "../store.js";
@@ -36,7 +36,7 @@ import { parseFollowups, type ParsedFollowups } from "../agent/extensions/follow
 import { getConversationSystemPrompt, getGoalValidationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
 import { buildGoalValidationRequest, parseGoalValidation, type GoalValidationResult } from "../agent/goal-validation.js";
 import { builtinSubagents, type SubagentHooks } from "../agent/extensions/subagent/index.js";
-import { resolveCommandRequest } from "./conversation-command.js";
+import { resolveCommandRequest, stripConversationCommand } from "./conversation-command.js";
 import type { SkillStore } from "../agent/skill-store.js";
 import type { SkillRegistry } from "../agent/skill-registry.js";
 import { assignSkillLabels } from "../agent/fs/virtual-path.js";
@@ -1751,10 +1751,15 @@ export class ConversationRunner {
               onClaimVerification: (result) => {
                 claimResult = result;
               },
-              titleRequest: turn.history.length === 0
-                ? resolveCommandRequest(turn.request, this.skillLookup(turn.conversationId)).titleRequest
-                : undefined,
               isFirstTurn: turn.history.length === 0,
+              titleContext: turn.history.length === 0 ? (() => {
+                const userRequest = resolveCommandRequest(turn.request, this.skillLookup(turn.conversationId)).titleRequest;
+                return {
+                  userRequest,
+                  deterministicTitle: normalizeConversationTitle(stripConversationCommand(userRequest), language),
+                  currentTitle: this.store.getConversation(turn.conversationId)?.title ?? "",
+                };
+              })() : undefined,
               onTitle: (title) => this.store.refineConversationTitle(turn.conversationId, title),
               onExecStart: (execId, stop) => this.execStops.set(execId, { turnId: turn.turnId, stop }),
               onExecEnd: (execId) => this.execStops.delete(execId),

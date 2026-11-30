@@ -144,12 +144,19 @@ export interface ModelRequest {
   onFollowupsParsed?: (result: ParsedFollowups, source: string) => void;
   /** 回答中的事实声明与工具证据比对后的校验结果。 */
   onClaimVerification?: (result: ClaimVerificationResult) => void;
-  /** 首轮请求原文，供标题精炼扩展在模型循环结束后调用。 */
-  titleRequest?: string;
-  /** 是否是对话首轮；仅首轮启用标题精炼扩展。 */
+  /** 首轮标题生成上下文；非首轮不提供。 */
+  titleContext?: {
+    /** 用于生成标题的用户输入（已剥离斜杠指令）。 */
+    userRequest: string;
+    /** 创建时由输入派生的确定性占位标题，用于判断是否已设置过标题。 */
+    deterministicTitle: string;
+    /** 当前标题快照，用于避免覆盖派生会话继承或用户设置的标题。 */
+    currentTitle: string;
+  };
+  /** 是否是对话首轮；仅首轮启用标题生成扩展。 */
   isFirstTurn?: boolean;
-  /** 标题生成完成后的回写回调。 */
-  onTitle?: (title: string) => void;
+  /** 标题生成完成后的回写回调，带生成阶段。 */
+  onTitle?: (title: string, phase: "start" | "end") => void;
   /** 响应停滞倒计时：等待模型输出时按超时窗口计算剩余时间，供 UI 展示进度。 */
   onDeadlineDelta?: (deadline: {
     /** 倒计时标识，同一段等待期间保持稳定，便于 UI 去重。 */
