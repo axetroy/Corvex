@@ -4,7 +4,9 @@ import { builtinSubagents, filterSubagentTools } from "../../../src/agent/extens
 
 describe("read-only subagents", () => {
   it("builtin read-only definitions contain no write, command or delegation tools", () => {
-    expect(builtinSubagents.map((item) => item.name)).toEqual(["explore", "reviewer", "writer"]);
+    expect(builtinSubagents.map((item) => item.name)).toEqual([
+      "explore", "reviewer", "writer", "researcher", "oracle", "evidence-auditor",
+    ]);
     for (const definition of builtinSubagents.filter((item) => !item.writable)) {
       expect(definition.allowedTools).toContain("read_file");
       for (const denied of ["spawn_subagent", "run_command", "git_commit", "git_push", "write_file", "edit_file"]) {
@@ -22,6 +24,20 @@ describe("read-only subagents", () => {
     for (const denied of ["git_commit", "git_push", "git_rebase", "create_merge_request", "post_mr_note"]) {
       expect(writer?.allowedTools).not.toContain(denied);
     }
+  });
+
+  it("keeps research and advisory roles read-only", () => {
+    for (const name of ["researcher", "oracle", "evidence-auditor"]) {
+      const definition = builtinSubagents.find((item) => item.name === name);
+      expect(definition?.writable).toBeFalsy();
+      for (const denied of ["write_file", "edit_file", "delete_file", "git_commit", "git_push"]) {
+        expect(definition?.allowedTools).not.toContain(denied);
+      }
+    }
+    expect(builtinSubagents.find((item) => item.name === "researcher")?.allowedTools)
+      .toContain("web_search");
+    expect(builtinSubagents.find((item) => item.name === "oracle")?.allowedTools)
+      .not.toContain("web_fetch");
   });
 
   it("filters extension tool registration to the allow-list", () => {

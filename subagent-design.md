@@ -55,7 +55,7 @@
 
 - 管理员在运维台维护（存 SQLite `subagent_definitions`，与技能同风格），字段：`name` / `description` / `systemPrompt` / `tools`（允许列表）/ `readonly` / `maxRounds` / `maxOutputTokens`；
 - 同时支持从固定 SHA 的 worktree 读取 `.corvex/agents/*.md`（frontmatter 同 Pi 示例），**但仓库定义只能缩小工具集**，不能引入父会话没有的工具，也不能覆盖系统提示；
-- 内置两个：`explore`（只读 fs + `tree`/`glob`/`search_text`/`git_grep`/只读 Git）、`reviewer`（只读 + `git_diff`）；默认都不给 `run_command` 和写工具。
+- 内置角色：`explore`（只读 fs + `tree`/`glob`/`search_text`/`git_grep`/只读 Git）、`reviewer`（只读 + `git_diff`）、`writer`（独立临时 worktree 中写入，只回传 patch，不提交/推送）、`researcher`（只读 + `web_search`/`web_fetch`/`web_download`）、`oracle`（只读，挑战假设的第二意见）、`evidence-auditor`（只读 + web，检查主张是否有来源支撑）。除 `writer` 外都不给写工具；所有角色默认不给 `run_command`、GitLab 写工具与 `spawn_subagent`。角色设计参考 `pi-subagents` 的 scout / researcher / worker / reviewer / oracle / evidence-auditor 分工（https://pi.dev/packages/pi-subagents）。
 
 ### 3.3 执行链路
 
