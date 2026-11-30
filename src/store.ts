@@ -79,6 +79,7 @@ import {
   type TraceScope,
   type SubagentRun,
 } from "./model.js";
+import type { StoredSubagentDefinition } from "./agent/extensions/subagent/index.js";
 
 /**
  * 每日模型 token 预算耗尽：带统一标记，让生成层与轮次终态识别为
@@ -914,6 +915,46 @@ export class AppStore {
       items: parseItems(row.items),
       truncated: Number(row.truncated) === 1,
     };
+  }
+
+  /** 列出管理员自定义的子代理定义。 */
+  listSubagentDefinitions(): StoredSubagentDefinition[] {
+    return (this.db.prepare(
+      "SELECT * FROM subagent_definitions ORDER BY name",
+    ).all() as Record<string, unknown>[]).map((row) => {
+      let allowedTools: string[] = [];
+      try {
+        const parsed: unknown = JSON.parse(String(row.allowed_tools));
+        if (Array.isArray(parsed)) allowedTools = parsed.filter((item): item is string => typeof item === "string");
+      } catch { /* 坏数据按空工具集处理，绝不因此扩权 */ }
+      return {
+        name: String(row.name),
+        description: String(row.description),
+        systemPrompt: String(row.system_prompt),
+        allowedTools,
+        writable: Number(row.writable) === 1,
+        updatedAt: String(row.updated_at),
+      };
+    });
+  }
+
+  /** 新增或更新一条自定义定义；工具白名单的合法性由调用方在 HTTP 边界校验。 */
+  upsertSubagentDefinition(input: StoredSubagentDefinition): void {
+    this.db.prepare(
+      `INSERT INTO subagent_definitions (name,description,system_prompt,allowed_tools,writable,updated_at)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(name) DO UPDATE SET description=excluded.description,
+         system_prompt=excluded.system_prompt, allowed_tools=excluded.allowed_tools,
+         writable=excluded.writable, updated_at=excluded.updated_at`,
+    ).run(
+      input.name, input.description, input.systemPrompt,
+      JSON.stringify(input.allowedTools), input.writable ? 1 : 0,
+      input.updatedAt ?? new Date().toISOString(),
+    );
+  }
+
+  deleteSubagentDefinition(name: string): boolean {
+    return this.db.prepare("DELETE FROM subagent_definitions WHERE name=?").run(name).changes > 0;
   }
 
   /** 新建一次子代理运行记录；同一 runId 重复写入时忽略，避免 SSE 重连重复落库。 */
@@ -4218,6 +4259,11 @@ export class AppStore {
       );
       CREATE INDEX IF NOT EXISTS subagent_runs_turn_started_idx ON conversation_subagent_runs(turn_id,started_at,id);
       CREATE INDEX IF NOT EXISTS subagent_runs_conversation_idx ON conversation_subagent_runs(conversation_id,started_at DESC,id DESC);
+      -- 管理员自定义的子代理定义；只能缩小内置工具集，不存仓库内定义。
+      CREATE TABLE IF NOT EXISTS subagent_definitions (
+        name TEXT PRIMARY KEY, description TEXT NOT NULL, system_prompt TEXT NOT NULL,
+        allowed_tools TEXT NOT NULL, writable INTEGER NOT NULL, updated_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS model_token_usage (
         day TEXT PRIMARY KEY, used_tokens INTEGER NOT NULL DEFAULT 0, reserved_tokens INTEGER NOT NULL DEFAULT 0
       );

@@ -1,0 +1,23 @@
+.admin-subagents-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+.admin-subagents-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.admin-subagents-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-subagents-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

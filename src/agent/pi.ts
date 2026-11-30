@@ -1089,6 +1089,7 @@ export class PiAgent {
               depth: request.subagentDepth ?? 0,
               maxDepth: config.agent.subagentMaxDepth,
               outputChars: config.agent.subagentOutputChars,
+              workspacePath: workingDirectory,
             })]
           : []),
         ...(request.taskType === "conversation" && request.turnTools

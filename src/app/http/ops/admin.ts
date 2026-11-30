@@ -5,6 +5,7 @@ import { buildFeedbackExport } from "../../feedback-export.js";
 import type { OpsContext } from "../context.js";
 import { idParam, optionalInteger, queryParam, readJsonObject, sendBinary, sendJson } from "../respond.js";
 import { registerSkillManagementRoutes } from "./skill-management.js";
+import { registerSubagentDefinitionRoutes } from "./subagents.js";
 
 const feedbackFilters: readonly ConversationFeedbackFilter[] = ["unresolved", "pending", "in_progress", "resolved"];
 const feedbackStatuses: readonly ConversationFeedbackStatus[] = ["pending", "in_progress", "resolved"];
@@ -79,6 +80,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: OpsContext): void
         gitlabForRequest: (request) => ctx.gitlabForRequest(request),
         gitlabBaseUrl: ctx.config.gitlab.baseUrl,
       });
+
+      registerSubagentDefinitionRoutes(admin, ctx);
 
       // 执行环境配置：管理员专属，保存前走完整 fail-closed 校验。
       admin.get("/execution", async (_request, reply) => {

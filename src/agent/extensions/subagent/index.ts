@@ -89,8 +89,21 @@ export interface SubagentSpawnInput {
 }
 
 export interface SubagentHooks {
-  definitions(): readonly SubagentDefinition[];
+  /** 同步可见的定义，用于工具描述；仓库内定义由 resolve 异步解析。 */
+  definitions(workspacePath?: string): readonly SubagentDefinition[];
+  /** 按名称解析定义；包含仓库内只读定义。 */
+  resolve(name: string, workspacePath?: string): Promise<SubagentDefinition | undefined>;
   spawn(input: SubagentSpawnInput): Promise<string>;
+}
+
+/** 管理员自定义的子代理定义；仓库内定义另走只读解析，不进 SQLite。 */
+export interface StoredSubagentDefinition {
+  name: string;
+  description: string;
+  systemPrompt: string;
+  allowedTools: string[];
+  writable: boolean;
+  updatedAt?: string;
 }
 
 export interface SubagentExtensionOptions {
@@ -100,6 +113,8 @@ export interface SubagentExtensionOptions {
   maxDepth: number;
   /** 回传给父模型的最终文本上限；由运行时配置提供。 */
   outputChars: number;
+  /** 当前会话 worktree，用于发现仓库内的子代理定义。 */
+  workspacePath?: string;
 }
 
 /** 注册 spawn_subagent：全新上下文、前台同步、只回传最终文本。 */
@@ -112,7 +127,7 @@ export function createSubagentExtension(options: SubagentExtensionOptions): (pi:
       description:
         "Delegate a self-contained investigation to a read-only subagent with a fresh context. It consumes its own tool budget and returns only a bounded final report; its trace stays in a sidechain. " +
         "Describe the task fully (paths, background, what to report) because the subagent cannot see this conversation. " +
-        `Available agents: ${options.hooks?.definitions().map((item) => `${item.name} (${item.description})`).join("; ") || "(none)"}. ` +
+        `Available agents: ${options.hooks?.definitions(options.workspacePath).map((item) => `${item.name} (${item.description})`).join("; ") || "(none)"}. ` +
         "Subagents cannot spawn further subagents.",
       promptSnippet: "spawn_subagent: delegate a fresh-context read-only investigation and receive a bounded report.",
       parameters: Type.Object({
@@ -126,7 +141,7 @@ export function createSubagentExtension(options: SubagentExtensionOptions): (pi:
         if (!options.hooks) {
           return { content: [{ type: "text", text: "subagent execution is not available" }], details: {} };
         }
-        const definition = options.hooks.definitions().find((item) => item.name === params.agent);
+        const definition = await options.hooks.resolve(params.agent, options.workspacePath);
         if (!definition) {
           return { content: [{ type: "text", text: `unknown subagent: ${params.agent}` }], details: {} };
         }

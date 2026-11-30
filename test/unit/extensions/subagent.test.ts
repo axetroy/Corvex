@@ -78,6 +78,7 @@ describe("read-only subagents", () => {
       outputChars: 8_000,
       hooks: {
         definitions: () => builtinSubagents,
+        resolve: async (name: string) => builtinSubagents.find((item) => item.name === name),
         spawn: async () => { throw new SubagentStoppedError(); },
       },
     })(pi);
