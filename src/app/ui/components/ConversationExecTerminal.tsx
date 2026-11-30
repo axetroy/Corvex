@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type { Terminal, ITheme } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
-import { Button, Popover, Tag } from "antd";
+import { Button, Tag } from "antd";
 import { FiClock } from "react-icons/fi";
 import { sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
@@ -67,9 +67,7 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
   const [now, setNow] = useState(() => Date.now());
   // 历史记录里已成功结束的命令默认收起；正在运行的默认展开。
   const [collapsed, setCollapsed] = useState(entry.done && entry.exitCode === 0);
-  const [commandOpen, setCommandOpen] = useState(false);
-  const [commandTruncated, setCommandTruncated] = useState(false);
-  const commandRef = useRef<HTMLButtonElement>(null);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState("");
 
@@ -147,16 +145,12 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
     if (pinnedRef.current) term.scrollToBottom();
   }, [entry.stdout, entry.stderr, ready]);
 
-  // 头部命令默认省略显示；检测实际溢出后才提供“点击查看完整命令”的气泡入口。
+  // 复制反馈短暂显示后复原，避免长期占据标题。
   useEffect(() => {
-    const node = commandRef.current;
-    if (!node) return;
-    const measure = () => setCommandTruncated(node.scrollWidth > node.clientWidth + 1);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [entry.command]);
+    if (copyState === "idle") return;
+    const timer = window.setTimeout(() => setCopyState("idle"), 2_000);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
 
   // 命令成功结束的瞬间自动收起；失败、被停止或用户手动展开后不再改写。
   useEffect(() => {
@@ -171,6 +165,15 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [entry.done, entry.startedAt]);
+
+  const copyCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(entry.command);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+  };
 
   const stop = async () => {
     if (!conversationId || !turnId || stopping) return;
@@ -202,43 +205,31 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
 
   return (
     <div className="conversation-exec-terminal">
-      <div className="conversation-exec-header">
-        <Button
-          size="small"
-          type="text"
-          className="conversation-exec-toggle"
-          onClick={() => setCollapsed((value) => !value)}
-          aria-label={toggleTitle}
-          title={toggleTitle}
+      <div
+        className="conversation-exec-header"
+        role="button"
+        tabIndex={0}
+        aria-expanded={!collapsed}
+        aria-label={toggleTitle}
+        title={toggleTitle}
+        onClick={() => setCollapsed((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            setCollapsed((value) => !value);
+          }
+        }}
+      >
+        <span className="conversation-exec-toggle" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+        <button
+          type="button"
+          className={`conversation-exec-command${copyState === "copied" ? " is-copied" : ""}`}
+          title={copyState === "copied" ? copy.codeCopied : copyState === "failed" ? copy.codeCopyFailed : copy.execCopyCommand}
+          aria-label={copy.execCopyCommand}
+          onClick={(event) => { event.stopPropagation(); void copyCommand(); }}
         >
-          {collapsed ? "▸" : "▾"}
-        </Button>
-        <Popover
-          open={commandTruncated ? commandOpen : false}
-          onOpenChange={setCommandOpen}
-          placement="bottomLeft"
-          trigger="click"
-          arrow={false}
-          title={copy.execViewCommand}
-          content={<pre className="conversation-exec-command-full">$ {entry.command}</pre>}
-          classNames={{ root: "conversation-exec-command-popover" }}
-          styles={{
-            root: { maxWidth: "min(560px, 90vw)" },
-            container: { background: "var(--bg-panel)", color: "var(--text)" },
-            title: { color: "var(--text)" },
-          }}
-        >
-          <button
-            type="button"
-            ref={commandRef}
-            className={`conversation-exec-command${commandTruncated ? " is-truncated" : ""}`}
-            title={commandTruncated ? copy.execViewCommand : undefined}
-            aria-label={commandTruncated ? copy.execViewCommand : undefined}
-            tabIndex={commandTruncated ? 0 : -1}
-          >
-            $ {entry.command}
-          </button>
-        </Popover>
+          $ {entry.command}
+        </button>
         {status}
         {durationLabel ? (
           <span
@@ -250,7 +241,7 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
           </span>
         ) : null}
         {!entry.done && conversationId && turnId ? (
-          <Button size="small" danger loading={stopping} onClick={() => void stop()}>
+          <Button size="small" danger loading={stopping} onClick={(event) => { event.stopPropagation(); void stop(); }}>
             {copy.execStop}
           </Button>
         ) : null}

@@ -1,7 +1,22 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createExecDisplay, applyExecDelta, replayExecsFromProcess, commandFromToolInput, formatExecDuration } from "../../src/app/ui/components/execDisplay.js";
 
 describe("operations UI exec terminal", () => {
+  it("lets the whole header toggle and the command title copy the command", () => {
+    const source = readFileSync(
+      new URL("../../src/app/ui/components/ConversationExecTerminal.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain('className="conversation-exec-header"');
+    expect(source).toContain('role="button"');
+    expect(source).toContain("aria-expanded={!collapsed}");
+    expect(source).toContain("navigator.clipboard.writeText(entry.command)");
+    expect(source).toContain("copy.execCopyCommand");
+    expect(source).not.toContain("Popover");
+    expect(source).not.toContain("execViewCommand");
+  });
+
   it("formats elapsed time for a running command", () => {
     expect(formatExecDuration(0)).toBe("0ms");
     expect(formatExecDuration(850)).toBe("850ms");
