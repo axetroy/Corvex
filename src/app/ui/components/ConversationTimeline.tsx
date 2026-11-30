@@ -330,8 +330,9 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     <div className={`conversation-flow${active ? " is-active" : ""}`}>
       {items.map((item) => {
         if (item.type === "text") {
+          const isFinal = item.segment.key === "final-answer";
           return (
-            <div className="conversation-assistant-text" key={item.segment.key}>
+            <div className={`conversation-assistant-text${isFinal ? " is-final" : ""}`} key={item.segment.key}>
               {renderAssistantText
                 ? renderAssistantText(tidyAssistantText(item.segment.text))
                 : tidyAssistantText(item.segment.text)}
@@ -340,6 +341,11 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         }
         if (item.type === "process") {
           const summary = summarizeProcess(item.segments, copy);
+          // 只有组内确实还有未结束的工具才转圈。轮次已结束时消息级 active 可能短暂滞后，
+          // 不能仅凭它判断「还在执行」，否则折叠的历史步骤会一直显示 Loading。
+          const hasRunningTool = item.segments.some((segment) =>
+            segment.kind === "tool" &&
+            segment.call.status === "running");
           // 过程默认折叠；运行中只更新按钮上的计数，用户主动展开才看细节。
           const isOpen = expanded[item.key] ?? false;
           return (
@@ -351,7 +357,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
                 onClick={() => setExpanded((current) => ({ ...current, [item.key]: !isOpen }))}
               >
                 <span className="conversation-tool-chevron conversation-process-chevron" aria-hidden="true">▸</span>
-                {active ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
+                {active && hasRunningTool ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
                 {summary.steps > 0 ? (
                   <span className="conversation-process-toggle-title">
                     {copy.conversationProcessTemplate.replace("{count}", String(summary.steps))}

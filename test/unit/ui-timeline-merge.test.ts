@@ -6,6 +6,21 @@ interface Segment { kind: string; key: string; text: string; count?: number }
 const make = (key: string, text: string): Segment => ({ kind: "context", key, text });
 
 describe("conversation notice merging", () => {
+  it("shows the streaming cursor only on the final answer and the spinner only for running tools", () => {
+    const timeline = readFileSync(
+      new URL("../../src/app/ui/components/ConversationTimeline.tsx", import.meta.url),
+      "utf8",
+    );
+    const css = readFileSync(
+      new URL("../../src/app/ui/pages/ConversationsPage.css", import.meta.url),
+      "utf8",
+    );
+    expect(timeline).toContain('item.segment.key === "final-answer"');
+    expect(timeline).toContain("active && hasRunningTool");
+    expect(css).toContain(".conversation-assistant-text.is-final .x-markdown > :last-child::after");
+    expect(css).not.toContain(".is-streaming .x-markdown > :last-child::after {");
+  });
+
   it("counts thinking as a process step and hides a zero-step label", () => {
     const source = readFileSync(
       new URL("../../src/app/ui/components/ConversationTimeline.tsx", import.meta.url),

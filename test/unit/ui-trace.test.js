@@ -75,14 +75,15 @@ describe("operations UI trace reconstruction", () => {
     expect(markup).not.toContain("<details");
   });
 
-  it("renders the final answer with the same markup as intermediate assistant replies", () => {
+  it("renders the final answer as a distinct block so only it carries the streaming cursor", () => {
     const markup = renderToStaticMarkup(createElement(ConversationTimeline, {
       copy: en,
       active: false,
       segments: [{ kind: "text", key: "mid", text: "intermediate reply" }],
       finalText: "final answer",
     }));
-    expect(markup.match(/class="conversation-assistant-text"/g)).toHaveLength(2);
+    expect(markup.match(/class="conversation-assistant-text"/g)).toHaveLength(1);
+    expect(markup).toContain('class="conversation-assistant-text is-final"');
     expect(markup).toContain("intermediate reply");
     expect(markup).toContain("final answer");
   });

@@ -1885,8 +1885,8 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
   }
 }
 
-/* 流式回复末尾的光标：正文仍在增长时提示「还在写」，落库后随状态移除。 */
-.conversation-message-markdown.is-streaming .x-markdown > :last-child::after {
+/* 流式光标只跟最终回答：中间回复是多段正文，各带一个光标会误导。 */
+.conversation-message-markdown.is-streaming .conversation-assistant-text.is-final .x-markdown > :last-child::after {
   content: "";
   display: inline-block;
   width: 0.5em;
@@ -1905,7 +1905,7 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation-message-markdown.is-streaming .x-markdown > :last-child::after {
+  .conversation-message-markdown.is-streaming .conversation-assistant-text.is-final .x-markdown > :last-child::after {
     animation: none;
     opacity: 0.55;
   }
