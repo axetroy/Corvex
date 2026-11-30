@@ -13,6 +13,9 @@ describe("operations UI exec terminal", () => {
     expect(source).toContain("aria-expanded={!collapsed}");
     expect(source).toContain("navigator.clipboard.writeText(entry.command)");
     expect(source).toContain("copy.execCopyCommand");
+    // 命令标题复制后继续冒泡到 header 触发展开/收起；只有「停止」按钮阻断冒泡。
+    expect(source).toContain('onClick={() => void copyCommand()}');
+    expect(source).not.toContain("void copyCommand(); }");
     expect(source).not.toContain("Popover");
     expect(source).not.toContain("execViewCommand");
   });

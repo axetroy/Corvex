@@ -226,7 +226,7 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
           className={`conversation-exec-command${copyState === "copied" ? " is-copied" : ""}`}
           title={copyState === "copied" ? copy.codeCopied : copyState === "failed" ? copy.codeCopyFailed : copy.execCopyCommand}
           aria-label={copy.execCopyCommand}
-          onClick={(event) => { event.stopPropagation(); void copyCommand(); }}
+          onClick={() => void copyCommand()}
         >
           $ {entry.command}
         </button>
