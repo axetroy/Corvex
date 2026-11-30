@@ -35,6 +35,7 @@ import { verifyAnswerClaims, type ClaimVerificationResult } from "../agent/exten
 import { parseFollowups, type ParsedFollowups } from "../agent/extensions/followups/index.js";
 import { getConversationSystemPrompt, getSummarySystemPrompt } from "../agent/prompts.js";
 import { buildGoalValidationRequest, getGoalValidationSystemPrompt, type GoalValidationResult } from "../agent/extensions/goal-validation/index.js";
+import { buildContinuationPrompt, evaluateContinuation } from "../agent/extensions/continuation/index.js";
 import {
   buildCommitMessagePrompt, getCommitMessageSystemPrompt, normalizeCommitMessage,
 } from "../agent/commit-message.js";
@@ -1150,6 +1151,53 @@ export class ConversationRunner {
     }
   }
 
+  /**
+   * 任务级续跑调度：预算耗尽、超时或验收失败时，若目标仍未达成且未触碰硬护栏，
+   * 就把一段续跑提示放进 follow-up 队列；runTurn 的 finally 会自动消费它开新轮。
+   */
+  private async maybeContinue(
+    conversationId: string,
+    trigger: "budget_exhausted" | "timed_out" | "validation_failed",
+    progress: string,
+    language: ResponseLanguage,
+    outputTokens = 0,
+  ): Promise<void> {
+    if (!this.config.agent.taskContinuationEnabled) return;
+    const state = this.store.getContinuationState(conversationId);
+    if (!state) return;
+    const tokens = state.tokens + Math.max(0, outputTokens);
+    const decision = evaluateContinuation({
+      criteria: state.criteria,
+      rounds: state.rounds,
+      maxRounds: this.config.agent.taskContinuationMaxRounds,
+      totalOutputTokens: tokens,
+      maxOutputTokens: this.config.agent.taskContinuationMaxOutputTokens,
+      status: state.status,
+    }, { kind: trigger });
+    if (!decision.shouldContinue) {
+      this.store.updateContinuationState(conversationId, {
+        tokens,
+        status: decision.stopReason === "goal_met" ? "completed" : "stopped",
+        reason: decision.stopReason ?? "stopped",
+      });
+      return;
+    }
+    const prompt = buildContinuationPrompt({
+      criteria: state.criteria,
+      round: state.rounds + 1,
+      lastProgress: progress,
+      trigger,
+      language,
+    });
+    this.store.updateContinuationState(conversationId, {
+      rounds: state.rounds + 1,
+      tokens,
+      status: "active",
+      reason: trigger,
+    });
+    this.enqueueFollowUp(conversationId, prompt);
+  }
+
   /** 进程启动时恢复尚未执行的排队消息，并用对话所属用户的 GitLab 凭据执行。 */
   async resumeFollowUps(clientForUser?: (ownerUserId: string) => Promise<GitLabClient | undefined>): Promise<void> {
     for (const conversationId of this.store.conversationsWithFollowUps()) {
@@ -1656,6 +1704,14 @@ export class ConversationRunner {
             : "\n\n[The user said \"continue\" but no recent unfinished turn was found; infer from the most recent user message and do not jump back to a much older task.]";
         }
       }
+      // 自动续跑轮次：完整上下文由 continuation extension 注入 system prompt，
+      // 用户消息只保留简短指令，避免同一段文本重复占用输入预算。
+      const isAutoContinuation = turn.request.startsWith("<continuation");
+      const displayRequest = isAutoContinuation
+        ? (language === "zh-CN"
+          ? "继续未完成的长任务：按系统提示词中的续跑上下文逐条核对完成条件并推进。"
+          : "Continue the long task: follow the continuation context in the system prompt and work through the acceptance criteria.")
+        : effectiveRequest;
       const userPrompt = buildConversationPrompt({
         repository: {
           project: turn.projectName,
@@ -1663,7 +1719,7 @@ export class ConversationRunner {
           headSha: turn.headSha,
         },
         summary: turn.summary,
-        currentRequest: effectiveRequest,
+        currentRequest: displayRequest,
         toolEvidence,
       }) + (uploadManifest ? `\n\n${uploadManifest}` : "") + imageNotice + continueNote;
       // 出站前按 token 预算裁剪历史：注入多少由预算决定，而不是由条数决定，
@@ -1837,6 +1893,7 @@ export class ConversationRunner {
               onClaimVerification: (result) => {
                 claimResult = result;
               },
+              continuationPrompt: isAutoContinuation ? turn.request : undefined,
               isFirstTurn: turn.history.length === 0,
               titleContext: turn.history.length === 0 ? (() => {
                 const userRequest = resolveCommandRequest(turn.request, this.skillLookup(turn.conversationId)).titleRequest;
@@ -1949,6 +2006,15 @@ export class ConversationRunner {
         read: answer.usage.cacheReadTokens,
         write: answer.usage.cacheWriteTokens,
       });
+      if (validation) {
+        if (validation.passed) {
+          this.store.updateContinuationState(turn.conversationId, { status: "completed", reason: "goal_met" });
+        } else {
+          await this.maybeContinue(
+            turn.conversationId, "validation_failed", validation.reason, language, answer.usage.outputTokens,
+          );
+        }
+      }
       this.store.saveConversationTurnProcess(turn.turnId, this.collectProcess(turn.turnId, answer.content));
       // 先展示创建时从用户消息派生的标题；done 后再用 LLM 精炼，失败则保留原标题。
       this.publishStream(turn.turnId, { type: "done", status: "completed" });
@@ -2013,6 +2079,15 @@ export class ConversationRunner {
           status: "failed",
           error: reason,
         });
+      }
+      // 预算/超时终态后按任务目标与硬护栏决定是否自动开下一轮；用户主动取消不续跑。
+      if (!signal.aborted && (timedOut || budgetExhausted)) {
+        await this.maybeContinue(
+          turn.conversationId,
+          timedOut ? "timed_out" : "budget_exhausted",
+          summary ?? reason,
+          language,
+        );
       }
     }
   }

@@ -92,6 +92,15 @@ export class ModelBudgetExceededError extends Error {
   }
 }
 
+/** 任务级续跑的持久化状态；与验收条件同表，按 conversationId 唯一。 */
+export interface ConversationContinuationState {
+  criteria: string[];
+  rounds: number;
+  tokens: number;
+  status: "active" | "completed" | "stopped";
+  reason: string;
+}
+
 /** 保留策略裁剪掉的会话摘要；调用方据此逐个触发会话删除 hook 与资源清理。 */
 export interface PrunedConversation {
   conversationId: string;
@@ -650,6 +659,24 @@ export class AppStore {
     const columns = this.db.prepare("PRAGMA table_info(conversation_sessions)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "head_sha")) {
       this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN head_sha TEXT");
+    }
+  }
+
+  /** 旧库补上任务级续跑状态列。 */
+  private migrateConversationGoalContinuation(): void {
+    const columns = this.db.prepare("PRAGMA table_info(conversation_goals)").all() as Array<{ name: string }>;
+    const existing = new Set(columns.map((column) => column.name));
+    if (!existing.has("continuation_rounds")) {
+      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_rounds INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!existing.has("continuation_tokens")) {
+      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_tokens INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!existing.has("continuation_status")) {
+      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_status TEXT NOT NULL DEFAULT 'active'");
+    }
+    if (!existing.has("continuation_reason")) {
+      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_reason TEXT NOT NULL DEFAULT ''");
     }
   }
 
@@ -3464,6 +3491,62 @@ export class AppStore {
     }
   }
 
+  /** 读取任务级续跑状态；没有验收条件时返回 undefined。 */
+  getContinuationState(conversationId: string): ConversationContinuationState | undefined {
+    const row = this.db.prepare(
+      `SELECT criteria,continuation_rounds,continuation_tokens,continuation_status,continuation_reason
+       FROM conversation_goals WHERE conversation_id=?`,
+    ).get(conversationId) as {
+      criteria: string;
+      continuation_rounds: number;
+      continuation_tokens: number;
+      continuation_status: string;
+      continuation_reason: string;
+    } | undefined;
+    if (!row) return undefined;
+    const status = row.continuation_status === "completed" || row.continuation_status === "stopped"
+      ? row.continuation_status
+      : "active";
+    return {
+      criteria: this.parseGoalCriteria(row.criteria),
+      rounds: Number(row.continuation_rounds) || 0,
+      tokens: Number(row.continuation_tokens) || 0,
+      status,
+      reason: row.continuation_reason || "",
+    };
+  }
+
+  /** 更新续跑状态；只更新传入字段。 */
+  updateContinuationState(
+    conversationId: string,
+    patch: Partial<Pick<ConversationContinuationState, "rounds" | "tokens" | "status" | "reason">>,
+  ): void {
+    const fields: string[] = [];
+    const values: Array<string | number | null> = [];
+    if (patch.rounds !== undefined) { fields.push("continuation_rounds=?"); values.push(Math.max(0, patch.rounds)); }
+    if (patch.tokens !== undefined) { fields.push("continuation_tokens=?"); values.push(Math.max(0, patch.tokens)); }
+    if (patch.status !== undefined) { fields.push("continuation_status=?"); values.push(patch.status); }
+    if (patch.reason !== undefined) { fields.push("continuation_reason=?"); values.push(patch.reason.slice(0, 500)); }
+    if (fields.length === 0) return;
+    fields.push("updated_at=?");
+    values.push(new Date().toISOString(), conversationId);
+    this.db.prepare(
+      `UPDATE conversation_goals SET ${fields.join(",")} WHERE conversation_id=?`,
+    ).run(...values);
+  }
+
+  private parseGoalCriteria(raw: string): string[] {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is string =>
+        typeof item === "string" && item.trim().length > 0,
+      ).map((item) => item.slice(0, 300)).slice(0, 8);
+    } catch {
+      return [];
+    }
+  }
+
   /** 覆盖写入验收条件；空数组表示清除。 */
   saveConversationGoal(conversationId: string, criteria: readonly string[]): void {
     const clean = criteria.map((item) => item.trim().slice(0, 300)).filter(Boolean).slice(0, 8);
@@ -3954,7 +4037,11 @@ export class AppStore {
       );
       CREATE TABLE IF NOT EXISTS conversation_goals (
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
-        criteria TEXT NOT NULL, updated_at TEXT NOT NULL
+        criteria TEXT NOT NULL, updated_at TEXT NOT NULL,
+        continuation_rounds INTEGER NOT NULL DEFAULT 0,
+        continuation_tokens INTEGER NOT NULL DEFAULT 0,
+        continuation_status TEXT NOT NULL DEFAULT 'active',
+        continuation_reason TEXT NOT NULL DEFAULT ''
       );
       CREATE TABLE IF NOT EXISTS conversation_push_compensations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4030,6 +4117,7 @@ export class AppStore {
     `);
     // 旧版「模型列表」把供应商与模型混在一张表，升级时拆成供应商 + 模型。
     this.migrateConversationSessionHeadSha();
+    this.migrateConversationGoalContinuation();
     this.migrateLegacyModelProfiles();
     this.migrateLegacyTraceTable();
     this.migrateFeedbackTable();

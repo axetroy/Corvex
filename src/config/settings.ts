@@ -98,6 +98,9 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   // 硬阈值命中后中止本轮并以 budget_exhausted 收尾，与上面的软提示分开配置。
   { key: "task_max_rounds_hard", section: "agent", field: "taskMaxRoundsHard", type: "number", min: 0, max: 10_000 },
   { key: "task_max_output_tokens_hard", section: "agent", field: "taskMaxOutputTokensHard", type: "number", min: 0, max: 100_000_000 },
+  { key: "task_continuation_enabled", section: "agent", field: "taskContinuationEnabled", type: "boolean" },
+  { key: "task_continuation_max_rounds", section: "agent", field: "taskContinuationMaxRounds", type: "number", min: 0, max: 1_000 },
+  { key: "task_continuation_max_output_tokens", section: "agent", field: "taskContinuationMaxOutputTokens", type: "number", min: 0, max: 1_000_000_000 },
   { key: "max_tool_calls_hard", section: "agent", field: "maxToolCallsHard", type: "number", min: 0, max: 10_000 },
   // 运行时长：秒为界面单位，配置内部仍用毫秒。
   { key: "agent_request_timeout", section: "agent", field: "requestTimeout", type: "number", min: 1, max: 3_600, scale: 1_000 },

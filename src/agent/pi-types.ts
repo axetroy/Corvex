@@ -147,6 +147,8 @@ export interface ModelRequest {
   onClaimVerification?: (result: ClaimVerificationResult) => void;
   /** 验收器回复的解析结果；由扩展回传。 */
   onGoalValidation?: (result: GoalValidationResult) => void;
+  /** 自动续跑上下文；由 Runner 构造并注入下一轮 system prompt。 */
+  continuationPrompt?: string;
   /** 首轮标题生成上下文；非首轮不提供。 */
   titleContext?: {
     /** 用于生成标题的用户输入（已剥离斜杠指令）。 */

@@ -1574,6 +1574,27 @@ describe("fork conversation state", () => {
     local.close();
   });
 
+  it("persists task continuation state alongside acceptance criteria", async () => {
+    const local = await AppStore.open(":memory:");
+    const created = local.createConversation({
+      projectId: 7, projectName: "g/p", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const id = created.conversationId;
+    expect(local.getContinuationState(id)).toBeUndefined();
+    local.saveConversationGoal(id, ["tests pass"]);
+    expect(local.getContinuationState(id)).toMatchObject({
+      criteria: ["tests pass"], rounds: 0, tokens: 0, status: "active",
+    });
+    local.updateContinuationState(id, { rounds: 2, tokens: 1_200, status: "stopped", reason: "max_rounds" });
+    expect(local.getContinuationState(id)).toMatchObject({
+      rounds: 2, tokens: 1_200, status: "stopped", reason: "max_rounds",
+    });
+    local.saveConversationGoal(id, []);
+    expect(local.getContinuationState(id)).toBeUndefined();
+    local.close();
+  });
+
   it("invalidates ACP state when the model or window changes and on fork", async () => {
     const local = await AppStore.open(":memory:");
     const created = local.createConversation({

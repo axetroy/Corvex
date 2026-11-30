@@ -214,6 +214,9 @@ export const settingGroups: readonly SettingGroup[] = [
       { key: "task_max_rounds_hard", kind: "number", min: 0, max: 10_000, step: 10, labelKey: "settingsTaskMaxRoundsHard", hintKey: "settingsTaskMaxRoundsHardHint" },
       { key: "task_max_output_tokens_hard", kind: "number", min: 0, max: 100_000_000, step: 1000, unit: "token", labelKey: "settingsTaskMaxOutputTokensHard", hintKey: "settingsTaskMaxOutputTokensHardHint" },
       { key: "max_tool_calls_hard", kind: "number", min: 0, max: 10_000, step: 10, labelKey: "settingsMaxToolCallsHard", hintKey: "settingsMaxToolCallsHardHint" },
+      { key: "task_continuation_enabled", kind: "boolean", labelKey: "settingsTaskContinuationEnabled", hintKey: "settingsTaskContinuationEnabledHint" },
+      { key: "task_continuation_max_rounds", kind: "number", min: 0, max: 1_000, step: 1, labelKey: "settingsTaskContinuationMaxRounds", hintKey: "settingsTaskContinuationMaxRoundsHint" },
+      { key: "task_continuation_max_output_tokens", kind: "number", min: 0, max: 1_000_000_000, step: 1000, unit: "token", labelKey: "settingsTaskContinuationMaxOutputTokens", hintKey: "settingsTaskContinuationMaxOutputTokensHint" },
     ],
   },
   {

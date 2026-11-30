@@ -92,6 +92,12 @@ export interface CorvexConfig {
     taskMaxRounds: number;
     /** 单任务输出 token 软上限，达到后要求收尾；0 表示不限制。 */
     taskMaxOutputTokens: number;
+    /** 是否启用任务级自动续跑（仅在设置了验收条件时生效）。 */
+    taskContinuationEnabled: boolean;
+    /** 单任务最大自动续跑轮数；防止无限续跑。 */
+    taskContinuationMaxRounds: number;
+    /** 单任务续跑累计输出 token 上限；0 表示不限制。 */
+    taskContinuationMaxOutputTokens: number;
     /** 单任务模型调用轮次硬上限，达到后中止本轮；0 表示不限制。 */
     taskMaxRoundsHard?: number;
     /** 单任务输出 token 硬上限，达到后中止本轮；0 表示不限制。 */
@@ -223,6 +229,9 @@ const defaults: CorvexConfig = {
     thinkingLevel: "medium",
     taskMaxRounds: 0,
     taskMaxOutputTokens: 0,
+    taskContinuationEnabled: true,
+    taskContinuationMaxRounds: 20,
+    taskContinuationMaxOutputTokens: 0,
     taskMaxRoundsHard: 0,
     taskMaxOutputTokensHard: 0,
     maxToolCallsHard: 0,
@@ -510,6 +519,9 @@ function parseConfig(raw: unknown): CorvexConfig {
       thinkingLevel: parseThinkingLevel(agent.thinking_level) ?? defaults.agent.thinkingLevel,
       taskMaxRounds: number(agent.task_max_rounds, defaults.agent.taskMaxRounds),
       taskMaxOutputTokens: number(agent.task_max_output_tokens, defaults.agent.taskMaxOutputTokens),
+      taskContinuationEnabled: boolean(agent.task_continuation_enabled, defaults.agent.taskContinuationEnabled),
+      taskContinuationMaxRounds: number(agent.task_continuation_max_rounds, defaults.agent.taskContinuationMaxRounds),
+      taskContinuationMaxOutputTokens: number(agent.task_continuation_max_output_tokens, defaults.agent.taskContinuationMaxOutputTokens),
       taskMaxRoundsHard: number(agent.task_max_rounds_hard, defaults.agent.taskMaxRoundsHard ?? 0),
       taskMaxOutputTokensHard: number(agent.task_max_output_tokens_hard, defaults.agent.taskMaxOutputTokensHard ?? 0),
       maxToolCallsHard: number(agent.max_tool_calls_hard, defaults.agent.maxToolCallsHard ?? 0),
@@ -719,6 +731,13 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
     }
     if (config.agent.taskMaxOutputTokens < 0 || config.agent.taskMaxOutputTokens > 100_000_000) {
       problems.push("agent.task_max_output_tokens must be between 0 and 100000000");
+    }
+    if (config.agent.taskContinuationMaxRounds < 0 || config.agent.taskContinuationMaxRounds > 1_000) {
+      problems.push("agent.task_continuation_max_rounds must be between 0 and 1000");
+    }
+    if (config.agent.taskContinuationMaxOutputTokens < 0 ||
+      config.agent.taskContinuationMaxOutputTokens > 1_000_000_000) {
+      problems.push("agent.task_continuation_max_output_tokens must be between 0 and 1000000000");
     }
     if (config.agent.taskMaxRoundsHard !== undefined &&
       (config.agent.taskMaxRoundsHard < 0 || config.agent.taskMaxRoundsHard > 10_000)) {

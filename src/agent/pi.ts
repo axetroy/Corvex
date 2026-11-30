@@ -34,6 +34,7 @@ import { buildSkillCatalogSection, createSkillExtension } from "./extensions/ski
 import { createFollowupsExtension } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
 import { createGoalValidationExtension } from "./extensions/goal-validation/index.js";
+import { createContinuationExtension } from "./extensions/continuation/index.js";
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
@@ -929,6 +930,10 @@ export class PiAgent {
                 }
               },
             })]
+          : []),
+        // 自动续跑轮次：把目标与上次进度注入 system prompt，避免模型从头重来。
+        ...(request.continuationPrompt
+          ? [createContinuationExtension({ prompt: request.continuationPrompt })]
           : []),
         // 首轮标题：开始时用用户输入生成，结束后再用用户输入 + 回答精炼。
         ...(request.titleContext && request.onTitle && request.isFirstTurn
