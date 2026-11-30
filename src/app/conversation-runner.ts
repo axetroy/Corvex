@@ -23,6 +23,7 @@ import { resolveTurnBaseSha } from "./conversation-base.js";
 import { buildStaleConflictNote, type StaleConflictDetail } from "./stale-conflict.js";
 import { buildConversationPrompt, chunkForSummary, estimateConservativeTokens, resolveHistoryBudgetTokens, trimHistory } from "../agent/budget.js";
 import { buildFailureSummary, buildToolEvidence } from "../agent/tool-evidence.js";
+import { writeTaskStateFile, type TaskStateSnapshot } from "../agent/extensions/task-state/index.js";
 import { buildHistoryUploadIndex, buildUploadContext, uploadRoots } from "./upload.js";
 import { isContinuationRequest } from "./conversation-continuation.js";
 import { hasExplicitGitWriteConsent } from "./git-write-consent.js";
@@ -1151,6 +1152,22 @@ export class ConversationRunner {
     }
   }
 
+  /** 构造任务交接快照：SQLite 是权威来源，磁盘文档只是可读投影。 */
+  private buildTaskStateSnapshot(turn: ConversationTurnContext): TaskStateSnapshot {
+    const plan = this.store.getConversationPlan(turn.conversationId)?.steps ?? [];
+    const continuation = this.store.getContinuationState(turn.conversationId);
+    const lastAssistant = [...turn.history].reverse().find((message) => message.role === "assistant");
+    return {
+      conversationId: turn.conversationId,
+      goal: this.store.getConversationGoal(turn.conversationId),
+      plan: plan.map((step) => ({ text: step.text, status: step.status })),
+      progress: turn.summary || lastAssistant?.content || "",
+      evidence: buildToolEvidence(this.store.getToolEvidence([turn.turnId])),
+      turns: turn.history.length + 1,
+      status: continuation?.status ?? "active",
+    };
+  }
+
   /**
    * 任务级续跑调度：预算耗尽、超时或验收失败时，若目标仍未达成且未触碰硬护栏，
    * 就把一段续跑提示放进 follow-up 队列；runTurn 的 finally 会自动消费它开新轮。
@@ -1894,6 +1911,10 @@ export class ConversationRunner {
                 claimResult = result;
               },
               continuationPrompt: isAutoContinuation ? turn.request : undefined,
+              taskState: {
+                snapshot: () => this.buildTaskStateSnapshot(turn),
+                write: (markdown) => writeTaskStateFile(this.config.storage.root, turn.conversationId, markdown),
+              },
               isFirstTurn: turn.history.length === 0,
               titleContext: turn.history.length === 0 ? (() => {
                 const userRequest = resolveCommandRequest(turn.request, this.skillLookup(turn.conversationId)).titleRequest;

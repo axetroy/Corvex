@@ -20,6 +20,7 @@ import type { SubagentHooks } from "./extensions/subagent/index.js";
 import type { ParsedFollowups } from "./extensions/followups/index.js";
 import type { ClaimVerificationResult } from "./extensions/claim-verification/index.js";
 import type { GoalValidationResult } from "./extensions/goal-validation/index.js";
+import type { TaskStateSnapshot } from "./extensions/task-state/index.js";
 import type { SkillCommandCatalog, SkillInstallToolOptions } from "./extensions/skill/index.js";
 
 /**
@@ -149,6 +150,11 @@ export interface ModelRequest {
   onGoalValidation?: (result: GoalValidationResult) => void;
   /** 自动续跑上下文；由 Runner 构造并注入下一轮 system prompt。 */
   continuationPrompt?: string;
+  /** 任务交接状态；由 Runner 提供快照与写入实现，扩展在轮末刷新磁盘文件。 */
+  taskState?: {
+    snapshot: () => TaskStateSnapshot | undefined;
+    write: (markdown: string) => Promise<void>;
+  };
   /** 首轮标题生成上下文；非首轮不提供。 */
   titleContext?: {
     /** 用于生成标题的用户输入（已剥离斜杠指令）。 */

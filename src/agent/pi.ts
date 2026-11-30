@@ -35,6 +35,8 @@ import { createFollowupsExtension } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
 import { createGoalValidationExtension } from "./extensions/goal-validation/index.js";
 import { createContinuationExtension } from "./extensions/continuation/index.js";
+import { createIncrementalCheckpointExtension } from "./extensions/checkpoint/index.js";
+import { createTaskStateExtension } from "./extensions/task-state/index.js";
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
@@ -935,6 +937,16 @@ export class PiAgent {
         ...(request.continuationPrompt
           ? [createContinuationExtension({ prompt: request.continuationPrompt })]
           : []),
+        // 轮内增量 checkpoint：每若干次工具调用落一次会话条目，硬崩溃时少丢进度。
+        createIncrementalCheckpointExtension({ onCheckpoint: () => persistSessionEntries() }),
+        // 任务交接文档：每轮结束刷新磁盘投影，供新 worker 或人工接手。
+        ...(request.taskState
+          ? [createTaskStateExtension({
+              language: noticeLanguage,
+              snapshot: request.taskState.snapshot,
+              write: request.taskState.write,
+            })]
+          : []),
         // 首轮标题：开始时用用户输入生成，结束后再用用户输入 + 回答精炼。
         ...(request.titleContext && request.onTitle && request.isFirstTurn
           ? [createConversationTitleExtension({
@@ -1547,7 +1559,7 @@ export class PiAgent {
      * 成功、超时、取消或报错都把已积累的会话条目落盘：下一轮用当前提示词重建系统消息，
      * 只恢复真实的 tool_use/tool_result 链，让中断后仍能接着做而不是只靠文本摘要。
      */
-    const persistSessionEntries = () => {
+    const persistSessionEntries = (): void => {
       if (!sessionKey) return;
       try {
         const manager = session.sessionManager;
