@@ -7,6 +7,7 @@ import { sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import { formatExecDuration, type ExecDisplay } from "./execDisplay.js";
+import { CopyIcon } from "./icons.js";
 import "@xterm/xterm/css/xterm.css";
 import "./ConversationExecTerminal.css";
 
@@ -221,14 +222,17 @@ export const ConversationExecTerminal = memo(function ConversationExecTerminal({
         }}
       >
         <span className="conversation-exec-toggle" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+        <span className="conversation-exec-command" title={entry.command}>
+          $ {entry.command}
+        </span>
         <button
           type="button"
-          className={`conversation-exec-command${copyState === "copied" ? " is-copied" : ""}`}
+          className={`conversation-exec-copy${copyState === "copied" ? " is-copied" : ""}${copyState === "failed" ? " is-failed" : ""}`}
           title={copyState === "copied" ? copy.codeCopied : copyState === "failed" ? copy.codeCopyFailed : copy.execCopyCommand}
           aria-label={copy.execCopyCommand}
-          onClick={() => void copyCommand()}
+          onClick={(event) => { event.stopPropagation(); void copyCommand(); }}
         >
-          $ {entry.command}
+          <CopyIcon />
         </button>
         {status}
         {durationLabel ? (
