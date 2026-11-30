@@ -130,7 +130,7 @@ export interface CorvexConfig {
     compactionTriggerPercent?: number;
     /** 是否按每轮 token 增长动态调整主动压缩阈值。 */
     compactionDynamicThreshold: boolean;
-    /** 上下文治理引擎：corvex 为内置压缩，acp-kernel 交由 ACP 内核（实验性）。 */
+    /** 上下文治理引擎：默认 acp-kernel，corvex 仅保留 SDK 近窗口压缩作为回退。 */
     contextEngine: ContextEngine;
     /** 是否启用跨轮滚动摘要，把被裁剪的历史压缩成持久化摘要。 */
     summaryEnabled: boolean;
@@ -251,7 +251,7 @@ const defaults: CorvexConfig = {
     compactionKeepRecentTokens: 20_000,
     compactionTriggerPercent: 85,
     compactionDynamicThreshold: true,
-    contextEngine: "corvex",
+    contextEngine: "acp-kernel",
     summaryEnabled: true,
     followupsEnabled: true,
     followupsCount: 3,

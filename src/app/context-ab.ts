@@ -10,7 +10,6 @@ import type { AppStore } from "../store.js";
 import type { Conversation, ConversationMessage } from "../model.js";
 import { AcpContextEngine } from "../agent/context-engine/acp/index.js";
 import { estimateConservativeTokens } from "../agent/budget.js";
-import { resolveAdaptiveCompactionThreshold } from "../agent/adaptive-compaction.js";
 
 export interface ContextAbRow {
   conversationId: string;
@@ -28,15 +27,61 @@ export interface ContextAbRow {
   };
 }
 
-/** 只取已结束的普通消息，与轮次注入的口径一致。 */
-function historyMessages(conversation: Conversation): { role: "user" | "assistant"; content: string }[] {
-  return conversation.messages
-    .filter((message: ConversationMessage) => message.kind === "message" && message.status === "completed")
-    .map((message) => ({ role: message.role, content: message.content }));
+type AnalysisMessage = Record<string, unknown>;
+
+function partText(part: unknown): string {
+  if (!part || typeof part !== "object") return "";
+  const item = part as Record<string, unknown>;
+  if (typeof item.text === "string") return item.text;
+  if (typeof item.thinking === "string" && item.redacted !== true) return item.thinking;
+  return "";
 }
 
-function historyTokens(messages: readonly { content: string }[]): number {
-  return estimateConservativeTokens(messages.map((message) => message.content).join("\n"));
+function messageText(message: AnalysisMessage): string {
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map(partText).join("\n");
+}
+
+/**
+ * 优先用持久化的 Pi 会话条目：它包含工具结果与思考，才接近模型真正看到的上下文。
+ * 没有会话条目（旧会话/已清理）时退回对话消息正文。
+ */
+function historyMessages(store: AppStore, conversation: Conversation): AnalysisMessage[] {
+  const raw = store.conversationSessionEntries(conversation.id);
+  if (raw) {
+    try {
+      const entries = JSON.parse(raw) as Array<Record<string, unknown>>;
+      const messages = entries.flatMap<AnalysisMessage>((entry) => {
+        if (entry.type !== "message" || !entry.message || typeof entry.message !== "object") return [];
+        const message = entry.message as AnalysisMessage;
+        const role = message.role;
+        if (role === "user" || role === "assistant") {
+          return [{ role, content: messageText(message) }];
+        }
+        if (role === "toolResult") {
+          return [{
+            role: "toolResult",
+            toolName: typeof message.toolName === "string" ? message.toolName : undefined,
+            toolCallId: typeof message.toolCallId === "string" ? message.toolCallId : undefined,
+            content: [{ type: "text", text: messageText(message) }],
+          }];
+        }
+        return [];
+      });
+      if (messages.length > 0) return messages;
+    } catch {
+      // 会话条目损坏时退回正文，不影响对比工具可用性。
+    }
+  }
+  return conversation.messages
+    .filter((message: ConversationMessage) => message.kind === "message" && message.status === "completed")
+    .map((message): AnalysisMessage => ({ role: message.role, content: message.content }));
+}
+
+function historyTokens(messages: readonly AnalysisMessage[]): number {
+  return estimateConservativeTokens(messages.map(messageText).join("\n"));
 }
 
 /** 对单个会话计算两套引擎的判定。ACP 引擎不落盘，状态仅存在于本次调用。 */
@@ -45,7 +90,7 @@ export async function analyzeConversation(
   config: CorvexConfig,
   conversation: Conversation,
 ): Promise<ContextAbRow> {
-  const messages = historyMessages(conversation);
+  const messages = historyMessages(store, conversation);
   const tokens = historyTokens(messages);
   const ratio = Math.max(0.5, Math.min(0.95, (config.agent.compactionTriggerPercent ?? 85) / 100));
   const hardCap = config.agent.contextWindow - config.agent.maxOutputTokens - 1_024;
@@ -55,13 +100,6 @@ export async function analyzeConversation(
   );
   const baselineTokens = historyTokens(messages.slice(0, Math.max(0, messages.length - 2)));
   const growth = Math.max(0, tokens - baselineTokens);
-  const adaptive = resolveAdaptiveCompactionThreshold({
-    window: config.agent.contextWindow,
-    baseThreshold,
-    capThreshold: hardCap,
-    growth,
-    previous: store.getCompactionSamples(conversation.id),
-  });
 
   const engine = new AcpContextEngine({
     conversationId: conversation.id,
@@ -76,7 +114,7 @@ export async function analyzeConversation(
     title: conversation.title,
     turns: conversation.turnCount,
     tokens,
-    corvex: { threshold: adaptive.threshold, growth, wouldCompact: tokens >= adaptive.threshold },
+    corvex: { threshold: baseThreshold, growth, wouldCompact: tokens >= baseThreshold },
     acp,
   };
 }

@@ -22,7 +22,6 @@ import { callAsyncHook, type CorvexHooks } from "../app/hooks.js";
 
 import type { GitManager } from "../git/manager.js";
 import { estimateTokens, isContextOverflowError, nextOverflowRetryContextWindow } from "./budget.js";
-import { resolveAdaptiveCompactionThreshold } from "./adaptive-compaction.js";
 import { AcpContextEngine, createAcpExtension } from "./context-engine/acp/index.js";
 import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension } from "./extensions/tool-catalog/index.js";
@@ -37,7 +36,7 @@ import { createClaimVerificationExtension } from "./extensions/claim-verificatio
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
-import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
+import { contextNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "./context-notice.js";
 import { createPlanExtension } from "./extensions/plan/index.js";
 import { createGoalExtension } from "./extensions/goal/index.js";
 import { createSubagentExtension, filterSubagentTools, maxSubagentDepth } from "./extensions/subagent/index.js";
@@ -50,8 +49,6 @@ import type { GitLabClient } from "../gitlab/client.js";
 import { buildContextSnapshot, createContextObserveExtension, messagesToText } from "./extensions/context-observe/index.js";
 import { createProviderTokenCounter } from "./token-counter.js";
 import { domainSummaryInstructions } from "./domain-summary.js";
-import { createMicrocompactExtension, resolveMicrocompactPolicy } from "./extensions/microcompact/index.js";
-import { estimateConservativeTokens } from "./budget.js";
 import { boundSessionEntries, stripImageContent, type SessionEntryLike } from "./session-persistence.js";
 import { BudgetExhaustedError, createTaskBudgetState, type BudgetExhaustedReason } from "./task-budget.js";
 import { LocalExecutionBackend } from "./execution/local.js";
@@ -310,9 +307,6 @@ export class PiAgent {
     private readonly gitlab?: GitLabClient,
     private readonly hooks?: CorvexHooks,
   ) {}
-
-  /** 每个对话最近几轮的 token 增长样本，用于平滑自适应压缩阈值。 */
-  private readonly growthByConversation = new Map<string, number[]>();
 
   /** 读取指定轮次与尝试的轨迹条目；没有存储时返回空数组。 */
   getTraceEntries(scope: TraceScope, attempt: number): TraceEntry[] {
@@ -1121,19 +1115,6 @@ export class PiAgent {
             usage,
           };
         }),
-        // ACP 引擎自己处理工具结果，避免两套压缩器同时改写同一批消息。
-        ...(acpEngine ? [] : [createMicrocompactExtension({
-          ...resolveMicrocompactPolicy(config.agent.contextWindow, config.agent.compactionTriggerPercent),
-          estimateTokens: (messages) => estimateConservativeTokens(messagesToText(messages)),
-          onPruned: (pruned, savedChars, signature) => {
-            this.store?.recordContextMetric("microcompact", pruned);
-            this.store?.recordContextMetric("microcompact_chars", savedChars);
-            emitContextStream({
-              id: `microcompact-${signature}`,
-              text: microcompactNoticeText(noticeLanguage, pruned, savedChars),
-            });
-          },
-        })]),
         ...(acpEngine ? [createAcpExtension(acpEngine, (summary, tokens) => {
           acpLastSummary = redactSensitiveText(summary);
           appendAcpCompaction?.(summary, tokens);
@@ -1253,16 +1234,13 @@ export class PiAgent {
       if (!hasState) await acpEngine.rebuild(entries, tokens);
       await acpEngine.transform(entries, tokens);
     }
-    // 动态阈值需要本轮的真实增量：先记录历史注入后的 token 基线，回合结束时用
-    // 「最终 token − 基线」衡量本轮增长。只记录文本/思考，与结束时的计数口径一致。
-    let baselineTokens: number | undefined;
+    // 记录一次真实 token 计数供运维指标使用；压缩时机交给 ACP 引擎与 SDK 近窗口兜底。
     if (config.agent.compactionDynamicThreshold) {
       const baselineText = messagesToText((session.sessionManager as unknown as {
         buildSessionProjection(): { messages: unknown[] };
       }).buildSessionProjection().messages);
       const countedBaseline = await tokenCounter.count(baselineText, signal);
       this.store?.recordContextMetric(countedBaseline === undefined ? "token_count_fallback" : "token_count_real", 1);
-      baselineTokens = countedBaseline ?? estimateTokens(baselineText);
     }
     const activeTools = new Map<string, { traceId: number; startedAt: number }>();
     let modelCallCount = 0;
@@ -1628,52 +1606,6 @@ export class PiAgent {
       const content = session.getLastAssistantText()?.trim();
       if (!content) throw new EmptyCompletionError();
       const usage = session.getSessionStats().tokens;
-      // 回合结束后按真实 token 数主动压缩，为下一轮留出空间；compact() 会先 abort，
-      // 因此必须在 prompt() 完全结束之后调用，避免打断正在执行的轮次。
-      try {
-        const entries = (session.sessionManager as unknown as {
-          buildSessionProjection(): { messages: unknown[] };
-        }).buildSessionProjection().messages;
-        const text = messagesToText(entries);
-        const counted = await tokenCounter.count(text, signal);
-        this.store?.recordContextMetric(counted === undefined ? "token_count_fallback" : "token_count_real", 1);
-        const tokens = counted ?? estimateTokens(text);
-        let effectiveThreshold = selfCompactThreshold;
-        if (config.agent.compactionDynamicThreshold && baselineTokens !== undefined) {
-          const growth = Math.max(0, tokens - baselineTokens);
-          const key = request.conversationId;
-          const previous = key
-            ? this.store?.getCompactionSamples(key) ?? this.growthByConversation.get(key) ?? []
-            : [];
-          const adaptive = resolveAdaptiveCompactionThreshold({
-            window: config.agent.contextWindow,
-            baseThreshold: selfCompactThreshold,
-            capThreshold: compactionHardCap,
-            growth,
-            previous,
-          });
-          effectiveThreshold = adaptive.threshold;
-          if (key) {
-            this.growthByConversation.set(key, adaptive.samples);
-            this.store?.saveCompactionSamples(key, adaptive.samples);
-          }
-        }
-        // ACP 引擎接管主动压缩时不再调用 session.compact()；SDK 自身的近窗口压缩仍是安全网。
-        if (!acpEngine && tokens >= effectiveThreshold) {
-          activeCompactionTrigger = {
-            reason: "threshold",
-            tokens,
-            window: config.agent.contextWindow,
-            threshold: effectiveThreshold,
-          };
-          const compaction = await session.compact();
-          lastCompactionSummary = redactSensitiveText(compaction.summary);
-          activeCompactionTrigger = undefined;
-        }
-      } catch (error) {
-        activeCompactionTrigger = undefined;
-        console.warn("self-triggered context compaction failed", { error: errorMessage(error) });
-      }
       // ACP 折叠产生的摘要复用为滚动摘要，避免 Runner 再调一次模型做同样的事。
       if (acpEngine && acpLastSummary) {
         lastCompactionSummary = redactSensitiveText(acpLastSummary);
