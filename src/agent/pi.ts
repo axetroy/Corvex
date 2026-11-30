@@ -38,6 +38,12 @@ import { createContinuationExtension } from "./extensions/continuation/index.js"
 import { createIncrementalCheckpointExtension } from "./extensions/checkpoint/index.js";
 import { createTaskStateExtension } from "./extensions/task-state/index.js";
 import { createBackgroundNotifyExtension } from "./extensions/background-notify/index.js";
+import {
+  abortableDelay,
+  buildLlmRetryNotice,
+  resolveLlmRetryConfig,
+  resolveLlmRetryDecision,
+} from "./extensions/llm-retry/index.js";
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
@@ -370,6 +376,13 @@ export class PiAgent {
     const refreshSessionTimer = () => sessionTimer.refresh();
     const maxOverflowRetries = Math.max(0, Math.min(3, this.config.agent.overflowRetryAttempts ?? 2));
     let overflowAttempt = 0;
+    // 瞬时错误（超时/限流/5xx/网络）重试策略；用户取消与已执行工具的轮次不重试。
+    const llmRetryPolicy = resolveLlmRetryConfig({
+      maxAttempts: this.config.agent.llmRetryMaxAttempts,
+      baseDelayMs: this.config.agent.llmRetryBaseDelayMs,
+      maxDelayMs: this.config.agent.llmRetryMaxDelayMs,
+    });
+    let transientAttempt = 0;
     let effectiveWindow = this.config.agent.contextWindow;
     let retryRequest = request;
     let retryConfig = this.config;
@@ -463,6 +476,37 @@ export class PiAgent {
               nextWindow,
             });
             continue;
+          }
+          // 瞬时错误（超时/限流/5xx/网络）：仅在本轮尚未执行工具、且用户未取消时重试。
+          // 已执行工具时会话内存状态会随 runSession 抛出而丢失，重跑可能重复外部写入，故不重试。
+          if (!signal?.aborted && !toolsExecuted) {
+            const decision = resolveLlmRetryDecision(error, transientAttempt, llmRetryPolicy);
+            if (decision.retry) {
+              transientAttempt += 1;
+              try {
+                request.onContextDelta?.({
+                  id: `context-llm-retry-${transientAttempt}`,
+                  text: buildLlmRetryNotice(
+                    request.responseLanguage ?? this.config.agent.responseLanguage,
+                    decision.reason,
+                    transientAttempt,
+                    llmRetryPolicy.maxAttempts,
+                    decision.delayMs,
+                  ),
+                });
+              } catch (noticeError) {
+                console.warn("llm retry notice failed", { error: errorMessage(noticeError) });
+              }
+              console.warn("transient model error; retrying", {
+                taskType: request.taskType,
+                attempt: transientAttempt,
+                reason: decision.reason,
+                delayMs: decision.delayMs,
+              });
+              const slept = await abortableDelay(decision.delayMs, signal);
+              if (!slept) throw error;
+              continue;
+            }
           }
           throw error;
         }

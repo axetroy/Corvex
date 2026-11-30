@@ -54,6 +54,12 @@ export interface CorvexConfig {
     autoContextTune?: boolean;
     /** 上下文超窗时最多收缩窗口重试几次；0 表示不重试。 */
     overflowRetryAttempts?: number;
+    /** 模型请求遇到超时/限流/5xx 等瞬时错误时最多重试几次；0 表示不重试。 */
+    llmRetryMaxAttempts?: number;
+    /** 瞬时错误重试的初始退避（毫秒），之后按指数增长。 */
+    llmRetryBaseDelayMs?: number;
+    /** 瞬时错误重试退避的上限（毫秒）。 */
+    llmRetryMaxDelayMs?: number;
     apiKey: string;
     requestTimeout: number;
     /** 单轮空闲超时：模型活动会续期，只有持续无进展才中止。 */
@@ -227,6 +233,9 @@ const defaults: CorvexConfig = {
     visionEnabled: false,
     autoContextTune: true,
     overflowRetryAttempts: 2,
+    llmRetryMaxAttempts: 3,
+    llmRetryBaseDelayMs: 1_000,
+    llmRetryMaxDelayMs: 30_000,
     apiKey: "",
     requestTimeout: 120_000,
     sessionTimeout: 30 * 60_000,
@@ -512,6 +521,9 @@ function parseConfig(raw: unknown): CorvexConfig {
       visionEnabled: false,
       autoContextTune: boolean(agent.auto_context_tune, defaults.agent.autoContextTune ?? true),
       overflowRetryAttempts: number(agent.overflow_retry_attempts, defaults.agent.overflowRetryAttempts ?? 2),
+      llmRetryMaxAttempts: number(agent.llm_retry_max_attempts, defaults.agent.llmRetryMaxAttempts ?? 3),
+      llmRetryBaseDelayMs: number(agent.llm_retry_base_delay_ms, defaults.agent.llmRetryBaseDelayMs ?? 1_000),
+      llmRetryMaxDelayMs: number(agent.llm_retry_max_delay_ms, defaults.agent.llmRetryMaxDelayMs ?? 30_000),
       apiKey: "",
       requestTimeout: duration(
         agent.request_timeout,
@@ -754,6 +766,18 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
     if (config.agent.overflowRetryAttempts !== undefined &&
       (config.agent.overflowRetryAttempts < 0 || config.agent.overflowRetryAttempts > 3)) {
       problems.push("agent.overflow_retry_attempts must be between 0 and 3");
+    }
+    if (config.agent.llmRetryMaxAttempts !== undefined &&
+      (config.agent.llmRetryMaxAttempts < 0 || config.agent.llmRetryMaxAttempts > 10)) {
+      problems.push("agent.llm_retry_max_attempts must be between 0 and 10");
+    }
+    if (config.agent.llmRetryBaseDelayMs !== undefined &&
+      (config.agent.llmRetryBaseDelayMs < 0 || config.agent.llmRetryBaseDelayMs > 600_000)) {
+      problems.push("agent.llm_retry_base_delay_ms must be between 0 and 600000");
+    }
+    if (config.agent.llmRetryMaxDelayMs !== undefined &&
+      (config.agent.llmRetryMaxDelayMs < 0 || config.agent.llmRetryMaxDelayMs > 600_000)) {
+      problems.push("agent.llm_retry_max_delay_ms must be between 0 and 600000");
     }
     if (config.agent.sessionTimeout <= 0 || config.agent.sessionTimeout > 86_400_000) {
       problems.push("agent.session_timeout must be between 1ms and 1 day");

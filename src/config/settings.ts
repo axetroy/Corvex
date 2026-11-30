@@ -101,6 +101,10 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   { key: "task_continuation_enabled", section: "agent", field: "taskContinuationEnabled", type: "boolean" },
   { key: "task_continuation_max_rounds", section: "agent", field: "taskContinuationMaxRounds", type: "number", min: 0, max: 1_000 },
   { key: "task_continuation_max_output_tokens", section: "agent", field: "taskContinuationMaxOutputTokens", type: "number", min: 0, max: 1_000_000_000 },
+  // LLM 瞬时错误（超时/限流/5xx/网络）重试：仅在本轮尚未执行工具、用户未取消时生效。
+  { key: "llm_retry_max_attempts", section: "agent", field: "llmRetryMaxAttempts", type: "number", min: 0, max: 10 },
+  { key: "llm_retry_base_delay_ms", section: "agent", field: "llmRetryBaseDelayMs", type: "number", min: 0, max: 600_000 },
+  { key: "llm_retry_max_delay_ms", section: "agent", field: "llmRetryMaxDelayMs", type: "number", min: 0, max: 600_000 },
   { key: "agent_max_cost_usd", section: "agent", field: "maxCostUsd", type: "number", min: 0, max: 1_000_000 },
   { key: "agent_cost_per_million_input_usd", section: "agent", field: "costPerMillionInputUsd", type: "number", min: 0, max: 10_000 },
   { key: "agent_cost_per_million_output_usd", section: "agent", field: "costPerMillionOutputUsd", type: "number", min: 0, max: 10_000 },
