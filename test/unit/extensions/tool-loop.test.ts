@@ -1,9 +1,12 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
+import type { ConversationStreamContext } from "../../../src/model.js";
 import {
+  createToolLoopExtension,
   createToolLoopState,
   recordToolCall,
   toolSignature,
-} from "../../src/agent/tool-loop.js";
+} from "../../../src/agent/extensions/tool-loop/index.js";
 
 describe("tool loop detection", () => {
   it("builds stable argument signatures regardless of key order", () => {
@@ -63,5 +66,35 @@ describe("tool loop detection", () => {
     }
     expect(notices).toHaveLength(2);
     expect(notices[1]).toMatchObject({ reason: "failures", count: 5, hard: true });
+  });
+});
+
+describe("tool loop extension", () => {
+  it("owns its state and wires start/end events into notice and hard stop", () => {
+    const handlers = new Map<string, (event: Record<string, unknown>) => void>();
+    const notices: ConversationStreamContext[] = [];
+    const exhausted: Array<{ reason: string; value: number }> = [];
+    const pi = {
+      on: (name: string, handler: (event: Record<string, unknown>) => void) => {
+        handlers.set(name, handler);
+        return () => { handlers.delete(name); };
+      },
+    } as unknown as ExtensionAPI;
+    createToolLoopExtension({
+      language: "en",
+      onNotice: (item) => notices.push(item),
+      onExhausted: (reason, value) => exhausted.push({ reason, value }),
+    })(pi);
+
+    for (let i = 0; i < 6; i += 1) {
+      handlers.get("tool_execution_start")?.({ toolCallId: `t${i}`, args: { path: "a" } });
+      handlers.get("tool_execution_end")?.({
+        toolCallId: `t${i}`, toolName: "read_file", isError: false, result: { content: [] },
+      });
+    }
+
+    expect(notices.some((item) => item.id.startsWith("tool-loop-"))).toBe(true);
+    expect(notices[0]?.text).toContain("read_file");
+    expect(exhausted).toEqual([{ reason: "tool_calls", value: 6 }]);
   });
 });

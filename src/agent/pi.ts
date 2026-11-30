@@ -27,6 +27,7 @@ import { getAgentToolAccess } from "./tool-access.js";
 import { createToolCatalogExtension } from "./extensions/tool-catalog/index.js";
 import { createStreamBridgeExtension } from "./extensions/stream-bridge/index.js";
 import { createTaskObserveExtension } from "./extensions/task-observe/index.js";
+import { createToolLoopExtension } from "./extensions/tool-loop/index.js";
 import { createDateTimeExtension } from "./extensions/datetime/index.js";
 import { timeoutAfter } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension } from "./extensions/skill/index.js";
@@ -51,7 +52,6 @@ import { domainSummaryInstructions } from "./domain-summary.js";
 import { createMicrocompactExtension, resolveMicrocompactPolicy } from "./extensions/microcompact/index.js";
 import { estimateConservativeTokens } from "./budget.js";
 import { boundSessionEntries, stripImageContent, type SessionEntryLike } from "./session-persistence.js";
-import { createToolLoopState } from "./tool-loop.js";
 import { BudgetExhaustedError, createTaskBudgetState, type BudgetExhaustedReason } from "./task-budget.js";
 import { LocalExecutionBackend } from "./execution/local.js";
 import { SandboxExecutionBackend } from "./execution/sandbox.js";
@@ -705,8 +705,6 @@ export class PiAgent {
         console.warn("context stream callback failed", { error: errorMessage(error) });
       }
     };
-    // 每个会话一个循环检测器：同一签名重复或连续失败时提示模型换策略，避免长任务空转。
-    const toolLoop = createToolLoopState();
     // 任务级软预算：达到轮次/输出上限时用 steer 要求收尾，不中止本轮。
     const taskBudget = createTaskBudgetState();
     const taskBudgetLimits = {
@@ -769,6 +767,14 @@ export class PiAgent {
           },
         }
       : undefined;
+    // 硬熔断共用同一出口：预算扩展与工具循环扩展各自判定，但都经这里落终态并 abort。
+    const handleExhausted = (reason: BudgetExhaustedReason, value: number) => {
+      if (hardStopError) return;
+      const error = new BudgetExhaustedError(reason, value, noticeLanguage);
+      hardStopError = error;
+      emitContextStream({ id: `task-budget-hard-${reason}`, text: error.message });
+      void session.abort();
+    };
     const resourceLoader = new DefaultResourceLoader({
       cwd: agentDir,
       agentDir,
@@ -797,11 +803,16 @@ export class PiAgent {
           onTool: request.onToolDelta,
           onScheduleCard: request.onScheduleCard,
         }),
-        // 任务循环/预算观察：软提示走 UI 与 steer，硬熔断由外层落终态并 abort。
+        // 工具循环检测：自包含状态，重复调用或连续失败时提示换策略，硬阈值走统一熔断。
+        createToolLoopExtension({
+          language: noticeLanguage,
+          onNotice: emitContextStream,
+          onExhausted: handleExhausted,
+        }),
+        // 任务预算观察：软提示走 UI 与 steer，硬熔断由外层落终态并 abort。
         createTaskObserveExtension({
           taskBudget,
           limits: taskBudgetLimits,
-          toolLoop,
           language: noticeLanguage,
           startedAt: Date.now(),
           turnId: request.turnId,
@@ -818,13 +829,7 @@ export class PiAgent {
               console.warn("progress stream callback failed", { error: errorMessage(error) });
             }
           },
-          onExhausted: (reason: BudgetExhaustedReason, value: number) => {
-            if (hardStopError) return;
-            const error = new BudgetExhaustedError(reason, value, noticeLanguage);
-            hardStopError = error;
-            emitContextStream({ id: `task-budget-hard-${reason}`, text: error.message });
-            void session.abort();
-          },
+          onExhausted: handleExhausted,
           toolResultByteLimit: resolveTurnToolResultBytes(
             config.agent.contextWindow,
             config.agent.turnToolResultBytes,

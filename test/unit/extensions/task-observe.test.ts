@@ -2,7 +2,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import type { ConversationProgress, ConversationStreamContext } from "../../../src/model.js";
 import { createTaskBudgetState, type TaskBudgetLimits } from "../../../src/agent/task-budget.js";
-import { createToolLoopState } from "../../../src/agent/tool-loop.js";
 import {
   createTaskObserveExtension,
   type TaskObserveOptions,
@@ -20,7 +19,6 @@ function harness(overrides: Partial<TaskObserveOptions> = {}) {
   const options: TaskObserveOptions = {
     taskBudget,
     limits: {},
-    toolLoop: createToolLoopState(),
     language: "en",
     startedAt: Date.now() - 5_000,
     onNotice: (item) => notices.push(item),
@@ -64,18 +62,6 @@ describe("task observe extension", () => {
     h.emit("message_end", assistantEnd(120));
     expect(h.exhausted).toEqual([{ reason: "tokens", value: 120 }]);
     expect(h.progress).toEqual([]);
-  });
-
-  it("detects repeated tool calls and stops at the hard loop threshold", () => {
-    const h = harness({ limits: { hardMaxToolCalls: 20 } });
-    for (let i = 0; i < 6; i += 1) {
-      h.emit("tool_execution_start", { toolCallId: `t${i}`, args: { path: "a" } });
-      h.emit("tool_execution_end", {
-        toolCallId: `t${i}`, toolName: "read_file", isError: false, result: { content: [] },
-      });
-    }
-    expect(h.notices.some((item) => item.id.startsWith("tool-loop-"))).toBe(true);
-    expect(h.exhausted).toEqual([{ reason: "tool_calls", value: 6 }]);
   });
 
   it("steers a bounded tool-output warning instead of aborting", () => {

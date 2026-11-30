@@ -9,12 +9,9 @@ import {
   type TaskBudgetLimits,
   type TaskBudgetState,
 } from "../../task-budget.js";
-import { recordToolCall, type ToolLoopNotice, type ToolLoopState } from "../../tool-loop.js";
-
 export interface TaskObserveOptions {
   taskBudget: TaskBudgetState;
   limits: TaskBudgetLimits;
-  toolLoop: ToolLoopState;
   language: ResponseLanguage;
   startedAt: number;
   turnId?: string;
@@ -32,48 +29,21 @@ export interface TaskObserveOptions {
 
 const notice = (id: string, text: string): ConversationStreamContext => ({ id, text });
 
-function loopNoticeText(notice: ToolLoopNotice, language: ResponseLanguage): string {
-  const tool = notice.signature.split(":")[0] ?? "tool";
-  if (notice.reason === "failures") {
-    return language === "zh-CN"
-      ? `工具 ${tool} 已连续失败 ${notice.count} 次，请换一个方法或汇报卡点。`
-      : `Tool ${tool} has failed ${notice.count} times in a row; change approach or report the blocker.`;
-  }
-  return language === "zh-CN"
-    ? `你已用相同参数重复调用 ${tool} ${notice.count} 次，请换策略或向用户汇报进展，不要继续重复。`
-    : `You have called ${tool} ${notice.count} times with the same arguments; change strategy or report progress instead of repeating.`;
-}
-
 /**
  * 长任务的事件观察者：工具循环提示、任务预算软/硬阈值、进度快照与工具输出字节提醒。
  * 状态对象由外层持有，便于与重试/generate 生命周期共享；硬熔断只回调，不在这里 abort。
  */
 export function createTaskObserveExtension(options: TaskObserveOptions): (pi: ExtensionAPI) => void {
-  const toolInputs = new Map<string, unknown>();
   let exhaustedSent = false;
   let warningSent = false;
   let toolResultBytes = 0;
   const progressId = `progress-${options.turnId ?? "turn"}`;
 
   return (pi) => {
-    pi.on("tool_execution_start", (event) => {
-      toolInputs.set(event.toolCallId, event.args);
-    });
-
     pi.on("tool_execution_end", (event) => {
-      // SDK 的 end 事件不带 args，用 start 缓存的原始对象做稳定签名。
-      const args = toolInputs.get(event.toolCallId) ?? null;
-      toolInputs.delete(event.toolCallId);
       options.taskBudget.toolCalls += 1;
 
-      const loop = recordToolCall(options.toolLoop, event.toolName, args, event.isError);
-      if (loop) {
-        options.onNotice(notice(`tool-loop-${loop.signature.slice(0, 60)}-${loop.count}`, loopNoticeText(loop, options.language)));
-      }
-
-      const hardReason = loop?.hard
-        ? { reason: "tool_calls" as const, value: loop.count }
-        : checkToolCallBudget(options.taskBudget, options.limits).exhausted;
+      const hardReason = checkToolCallBudget(options.taskBudget, options.limits).exhausted;
       if (hardReason && !exhaustedSent) {
         exhaustedSent = true;
         options.onExhausted(hardReason.reason, hardReason.value);

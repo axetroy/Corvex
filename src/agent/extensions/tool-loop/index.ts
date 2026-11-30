@@ -1,9 +1,12 @@
 /**
- * 工具循环检测：长任务里模型可能对同一工具用相同参数反复调用，或对同一操作连续失败。
- * 这里在工具执行后记录有界的调用签名，达到阈值时返回一条提示，让模型在下一轮换策略。
+ * 工具循环检测扩展：模型对同一工具用相同参数反复调用，或同一工具连续失败时，
+ * 通过 UI 通道提示换策略；命中硬阈值则由调用方中止本轮。
  *
- * 软阈值只提示；硬阈值返回 `hard: true`，由调用方中止会话，权限与边界仍在应用代码里。
+ * 状态与参数缓存都封装在扩展内部，调用方只需提供语言与两个回调，便于单独测试。
  */
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ConversationStreamContext, ResponseLanguage } from "../../../model.js";
 
 /** 连续相同签名达到该次数时提示。 */
 export const consecutiveLoopThreshold = 4;
@@ -121,4 +124,49 @@ export function recordToolCall(
     return { reason: "repeated", signature, count, hard: false };
   }
   return undefined;
+}
+
+/** 循环提示文案；签名里的工具名用于展示，参数部分不进入文案。 */
+export function loopNoticeText(notice: ToolLoopNotice, language: ResponseLanguage): string {
+  const tool = notice.signature.split(":")[0] ?? "tool";
+  if (notice.reason === "failures") {
+    return language === "zh-CN"
+      ? `工具 ${tool} 已连续失败 ${notice.count} 次，请换一个方法或汇报卡点。`
+      : `Tool ${tool} has failed ${notice.count} times in a row; change approach or report the blocker.`;
+  }
+  return language === "zh-CN"
+    ? `你已用相同参数重复调用 ${tool} ${notice.count} 次，请换策略或向用户汇报进展，不要继续重复。`
+    : `You have called ${tool} ${notice.count} times with the same arguments; change strategy or report progress instead of repeating.`;
+}
+
+export interface ToolLoopOptions {
+  language: ResponseLanguage;
+  /** 软提示走统一的 UI 通道。 */
+  onNotice: (context: ConversationStreamContext) => void;
+  /** 命中硬阈值：调用方据此中止本轮。 */
+  onExhausted: (reason: "tool_calls", value: number) => void;
+}
+
+/** 创建自包含的循环检测扩展：状态与工具参数缓存都在内部维护。 */
+export function createToolLoopExtension(options: ToolLoopOptions): (pi: ExtensionAPI) => void {
+  const state = createToolLoopState();
+  // SDK 的 tool_execution_end 不带 args，用 start 缓存的原始对象做稳定签名。
+  const toolInputs = new Map<string, unknown>();
+
+  return (pi) => {
+    pi.on("tool_execution_start", (event) => {
+      toolInputs.set(event.toolCallId, event.args);
+    });
+    pi.on("tool_execution_end", (event) => {
+      const args = toolInputs.get(event.toolCallId) ?? null;
+      toolInputs.delete(event.toolCallId);
+      const loop = recordToolCall(state, event.toolName, args, event.isError);
+      if (!loop) return;
+      options.onNotice({
+        id: `tool-loop-${loop.signature.slice(0, 60)}-${loop.count}`,
+        text: loopNoticeText(loop, options.language),
+      });
+      if (loop.hard) options.onExhausted("tool_calls", loop.count);
+    });
+  };
 }
