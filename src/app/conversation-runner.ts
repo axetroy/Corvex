@@ -73,9 +73,11 @@ interface RunningSubagent {
   turnId: string;
   name: string;
   steer: SteerChannel;
+  /** 只触发一次；重复点击停止不应再次推送事件或误报成功。 */
+  stopped: boolean;
   stop: () => void;
-  /** 把用户补充记入子代理实时活动轨迹。 */
-  note: (text: string) => void;
+  /** 把用户补充记入子代理实时活动轨迹；buffered 表示会话尚未就绪、可能不会被消费。 */
+  note: (text: string, buffered?: boolean) => void;
 }
 
 /**
@@ -978,19 +980,46 @@ export class ConversationRunner {
    * 把用户补充送进指定子代理。runId 必须属于该轮次且子代理仍在运行，
    * 否则返回 unavailable，由界面提示刷新而不是把消息静默送进别处。
    */
-  async steerSubagent(turnId: string, runId: string, text: string): Promise<"steered" | "unavailable"> {
+  async steerSubagent(turnId: string, runId: string, text: string): Promise<"steered" | "buffered" | "unavailable"> {
     const control = this.subagentControls.get(runId);
     if (!control || control.turnId !== turnId || !this.running.has(turnId)) return "unavailable";
     const disposition = await control.steer.send(text);
     if (disposition === "unavailable") return "unavailable";
-    control.note(text);
-    return "steered";
+    control.note(text, disposition === "buffered");
+    return disposition === "buffered" ? "buffered" : "steered";
   }
 
   /** 停止单个子代理（不取消整轮）；runId 跨轮次或已结束时返回 false。 */
   cancelSubagent(turnId: string, runId: string): boolean {
     const control = this.subagentControls.get(runId);
-    if (!control || control.turnId !== turnId || !this.running.has(turnId)) return false;
+    if (!control || control.turnId !== turnId || !this.running.has(turnId) || control.stopped) return false;
+    control.stopped = true;
+    // 立即回推终态，UI 不必等模型拒绝 abort 才更新；保留上一次快照的字段，
+    // 避免同 id 覆盖后任务描述与活动轨迹变成空白。
+    const history = this.streamSnapshots.get(turnId) ?? [];
+    let previous: Extract<ConversationStreamEvent, { type: "subagent" }> | undefined;
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      const event = history[index]!;
+      if (event.type === "subagent" && event.subagent.id === runId) {
+        previous = event;
+        break;
+      }
+    }
+    this.publishStream(turnId, {
+      type: "subagent",
+      subagent: {
+        ...(previous?.subagent ?? { task: "", steps: [] }),
+        id: runId,
+        turnId,
+        name: control.name,
+        status: "cancelled",
+      },
+    });
+    try {
+      this.store.updateSubagentRun(runId, { status: "cancelled", finishedAt: new Date().toISOString() });
+    } catch (error) {
+      console.warn("subagent cancellation could not be persisted", { runId, error: errorMessage(error) });
+    }
     control.stop();
     return true;
   }
@@ -1635,31 +1664,45 @@ export class ConversationRunner {
         // UI 事件也必须走统一脱敏，不能只依赖回传给父轮时的脱敏。
         const taskPreview = redactSensitiveText(task).slice(0, 200);
         const steps: ConversationSubagentStep[] = [];
-        /** 最多保留 12 条活动：够看清委派过程，又不会让重连快照无限膨胀。 */
+        /** 最多保留 24 条活动：够看清委派过程，又不会让重连快照无限膨胀。 */
         const upsertStep = (step: ConversationSubagentStep): void => {
           const index = steps.findIndex((item) => item.id === step.id);
           if (index >= 0) steps[index] = step;
           else {
             steps.push(step);
-            if (steps.length > 12) steps.shift();
+            if (steps.length > 24) steps.shift();
           }
         };
         const publishSubagent = (
           status: "running" | "completed" | "failed" | "cancelled",
           extra: { result?: string; error?: string } = {},
         ): void => {
+          const durationMs = Date.now() - startedAt;
           this.publishStream(turn.turnId, {
             type: "subagent",
             subagent: {
               id: runId,
+              turnId: turn.turnId,
               name: definition.name,
               status,
               task: taskPreview,
-              durationMs: Date.now() - startedAt,
+              durationMs,
               steps: [...steps],
               ...extra,
             },
           });
+          // 落库失败只记日志，不能影响正在运行的父轮；刷新后由运行记录恢复卡片。
+          try {
+            this.store.updateSubagentRun(runId, {
+              status,
+              ...extra,
+              steps: [...steps],
+              durationMs,
+              finishedAt: status === "running" ? undefined : new Date().toISOString(),
+            });
+          } catch (error) {
+            console.warn("subagent run snapshot could not be persisted", { runId, error: errorMessage(error) });
+          }
         };
         // 子代理自己的信号：用户单独停止时只中断它，不影响父轮与其它子代理。
         const controller = new AbortController();
@@ -1671,19 +1714,35 @@ export class ConversationRunner {
           turnId: turn.turnId,
           name: definition.name,
           steer,
+          stopped: false,
           stop: () => controller.abort(),
-          note: (text) => {
+          note: (text, buffered) => {
             upsertStep({
               id: `steer-${runId}-${steps.filter((step) => step.kind === "steer").length + 1}`,
               kind: "steer",
-              text: redactSensitiveText(text).slice(0, 200),
-              status: "completed",
+              text: `${redactSensitiveText(text).slice(0, 200)}${buffered ? "（会话未就绪，未送达）" : ""}`,
+              status: buffered ? "failed" : "completed",
               at: Date.now(),
             });
             publishSubagent("running");
           },
         });
         let lastTextAt = 0;
+        try {
+          this.store.startSubagentRun({
+            id: runId,
+            conversationId: turn.conversationId,
+            turnId: turn.turnId,
+            name: definition.name,
+            status: "running",
+            // 完整任务进审计记录；卡片只展示短预览，避免在时间线里铺满。
+            task: redactSensitiveText(task).slice(0, 12_000),
+            steps: [],
+            startedAt: new Date(startedAt).toISOString(),
+          });
+        } catch (error) {
+          console.warn("subagent run could not be created", { runId, error: errorMessage(error) });
+        }
         publishSubagent("running");
         const run = async (target: Workspace, collectDiff?: () => Promise<string>): Promise<string> => {
           const response = await agent.generate({
@@ -1727,16 +1786,23 @@ export class ConversationRunner {
               publishSubagent("running");
             },
             onToolDelta: (tool) => {
+              const details = [tool.input, tool.output]
+                .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+                .map((value) => redactSensitiveText(value).replaceAll(/\s+/g, " ").slice(0, 120));
               upsertStep({
                 id: `tool-${tool.id}`,
                 kind: "tool",
-                text: `${tool.name}${tool.status === "succeeded" ? " ✓" : ""}`,
+                text: [`${tool.name}${tool.status === "succeeded" ? " ✓" : ""}`, ...details].join(" · ").slice(0, 300),
                 status: tool.status === "succeeded" ? "completed" : tool.status === "failed" ? "failed" : "running",
                 at: Date.now(),
               });
               publishSubagent("running");
             },
-          }, target.path, controller.signal);
+          }, target.path, controller.signal, {
+            scope: { turnId: turn.turnId, subAgentRunId: runId },
+            attempt: 1,
+            taskType: "conversation",
+          });
           if (!definition.writable) return response.content;
           const patch = collectDiff ? await collectDiff() : "";
           return `${response.content}\n\n--- unified diff (not applied) ---\n${patch.slice(0, 16_000) || "(no changes)"}`;

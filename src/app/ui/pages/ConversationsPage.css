@@ -1052,6 +1052,8 @@
   gap: 3px;
   border-left: 2px solid var(--border-soft);
   padding-left: 8px;
+  max-height: 180px;
+  overflow-y: auto;
 }
 
 .conversation-subagent-step {

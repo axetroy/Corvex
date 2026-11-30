@@ -99,7 +99,7 @@ export function parseSseFrames(buffer: string): {
     } else if (event.type === "subagent" && event.subagent && typeof event.subagent === "object" && !Array.isArray(event.subagent)) {
       const item = event.subagent as Record<string, unknown>;
       if (
-        typeof item.id === "string" && typeof item.name === "string" && typeof item.task === "string" &&
+        typeof item.id === "string" && typeof item.turnId === "string" && typeof item.name === "string" && typeof item.task === "string" &&
         (item.status === "running" || item.status === "completed" || item.status === "failed" || item.status === "cancelled")
       ) {
         const steps = Array.isArray(item.steps)
@@ -110,6 +110,7 @@ export function parseSseFrames(buffer: string): {
           : [];
         const valid: Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"] = {
           id: item.id,
+          turnId: item.turnId,
           name: item.name,
           status: item.status,
           task: item.task,

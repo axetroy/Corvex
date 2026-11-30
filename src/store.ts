@@ -77,6 +77,7 @@ import {
   type OperationsOverview,
   type StatusTransition,
   type TraceScope,
+  type SubagentRun,
 } from "./model.js";
 
 /**
@@ -466,6 +467,7 @@ function readTrace(row: Record<string, unknown>): TraceEntry {
   return {
     id: numberColumn(row, "id"),
     turnId: stringColumn(row, "turn_id"),
+    ...(row.sub_agent_run_id ? { subAgentRunId: String(row.sub_agent_run_id) } : {}),
     attempt: numberColumn(row, "attempt"),
     round: nullableNumber("round"),
     kind,
@@ -862,7 +864,8 @@ export class AppStore {
     const input = this.db.prepare(
       `SELECT COALESCE(SUM(t.input_tokens), 0) AS total FROM conversation_trace t
        JOIN conversation_turns turn ON turn.id=t.turn_id
-       WHERE turn.conversation_id=? AND t.kind='llm' AND t.status='succeeded'`,
+       WHERE turn.conversation_id=? AND t.kind='llm' AND t.status='succeeded'
+         AND t.sub_agent_run_id IS NULL`,
     ).get(conversationId) as { total: number };
     const cached = this.db.prepare(
       "SELECT COALESCE(SUM(cache_read_tokens), 0) AS read, COALESCE(SUM(cache_write_tokens), 0) AS write FROM conversation_turns WHERE conversation_id=?",
@@ -913,6 +916,76 @@ export class AppStore {
     };
   }
 
+  /** 新建一次子代理运行记录；同一 runId 重复写入时忽略，避免 SSE 重连重复落库。 */
+  startSubagentRun(run: SubagentRun): void {
+    this.db.prepare(
+      `INSERT OR IGNORE INTO conversation_subagent_runs
+       (id,conversation_id,turn_id,name,status,task,result,error,steps,started_at,finished_at,duration_ms)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(
+      run.id, run.conversationId, run.turnId, run.name, run.status, run.task,
+      run.result ?? null, run.error ?? null, JSON.stringify(run.steps),
+      run.startedAt, run.finishedAt ?? null, run.durationMs ?? null,
+    );
+  }
+
+  /** 更新子代理运行快照；只覆盖传入字段，步骤数组整体替换。 */
+  updateSubagentRun(runId: string, patch: Partial<Pick<SubagentRun,
+    "status" | "result" | "error" | "steps" | "finishedAt" | "durationMs">>): void {
+    const assignments: string[] = [];
+    const values: Array<string | number | null> = [];
+    for (const [column, value] of Object.entries({
+      status: patch.status,
+      result: patch.result,
+      error: patch.error,
+      steps: patch.steps === undefined ? undefined : JSON.stringify(patch.steps),
+      finished_at: patch.finishedAt,
+      duration_ms: patch.durationMs,
+    })) {
+      if (value === undefined) continue;
+      assignments.push(`${column}=?`);
+      values.push(value as string | number | null);
+    }
+    if (assignments.length === 0) return;
+    values.push(runId);
+    this.db.prepare(
+      `UPDATE conversation_subagent_runs SET ${assignments.join(",")} WHERE id=?`,
+    ).run(...values);
+  }
+
+  /** 按会话列出子代理运行记录（最新在前），供对话详情恢复卡片。 */
+  listSubagentRuns(conversationId: string, limit = 200): SubagentRun[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM conversation_subagent_runs WHERE conversation_id=?
+       ORDER BY started_at DESC,id DESC LIMIT ?`,
+    ).all(conversationId, Math.max(1, Math.min(500, limit))) as Record<string, unknown>[];
+    return rows.map((row) => this.readSubagentRun(row));
+  }
+
+  private readSubagentRun(row: Record<string, unknown>): SubagentRun {
+    let steps: SubagentRun["steps"] = [];
+    if (typeof row.steps === "string") {
+      try {
+        const parsed: unknown = JSON.parse(row.steps);
+        if (Array.isArray(parsed)) steps = parsed as SubagentRun["steps"];
+      } catch { /* 坏数据按空轨迹处理，不让整条记录丢失 */ }
+    }
+    return {
+      id: String(row.id),
+      conversationId: String(row.conversation_id),
+      turnId: String(row.turn_id),
+      name: String(row.name),
+      status: row.status as SubagentRun["status"],
+      task: String(row.task),
+      ...(row.result !== null && row.result !== undefined ? { result: String(row.result) } : {}),
+      ...(row.error !== null && row.error !== undefined ? { error: String(row.error) } : {}),
+      steps,
+      startedAt: String(row.started_at),
+      ...(row.finished_at !== null && row.finished_at !== undefined ? { finishedAt: String(row.finished_at) } : {}),
+      ...(row.duration_ms !== null && row.duration_ms !== undefined ? { durationMs: Number(row.duration_ms) } : {}),
+    };
+  }
+
   startTrace(
     scope: TraceScope,
     attempt: number,
@@ -938,21 +1011,22 @@ export class AppStore {
     const result = this.db
       .prepare(
         `INSERT INTO conversation_trace
-         (turn_id,attempt,round,kind,name,status,started_at,model,trace_input,trace_schema,raw_content)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+         (turn_id,attempt,round,kind,name,status,started_at,model,trace_input,trace_schema,raw_content,sub_agent_run_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         turnId,
         attempt,
         details.round ?? null,
         kind,
-        name,
+        scope.subAgentRunId ? `subagent:${name}` : name,
         "running",
         new Date().toISOString(),
         model || null,
         sanitizeTraceString(details.input ?? null),
         sanitizeTraceString(details.schema ?? null),
         sanitizeTraceString(rawContent),
+        scope.subAgentRunId ?? null,
       );
     const id = Number(result.lastInsertRowid);
     if (!Number.isSafeInteger(id)) throw new Error("SQLite returned an invalid trace ID");
@@ -1919,7 +1993,7 @@ export class AppStore {
       turns,
       // 同一对话的轮次内联串行执行，轨迹时间天然不重叠；这里仍按时间排序，便于直接渲染。
       trajectory: this.db
-        .prepare(`SELECT * FROM conversation_trace WHERE turn_id IN (${placeholders}) ORDER BY started_at,id`)
+        .prepare(`SELECT * FROM conversation_trace WHERE sub_agent_run_id IS NULL AND turn_id IN (${placeholders}) ORDER BY started_at,id`)
         .all(...turnIds)
         .map((value) => readTrace(value as Record<string, unknown>)),
       events: this.db
@@ -3217,7 +3291,7 @@ export class AppStore {
 
   private readTrajectory(scope: TraceScope): TraceEntry[] {
     return this.db
-      .prepare("SELECT * FROM conversation_trace WHERE turn_id=? ORDER BY started_at DESC,id DESC")
+      .prepare("SELECT * FROM conversation_trace WHERE turn_id=? AND sub_agent_run_id IS NULL ORDER BY started_at DESC,id DESC")
       .all(traceScopeId(scope))
       .map((value) => readTrace(value as Record<string, unknown>));
   }
@@ -3247,7 +3321,7 @@ export class AppStore {
     const rows = this.db.prepare(
       `SELECT turn_id, name, status, trace_input, trace_output, error_detail
        FROM conversation_trace
-       WHERE kind='tool' AND turn_id IN (${placeholders})
+       WHERE kind='tool' AND sub_agent_run_id IS NULL AND turn_id IN (${placeholders})
        ORDER BY turn_id, started_at, id`,
     ).all(...ids) as Record<string, unknown>[];
     return rows.map((row) => ({
@@ -3264,9 +3338,13 @@ export class AppStore {
     if (!Number.isSafeInteger(attempt) || attempt <= 0) {
       throw new Error("trace query requires a positive attempt number");
     }
+    // 父轮视图只看主轨迹；子代理事件由运行记录与 Trace 标签的子代理过滤单独展示。
+    const runFilter = scope.subAgentRunId ? "AND sub_agent_run_id=?" : "AND sub_agent_run_id IS NULL";
+    const params: Array<string | number> = [traceScopeId(scope), attempt];
+    if (scope.subAgentRunId) params.push(scope.subAgentRunId);
     return this.db
-      .prepare("SELECT * FROM conversation_trace WHERE turn_id=? AND attempt=? ORDER BY started_at,id")
-      .all(traceScopeId(scope), attempt)
+      .prepare(`SELECT * FROM conversation_trace WHERE turn_id=? AND attempt=? ${runFilter} ORDER BY started_at,id`)
+      .all(...params)
       .map((value) => readTrace(value as Record<string, unknown>));
   }
 
@@ -4118,7 +4196,8 @@ export class AppStore {
         attempt INTEGER NOT NULL, round INTEGER, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
         started_at TEXT NOT NULL, finished_at TEXT, duration_ms INTEGER, model TEXT,
         input_tokens INTEGER, output_tokens INTEGER, trace_input TEXT, trace_output TEXT, trace_schema TEXT,
-        raw_content TEXT, error_detail TEXT, request_started_at TEXT, response_headers_ms INTEGER
+        raw_content TEXT, error_detail TEXT, request_started_at TEXT, response_headers_ms INTEGER,
+        sub_agent_run_id TEXT
       );
       CREATE TABLE IF NOT EXISTS execution_steps (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4128,6 +4207,17 @@ export class AppStore {
       );
       CREATE INDEX IF NOT EXISTS execution_steps_turn_started_idx ON execution_steps(turn_id,started_at,id);
       CREATE INDEX IF NOT EXISTS conversation_trace_turn_started_idx ON conversation_trace(turn_id,started_at,id);
+      -- 子代理运行记录：与父轨迹同库但独立，供刷新后恢复卡片与审计查询。
+      CREATE TABLE IF NOT EXISTS conversation_subagent_runs (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        turn_id TEXT NOT NULL REFERENCES conversation_turns(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, status TEXT NOT NULL, task TEXT NOT NULL,
+        result TEXT, error TEXT, steps TEXT NOT NULL DEFAULT '[]',
+        started_at TEXT NOT NULL, finished_at TEXT, duration_ms INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS subagent_runs_turn_started_idx ON conversation_subagent_runs(turn_id,started_at,id);
+      CREATE INDEX IF NOT EXISTS subagent_runs_conversation_idx ON conversation_subagent_runs(conversation_id,started_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS model_token_usage (
         day TEXT PRIMARY KEY, used_tokens INTEGER NOT NULL DEFAULT 0, reserved_tokens INTEGER NOT NULL DEFAULT 0
       );
@@ -4181,10 +4271,12 @@ export class AppStore {
       request_started_at: "TEXT",
       response_headers_ms: "INTEGER",
       turn_id: "TEXT",
+      sub_agent_run_id: "TEXT",
     };
     for (const [name, definition] of Object.entries(traceAdditions)) {
       if (!existingTraceColumns.has(name)) this.db.exec(`ALTER TABLE conversation_trace ADD COLUMN ${name} ${definition}`);
     }
+    this.db.exec("CREATE INDEX IF NOT EXISTS conversation_trace_subagent_idx ON conversation_trace(sub_agent_run_id)");
     const stepColumns = new Set(
       (this.db.prepare("PRAGMA table_info(execution_steps)").all() as { name: string }[]).map((column) => column.name),
     );

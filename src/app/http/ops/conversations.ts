@@ -307,6 +307,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     sendJson(reply, 200, {
       ...conversation,
       systemPrompt: getConversationSystemPrompt(ctx.config.agent.responseLanguage, conversation.mode, ctx.config.agent.followupsEnabled),
+      subagentRuns: ctx.store.listSubagentRuns(conversationId),
     });
   });
 
@@ -981,11 +982,12 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       sendJson(reply, 400, { error: "text must be between 1 and 4000 characters" });
       return;
     }
-    if (!await ctx.conversations.steerSubagent(turnId, runId, text)) {
+    const delivery = await ctx.conversations.steerSubagent(turnId, runId, text);
+    if (delivery === "unavailable") {
       sendJson(reply, 409, { error: "subagent is not running in this turn" });
       return;
     }
-    sendJson(reply, 202, { conversationId, turnId, runId, steered: true });
+    sendJson(reply, 202, { conversationId, turnId, runId, delivery, steered: true });
   });
 
   // 单独停止一个子代理；轮次和其余子代理继续运行。

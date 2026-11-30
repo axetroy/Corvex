@@ -77,6 +77,8 @@ export function conversationCapabilities(mode: ConversationMode): ConversationCa
 export interface TraceScope {
   /** 该轨迹条目所属的对话轮次 ID。 */
   turnId: string;
+  /** 子代理运行 ID；有值时该轨迹属于子代理侧链，不混进父轮主轨迹。 */
+  subAgentRunId?: string;
 }
 
 /** 模型生成内容的语言；控制台按界面语言传入，服务端缺省使用运行时配置。 */
@@ -375,6 +377,22 @@ export interface ConversationSubagentStep {
   at: number;
 }
 
+/** 一次子代理运行的持久化记录，刷新后用于恢复 UI 卡片与审计。 */
+export interface SubagentRun {
+  id: string;
+  conversationId: string;
+  turnId: string;
+  name: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  task: string;
+  result?: string;
+  error?: string;
+  steps: ConversationSubagentStep[];
+  startedAt: string;
+  finishedAt?: string;
+  durationMs?: number;
+}
+
 /** 上下文通知：稳定标识加可读文本，瞬态等待提示也走这里。 */
 export type ConversationStreamContext = { id: string; text: string };
 
@@ -613,6 +631,8 @@ export type ConversationStreamEvent =
       type: "subagent";
       subagent: {
         id: string;
+        /** 所属轮次；刷新后用它把运行记录放回对应助手消息。 */
+        turnId: string;
         name: string;
         status: "running" | "completed" | "failed" | "cancelled";
         task: string;
@@ -653,6 +673,8 @@ export type ConversationStreamEvent =
 export interface ConversationDetail extends Conversation {
   /** 按响应语言与对话模式现算的系统提示词。 */
   systemPrompt: string;
+  /** 子代理运行记录；刷新后用它恢复已结束卡片的轨迹与结果。 */
+  subagentRuns?: SubagentRun[];
 }
 
 /**
@@ -1068,6 +1090,8 @@ export interface TraceEntry {
   id: number;
   /** 该轨迹条目所属的对话轮次 ID。 */
   turnId: string;
+  /** 子代理运行 ID；有值时属于子代理侧链，不在父轮主轨迹里展示。 */
+  subAgentRunId?: string;
   /** 轮次尝试序号。 */
   attempt: number;
   /** 模型调用轮次序号。 */

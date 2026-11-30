@@ -13,6 +13,7 @@ interface ControlTestView {
   subagentControls: Map<string, {
     turnId: string;
     steer: SteerChannel;
+    stopped: boolean;
     stop: () => void;
     note: (text: string) => void;
   }>;
@@ -44,9 +45,9 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
     const sent: string[] = [];
     const noted: string[] = [];
     const stopped: string[] = [];
-    const makeSteer = (): SteerChannel => ({
+    const makeSteer = (buffered = false): SteerChannel => ({
       bind: () => undefined,
-      send: async (text) => { sent.push(text); return "handled"; },
+      send: async (text) => { sent.push(text); return buffered ? "buffered" : "handled"; },
       close: () => [],
       delivered: () => [],
       onStatus: () => undefined,
@@ -55,12 +56,20 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
     view.running.set("turn-1", { controller: new AbortController() });
     view.running.set("turn-2", { controller: new AbortController() });
     view.subagentControls.set("run-a", {
-      turnId: "turn-1", steer: makeSteer(), stop: () => stopped.push("a"), note: (text) => noted.push(text),
+      turnId: "turn-1", steer: makeSteer(), stopped: false, stop: () => stopped.push("a"), note: (text) => noted.push(text),
     });
     view.subagentControls.set("run-b", {
-      turnId: "turn-2", steer: makeSteer(), stop: () => stopped.push("b"), note: () => undefined,
+      turnId: "turn-2", steer: makeSteer(), stopped: false, stop: () => stopped.push("b"), note: () => undefined,
+    });
+    view.subagentControls.set("run-c", {
+      turnId: "turn-2", steer: makeSteer(true), stopped: false, stop: () => undefined,
+      note: (text, buffered) => noted.push(`${buffered ? "buffered:" : ""}${text}`),
     });
 
+    expect(await runner.steerSubagent("turn-2", "run-c", "before ready")).toBe("buffered");
+    expect(noted).toEqual(["buffered:before ready"]);
+    noted.length = 0;
+    sent.length = 0;
     expect(await runner.steerSubagent("turn-1", "run-a", "also check tests")).toBe("steered");
     expect(sent).toEqual(["also check tests"]);
     expect(noted).toEqual(["also check tests"]);
@@ -72,6 +81,7 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
     expect(view.running.get("turn-1")?.controller.signal.aborted).toBe(false);
 
     expect(runner.cancelSubagent("turn-1", "run-a")).toBe(true);
+    expect(runner.cancelSubagent("turn-1", "run-a")).toBe(false);
     expect(stopped).toEqual(["a"]);
     expect(view.running.get("turn-1")?.controller.signal.aborted).toBe(false);
 

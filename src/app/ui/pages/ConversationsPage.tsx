@@ -152,7 +152,7 @@ function SubagentCard({
 }: {
   item: Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"];
   copy: Copy;
-  onSteer?: (runId: string, text: string) => Promise<void>;
+  onSteer?: (runId: string, text: string) => Promise<"steered" | "buffered">;
   onCancel?: (runId: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useState("");
@@ -177,8 +177,9 @@ function SubagentCard({
     setBusy("steer");
     setNotice("");
     try {
-      await onSteer(item.id, text);
+      const delivery = await onSteer(item.id, text);
       setDraft("");
+      if (delivery === "buffered") setNotice(copy.subagentSteerBuffered);
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -211,7 +212,7 @@ function SubagentCard({
           {item.steps.map((step) => (
             <div className={`conversation-subagent-step is-${step.kind}${step.status ? ` is-${step.status}` : ""}`} key={step.id}>
               <span className="conversation-subagent-step-kind">
-                {step.kind === "steer" ? copy.subagentSteer : step.kind === "tool" ? "tool" : "text"}
+                {step.kind === "steer" ? copy.subagentSteer : step.kind === "tool" ? copy.subagentStepTool : copy.subagentStepText}
               </span>
               <span className="conversation-subagent-step-text">{step.text}</span>
             </div>
@@ -289,8 +290,8 @@ function MessageContent({
   progress?: ConversationProgress;
   deadline?: Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"];
   subagents?: ReadonlyArray<Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>;
-  /** 运行中给单个子代理追加指令；不传时不渲染输入框。 */
-  onSubagentSteer?: (runId: string, text: string) => Promise<void>;
+  /** 运行中给单个子代理追加指令；返回 buffered 时提示可能未送达。 */
+  onSubagentSteer?: (runId: string, text: string) => Promise<"steered" | "buffered">;
   /** 运行中单独停止某个子代理；不传时不渲染停止按钮。 */
   onSubagentCancel?: (runId: string) => Promise<void>;
   onSuggestion?: (text: string) => void;
@@ -405,7 +406,7 @@ function MessageContent({
           ].filter(Boolean).join(" · ")}
         </div>
       ) : null}
-      {streaming && subagents && subagents.length > 0 ? (
+      {subagents && subagents.length > 0 ? (
         <div className="conversation-subagents">
           {subagents.map((item) => (
             <SubagentCard
@@ -634,6 +635,28 @@ export function ConversationsPage({
   const [progress, setProgress] = useState<ConversationProgress | undefined>(undefined);
   const [deadline, setDeadline] = useState<Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"] | undefined>(undefined);
   const [subagents, setSubagents] = useState<Array<Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>>([]);
+  /**
+   * 已落库的运行记录与本次 SSE 事件合并：刷新后卡片由详情恢复，重连期间以实时事件为准。
+   * 同一 id 只保留一条，避免历史卡片与流式卡片重复。
+   */
+  const allSubagents = useMemo(() => {
+    const byId = new Map<string, Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>();
+    for (const run of conversation?.subagentRuns ?? []) {
+      byId.set(run.id, {
+        id: run.id,
+        turnId: run.turnId,
+        name: run.name,
+        status: run.status,
+        task: run.task.slice(0, 200),
+        steps: run.steps,
+        ...(run.result ? { result: run.result } : {}),
+        ...(run.error ? { error: run.error } : {}),
+        ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
+      });
+    }
+    for (const item of subagents) byId.set(item.id, item);
+    return [...byId.values()];
+  }, [conversation?.subagentRuns, subagents]);
   useEffect(() => {
     let active = true;
     if (!selectedConversationId) {
@@ -1429,8 +1452,9 @@ export function ConversationsPage({
     return `/api/ops/conversations/${encodeURIComponent(currentConversation.id)}/turns/${encodeURIComponent(turnId)}/subagents/${encodeURIComponent(runId)}/${action}`;
   }
 
-  async function steerSubagent(runId: string, text: string) {
-    await sendJson(subagentApi(runId, "steer"), { text }, copy, "POST");
+  async function steerSubagent(runId: string, text: string): Promise<"steered" | "buffered"> {
+    const result = await sendJson<{ delivery?: string }>(subagentApi(runId, "steer"), { text }, copy, "POST");
+    return result.delivery === "buffered" ? "buffered" : "steered";
   }
 
   async function cancelSubagent(runId: string) {
@@ -1590,9 +1614,9 @@ export function ConversationsPage({
         waitingSince={streaming ? waitingSince : null}
         progress={streaming ? progress : undefined}
         deadline={streaming ? deadline : undefined}
-        subagents={streaming ? subagents : undefined}
-        onSubagentSteer={steerSubagent}
-        onSubagentCancel={cancelSubagent}
+        subagents={allSubagents.filter((item) => item.turnId === message.turnId)}
+        onSubagentSteer={streaming ? steerSubagent : undefined}
+        onSubagentCancel={streaming ? cancelSubagent : undefined}
         execs={execs}
         conversationId={selectedConversationId}
         onSuggestion={(text) => applySuggestion(text)}

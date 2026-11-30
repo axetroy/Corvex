@@ -27,7 +27,7 @@ describe("progress SSE frames", () => {
   it("parses subagent lifecycle frames", () => {
     const frame = (status: string) => `data: ${JSON.stringify({
       type: "subagent",
-      subagent: { id: "run-1", name: "explorer", status, task: "find auth flow" },
+      subagent: { id: "run-1", turnId: "turn-1", name: "explorer", status, task: "find auth flow" },
     })}\n\n`;
     const { events } = parseSseFrames(frame("running") + frame("completed"));
     expect(events).toHaveLength(2);
@@ -43,7 +43,7 @@ describe("progress SSE frames", () => {
     ];
     const { events } = parseSseFrames(`data: ${JSON.stringify({
       type: "subagent",
-      subagent: { id: "run-2", name: "explore", status: "cancelled", task: "inspect", steps },
+      subagent: { id: "run-2", turnId: "turn-2", name: "explore", status: "cancelled", task: "inspect", steps },
     })}\n\n`);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
