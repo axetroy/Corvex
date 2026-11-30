@@ -87,14 +87,14 @@ Corvex creates the database parent directory, mirror directory, and workspace di
 | `agent.turn_tool_result_bytes` | `262144` | 0–67,108,864 | Cumulative tool-output bytes within one turn before the model is told to record what it has confirmed and continue with more targeted reads. It is a soft checkpoint, not a hard cap, and the runtime caps it at four tool-output rounds so the reminder arrives before compaction. `0` disables the reminder; tool output is still truncated per round. |
 | `agent.compaction_reserve_tokens` | `0` | 0 ≤ value < `context_window` | Tokens held back from `context_window` so SDK compaction output still fits. `0` lets the runtime derive it from the tool-output budget, `max_output_tokens` and a fixed margin; an explicit value is raised to that safe floor and capped at 25% of the window so small contexts do not compact at 50%. |
 | `agent.compaction_keep_recent_tokens` | `20000` | 0–`context_window` | Recent tokens the SDK keeps verbatim when it compacts. The runtime lowers it when it would not fit next to the reserve. |
-| `agent.compaction_trigger_percent` | `85` | 50–95 | Share of the context window that triggers proactive compaction after a turn. The effective threshold also reserves the answer tokens. |
-| `agent.compaction_dynamic_threshold` | `true` | Boolean | Adjust the trigger by each turn's token growth: lower it (compact sooner) when context grows fast, raise it (compact later) when growth is slow. Adjustments are bounded to 10% down / 5% up of the window and smoothed over the last four turns; disable it to keep the static percentage. |
-| `agent.context_engine` | `acp-kernel` | `corvex` / `acp-kernel` | Proactive context folding is handled by the `acp-kernel` library. The SDK's near-window compaction remains a safety net and the rolling history summary is unchanged. State is stored per conversation in SQLite, and the Context panel shows its active summary blocks and compressed tokens. `corvex` keeps only the SDK safety net as a fallback. |
+| `agent.compaction_trigger_percent` | `85` | 50–95 | Legacy threshold used by the offline A/B report. Runtime compaction is driven by the selected engine; see [Context management](./context.md). |
+| `agent.compaction_dynamic_threshold` | `true` | Boolean | Legacy toggle retained for configuration compatibility and for the real token-count metric. It no longer adjusts a runtime trigger. |
+| `agent.context_engine` | `acp-kernel` | `corvex` / `acp-kernel` | Selects the context governance engine. See [Context management](./context.md) for the folding pipeline, state lifecycle and UI indicators. |
 | `agent.summary_enabled` | `true` | Boolean | Compress trimmed conversation history into a stored rolling summary that later turns reuse. |
 | `agent.project_agents_md` | `true` | Boolean | Read `AGENTS.md` (or `AGENTS.override.md`) from the root of the pinned conversation worktree each turn and inject it as project guidance. It is treated as untrusted repository data and cannot override the system prompt or the current request. |
 | `agent.project_agents_md_max_bytes` | `32768` | 1,024–262,144 | Maximum bytes of project guidance injected per turn; longer files are truncated. |
 
-These context-budget keys are the primary defence against provider `context length exceeded` errors: Corvex trims history and caps tool output before a request leaves the process, and makes one more aggressive retry without history if the provider still reports an overflow. Tool results are hard-truncated per call and per assistant round before they enter session history, because the SDK can only estimate what was added since the last response; the compaction reserve is derived from that same bound. They can also be tuned at runtime from the agent console Settings page without editing the config file.
+These context-budget keys help defend against provider `context length exceeded` errors: Corvex trims history and caps tool output before a request leaves the process, and makes one more aggressive retry without history if the provider still reports an overflow. The engine that folds context is described separately in [Context management](./context.md). Tool results are hard-truncated per call and per assistant round before they enter session history, because the SDK can only estimate what was added since the last response; the compaction reserve is derived from that same bound. They can also be tuned at runtime from the agent console Settings page without editing the config file.
 
 The daily budget conservatively reserves prompt bytes plus the configured maximum output tokens, then settles against provider usage. If a request result is uncertain, the reservation is retained. It is a token limit, not a price-based spending cap.
 
@@ -121,11 +121,11 @@ Editable keys (stored in SQLite with these underscored names; the YAML equivalen
 | `turn_tool_result_bytes` | 0–64 MiB | Soft checkpoint for cumulative tool output within a turn. |
 | `compaction_reserve_tokens` | 0–10,000,000 | Tokens reserved for SDK compaction output. |
 | `compaction_keep_recent_tokens` | 0–10,000,000 | Recent tokens kept verbatim through compaction. |
-| `compaction_trigger_percent` | 50–95 | Window percentage that triggers proactive compaction after a turn. |
-| `compaction_dynamic_threshold` | Boolean | Adapt the trigger to each turn's token growth. |
+| `compaction_trigger_percent` | 50–95 | Legacy threshold used by the offline A/B report. |
+| `compaction_dynamic_threshold` | Boolean | Legacy toggle; no longer changes the runtime trigger. |
 | `daily_token_budget` | 0–1,000,000,000 | UTC-day token budget; `0` disables it. |
 | `summary_enabled` | Boolean | Rolling summary for trimmed history. |
-| `context_engine` | `corvex` / `acp-kernel` | Select the context governance engine (experimental). |
+| `context_engine` | `corvex` / `acp-kernel` | Select the context governance engine; see [Context management](./context.md). |
 | `project_agents_md` | Boolean | Load the pinned worktree's root `AGENTS.md` as project guidance. |
 | `project_agents_md_max_bytes` | 1,024–262,144 | Byte budget for injected project guidance. |
 | `web_enabled` | Boolean | Enable the read-only `web_fetch` tool. |

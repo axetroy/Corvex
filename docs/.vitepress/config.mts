@@ -15,6 +15,7 @@ export default defineConfig({
           { text: 'Guide', link: '/guide' },
           { text: 'Architecture', link: '/architecture' },
           { text: 'Configuration', link: '/configuration' },
+          { text: 'Context', link: '/context' },
           { text: 'Operations', link: '/operations' },
         ],
         sidebar: [
@@ -24,6 +25,7 @@ export default defineConfig({
               { text: 'Getting started', link: '/guide' },
               { text: 'Architecture and workflow', link: '/architecture' },
               { text: 'Configuration reference', link: '/configuration' },
+              { text: 'Context management', link: '/context' },
               { text: 'Runtime and operations', link: '/operations' },
             ],
           },
@@ -41,6 +43,7 @@ export default defineConfig({
           { text: '使用指南', link: '/zh-CN/guide' },
           { text: '架构与流程', link: '/zh-CN/architecture' },
           { text: '配置参考', link: '/zh-CN/configuration' },
+          { text: '上下文管理', link: '/zh-CN/context' },
           { text: '运行与运维', link: '/zh-CN/operations' },
         ],
         sidebar: [
@@ -50,6 +53,7 @@ export default defineConfig({
               { text: '快速开始', link: '/zh-CN/guide' },
               { text: '架构与工作流程', link: '/zh-CN/architecture' },
               { text: '配置参考', link: '/zh-CN/configuration' },
+              { text: '上下文管理', link: '/zh-CN/context' },
               { text: '运行环境与运维', link: '/zh-CN/operations' },
             ],
           },
