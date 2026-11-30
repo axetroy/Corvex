@@ -75,6 +75,10 @@ export function toCoreMessages(messages: readonly unknown[]): MappedMessages {
     originals.push(message);
     const id = stableId(index, message);
     const role = message.role;
+    if (role === "assistant" && typeof message.content === "string") {
+      core.push({ id, role: "assistant", contentType: "text", text: message.content });
+      return;
+    }
     if (role === "assistant" && Array.isArray(message.content)) {
       message.content.forEach((part, partIndex) => {
         const item = part as PartLike;
@@ -138,6 +142,10 @@ export function fromCoreMessages(
     }
     const mapped = byId.get(id);
     if (!mapped) return;
+    if (message.role === "assistant" && typeof message.content === "string" && typeof mapped.text === "string") {
+      rebuilt.push({ ...message, content: mapped.text });
+      return;
+    }
     if (message.role === "user" && typeof mapped.text === "string") {
       rebuilt.push({ ...message, content: mapped.text });
       return;
@@ -188,16 +196,19 @@ export class AcpContextEngine {
     }
   }
 
-  /** 每轮请求前运行内核管线，返回改写后的 Pi 消息。 */
-  transform(messages: readonly unknown[]): unknown[] {
+  /**
+   * 运行内核管线，返回改写后的 Pi 消息。调用方在每轮开始前调用一次，并传入真实 token 数；
+   * 省掉 tokenCount 时用保守估算兜底。
+   */
+  transform(messages: readonly unknown[], tokenCount?: number): unknown[] {
     const mapped = toCoreMessages(messages);
     try {
-      const tokenCount = estimateTokens(mapped.core.map((item) => item.text ?? "").join("\n"));
+      const counted = tokenCount ?? estimateTokens(mapped.core.map((item) => item.text ?? "").join("\n"));
       const result = this.core.processTurn({
         messages: mapped.core,
         state: this.state,
         config: this.config,
-        tokenCount,
+        tokenCount: counted,
         renderTags: "text-only",
         contentStore: this.contentStore,
       });
@@ -259,7 +270,7 @@ export class AcpContextEngine {
   }
 }
 
-/** 注册 ACP 工具与请求前上下文改写；只在选择 acp-kernel 引擎时加载。 */
+/** 注册 ACP 上下文工具；请求改写由 PiAgent 在每轮开始前完成，只在选择 acp-kernel 引擎时加载。 */
 export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI) => void {
   const result = (value: unknown) => ({
     content: [{ type: "text" as const, text: JSON.stringify(value) }], details: {},
@@ -315,14 +326,6 @@ export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI)
       execute: async (_id, params) => ({
         content: [{ type: "text", text: engine.search(params.query, params.limit ?? 5) }], details: {},
       }),
-    });
-    pi.on("context", (event) => {
-      try {
-        return { messages: engine.transform(event.messages) as never };
-      } catch (error) {
-        console.warn("ACP context hook failed; using original messages", { error });
-        return { messages: event.messages };
-      }
     });
   };
 }

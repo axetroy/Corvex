@@ -1197,9 +1197,35 @@ export class PiAgent {
     // 历史以独立消息注入：模型看到的是真实轮次，而不是一条巨型 user 消息，
     // SDK 的压缩切点也才能在正确的轮次边界上工作。恢复完整会话时已含这些消息，跳过注入。
     if (!restoredEntries) {
-      for (const message of seedHistoryMessages(request.history ?? [], providerId, config.agent.model)) {
+      const history = request.history ?? [];
+      let prepared = history;
+      if (acpEngine && history.length > 0) {
+        // ACP 每轮只处理一次历史：用真实 token 计数驱动内核管线，结果直接作为注入消息。
+        const historyText = history.map((message) => message.content).join("\n");
+        let counted: number | undefined;
+        try {
+          counted = await tokenCounter.count(historyText, signal);
+        } catch (error) {
+          console.warn("ACP token count failed; using estimate", { error: errorMessage(error) });
+        }
+        prepared = acpEngine.transform(history, counted ?? estimateTokens(historyText)) as typeof history;
+      }
+      for (const message of seedHistoryMessages(prepared, providerId, config.agent.model)) {
         session.sessionManager.appendMessage(message);
       }
+    } else if (acpEngine) {
+      // 恢复会话已含历史，只让内核重新读取现有消息以建立状态；不再注入一遍。
+      const entries = (session.sessionManager as unknown as {
+        buildSessionProjection(): { messages: unknown[] };
+      }).buildSessionProjection().messages;
+      const text = messagesToText(entries);
+      let counted: number | undefined;
+      try {
+        counted = await tokenCounter.count(text, signal);
+      } catch (error) {
+        console.warn("ACP token count failed; using estimate", { error: errorMessage(error) });
+      }
+      acpEngine.transform(entries, counted ?? estimateTokens(text));
     }
     // 动态阈值需要本轮的真实增量：先记录历史注入后的 token 基线，回合结束时用
     // 「最终 token − 基线」衡量本轮增长。只记录文本/思考，与结束时的计数口径一致。

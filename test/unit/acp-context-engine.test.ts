@@ -40,6 +40,19 @@ describe("ACP context engine adapter", () => {
     expect(rebuilt[2]).toMatchObject({ content: messages[2].content });
   });
 
+  it("supports plain-string history and an explicit token count", () => {
+    const messages = [
+      { role: "user", content: "question", timestamp: 1 },
+      { role: "assistant", content: "answer", timestamp: 2 },
+    ];
+    const mapped = toCoreMessages(messages);
+    expect(mapped.core.map((item) => item.contentType)).toEqual(["text", "text"]);
+    const engine = new AcpContextEngine({ conversationId: "conv-string", contextWindow: 100_000 });
+    const rebuilt = engine.transform(messages, 1_000) as Array<Record<string, unknown>>;
+    expect(rebuilt).toHaveLength(2);
+    expect(String((rebuilt[1] as Record<string, unknown>).content)).toContain("answer");
+  });
+
   it("drops folded messages and injects a nudge only when requested", () => {
     const originals = [
       { role: "user", content: "first", timestamp: 1 },
