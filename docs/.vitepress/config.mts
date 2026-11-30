@@ -16,6 +16,7 @@ export default defineConfig({
           { text: 'Architecture', link: '/architecture' },
           { text: 'Configuration', link: '/configuration' },
           { text: 'Context', link: '/context' },
+          { text: 'HTTP API', link: '/http-api' },
           { text: 'Operations', link: '/operations' },
         ],
         sidebar: [
@@ -26,6 +27,7 @@ export default defineConfig({
               { text: 'Architecture and workflow', link: '/architecture' },
               { text: 'Configuration reference', link: '/configuration' },
               { text: 'Context management', link: '/context' },
+              { text: 'HTTP API reference', link: '/http-api' },
               { text: 'Runtime and operations', link: '/operations' },
             ],
           },
@@ -44,6 +46,7 @@ export default defineConfig({
           { text: '架构与流程', link: '/zh-CN/architecture' },
           { text: '配置参考', link: '/zh-CN/configuration' },
           { text: '上下文管理', link: '/zh-CN/context' },
+          { text: 'HTTP 接口', link: '/zh-CN/http-api' },
           { text: '运行与运维', link: '/zh-CN/operations' },
         ],
         sidebar: [
@@ -54,6 +57,7 @@ export default defineConfig({
               { text: '架构与工作流程', link: '/zh-CN/architecture' },
               { text: '配置参考', link: '/zh-CN/configuration' },
               { text: '上下文管理', link: '/zh-CN/context' },
+              { text: 'HTTP 接口参考', link: '/zh-CN/http-api' },
               { text: '运行环境与运维', link: '/zh-CN/operations' },
             ],
           },

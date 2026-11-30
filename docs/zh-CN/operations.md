@@ -51,55 +51,7 @@ Compose 端口映射使用普通 HTTP；请在可信反向代理或负载均衡�
 
 ## HTTP 接口
 
-| 方法和路径 | 用途 |
-|---|---|
-| `GET /healthz` | 进程存活检查，返回 `200 ok`。 |
-| `GET /readyz` | SQLite 就绪检查；数据库不可用时返回 `503`。 |
-| `GET /metrics` | Prometheus 文本格式指标，仅含模型调用次数、耗时与输入/输出 Token 汇总；没有事件指标。 |
-| `GET /ops`、`/ops/*` | 运维台；需要 GitLab OAuth2 登录，响应带严格的 Content Security Policy 与 `X-Robots-Tag: noindex`。 |
-| `GET /auth/gitlab`、`GET /auth/gitlab/callback`、`POST /auth/logout` | GitLab OAuth2 登录、回调与登出。 |
-| `GET /api/auth/status` | 公开的 200-only 状态探测，供前端路由守卫判断 `authenticated` / `setupRequired`。 |
-| `GET /api/auth/me` | 当前登录用户信息；OAuth 未配置时返回带 `setupRequired` 的 401 JSON，控制台会跳到 `/setup` 而不是不可用的登录页。 |
-| `GET /api/setup/status`、`POST /api/setup/oauth` | 安装向导；仅在 OAuth 未配置时可写，凭据保存在 SQLite。 |
-| `GET /api/ops/overview` | 概览：对话轮次健康度、最老排队轮次时长、模型调用指标。 |
-| `GET /api/ops/projects`、`GET /api/ops/projects/<id>`、`GET /api/ops/projects/<id>/branches` | 搜索当前用户可见的项目、读取仓库信息（对话上方的信息弹窗）与分支。 |
-| `GET /api/ops/conversations`、`GET /api/ops/conversations/<id>` | 列出持久对话（含轮次数与最近一轮状态）及消息；详情还附带派生的系统提示词。 |
-| `POST /api/ops/conversations`、`POST /api/ops/conversations/<id>/messages` | 创建固定版本的可读可写对话，或排入下一轮。 |
-| `POST /api/ops/conversations/<id>/archive`、`DELETE /api/ops/conversations/<id>` | 归档/取消归档，或删除对话（轮次运行中拒绝）。 |
-| `POST /api/ops/conversations/<id>/feedback` | 在会话页用 `{ "content": "..." }` 反馈 BUG；服务端记录会话 ID 与当前轮次 ID。 |
-| `POST /api/ops/feedback` | 非会话页反馈；反馈不绑定会话或轮次。 |
-| `GET /api/ops/conversations/<id>/turns`、`GET /api/ops/conversations/<id>/turns/<turnId>` | 读取整段对话合并后的时间线，或单轮的轨迹与执行记录（校验归属）。 |
-| `GET /api/ops/conversations/<id>/turns/<turnId>/checkpoint` | 读取该轮保存的检查点（提交 SHA、父提交与变更路径）。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/restore` | 把会话还原到那一刻：移动本地改动 ref，并截断其后的轮次、消息、轨迹与附件记录（需 `confirm: true`，活动轮次时拒绝）。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/fork` | 从该检查点派生新对话，把截至该检查点的轮次、消息、轨迹与附件复制到新会话；原对话不受影响。 |
-| `GET /api/ops/conversations/<id>/turns/<turnId>/stream` | SSE：运行中轮次的累计助手正文（`text`）、思考（`thinking`）、工具执行（`tool`）、上下文变化（`context`）与最终 `done`。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` | 请求取消排队或运行中的轮次。 |
-| `GET /api/ops/conversations/<id>/stats` | 整段对话的用量与耗时汇总，含逐轮明细。 |
-| `GET /api/ops/conversations/<id>/context`、`.../context/<seq>` | 按请求记录的上下文快照概要（不含条目预览）或单次请求的完整有界条目。 |
-| `GET /api/ops/conversations/<id>/files/tree`、`/files/content`、`/files/image` | 文件面板的目录、文本与图片读取；图片响应带 `x-corvex-file-source` 标明来源。 |
-| `GET /api/ops/conversations/<id>/git/graph`、`/git/authors`、`/git/commit/:sha`、`/git/commit/:sha/patch` | Git 图谱、作者筛选、提交详情与补丁下载。 |
-| `GET`/`DELETE /api/ops/conversations/<id>/changes` | 查看或删除会话改动 ref（`refs/conversations/<id>`）。 |
-| `GET /api/ops/storage/cleanups`、`POST /api/ops/storage/cleanup` | 最近的清理记录；预览（`apply: false`）或执行（`apply: true`）清理，运行中/排队中的轮次受保护。 |
-| `GET`/`POST /api/ops/model-providers` | 列出或新增系统级模型供应商；不回显 API Key。 |
-| `PUT`/`DELETE /api/ops/model-providers/<id>` | 修改或删除供应商；`apiKey` 留空保留原值。 |
-| `POST /api/ops/model-providers/<id>/models`、`PUT`/`DELETE /api/ops/model-providers/<id>/models/<modelId>` | 供应商下模型的增删改。 |
-| `POST /api/ops/model-providers/<id>/models/<modelId>/activate` | 选择全局激活模型；第一个新增模型默认激活。 |
-| `POST /api/ops/model-providers/test`、`POST /api/ops/model-providers/<id>/models/test` | 连接测试；结果不回显密钥。 |
-| `GET`/`POST /api/ops/me/model-providers` 及子路径 | 当前用户私有的模型供应商与激活选择，不影响系统级模型。 |
-| `GET`/`PUT /api/ops/settings` | 读取运行时设置的生效值，或整份替换；首次保存后 SQLite 即为唯一来源，是否提供 `--config` 都可用。 |
-| `GET /api/ops/skills` | 所有登录用户可读的已启用对话技能（遵循 [agentskills.io/specification](https://agentskills.io/specification) 的 SKILL.md 文档）。 |
-| `GET`/`POST /api/ops/admin/skills`、`PUT`/`DELETE /api/ops/admin/skills/<id>` | 管理员增删改对话技能；七个系统种子技能可编辑或停用，但不可删除。 |
-| `POST /api/ops/me/skills/verify` / `/api/ops/admin/skills/verify` | 检查锁文件与磁盘一致性（`checkOnly: true` 只报告不恢复）；个人与管理端点行为相同。 |
-| `POST /api/ops/me/skills/update/check` / `/api/ops/admin/skills/update/check` | 按锁文件记录的来源重新下载并比对目录哈希，只读返回每条技能是否有更新；system/manual/upload 技能不可更新。 |
-| `POST /api/ops/me/skills/update/prepare` / `/api/ops/admin/skills/update/prepare` | 只根据锁文件来源准备更新预览；返回的 token 继续用现有导入端点应用。 |
-| `GET /api/ops/admin/users`、`PUT /api/ops/admin/users/<id>` | 仅管理员可用：列出用户；`{admin}` 授予/取消管理员，`{disabled}` 禁用/启用。禁用会清空该用户令牌与全部会话，恢复后必须重新登录；管理员不能取消或禁用自己，用户需先取消管理员身份才能被禁用，且至少保留一名管理员。被禁用用户无法登录，调用任何接口返回 401。 |
-| `GET`/`PUT`/`DELETE /api/ops/admin/execution` | 读取、保存或重置执行环境配置（开关、后端、沙箱/本地限额）。仅管理员可用；存 SQLite 并做 fail-closed 校验，YAML/环境变量作为文件兜底。 |
-| `GET /api/ops/admin/storage` | 只读扫描 Git 镜像与会话工作树，返回大小和最近修改时间；仅管理员可用，扫描有上限，超限标记 `truncated`。 |
-| `GET` / `PATCH /api/ops/admin/feedback`、`GET /api/ops/admin/feedback/<id>/export` | 管理员专属：分页反馈列表（默认只看未解决，可用 `status=unresolved|pending|in_progress|resolved` 筛选）、更新处理状态与备注，并下载有界 Markdown Issue（`.md`）：含反馈上下文与每一轮请求、回复、轨迹与执行记录，可直接交给 Agent。内容经 `src/redact.ts` 脱敏，仍应按敏感数据保管。 |
-| `GET /api/ops/conversations/<id>/executions` | 会话内历史 `run_command` 记录（命令、后端、退出码、时间）。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/executions/<execId>/cancel` | 只停止某条正在运行的命令，不取消整轮。 |
-
-运维台接口需要 GitLab OAuth2 会话；API 遇到未登录返回 401 JSON（永不 302），前端据此重定向到登录或安装页。请保护会话并使用 HTTPS。除非监控系统需要，否则不要公开暴露 `/metrics`；应在网络或代理层限制访问。不存在 `/webhooks/gitlab` 或 `/api/ops/events` 端点。
+完整端点列表、鉴权规则与 SSE 事件载荷见[HTTP 接口参考](./http-api.md)。
 
 控制台以对话为主：左侧导航就是会话列表，按仓库分组展示轮次数与最近一轮状态，不再有单独的「对话」菜单项；点击会话即在工作区打开；右键菜单可归档或删除会话；右下角机器人悬浮按钮可在任意页面反馈 BUG，在会话页会自动绑定当前会话与轮次。设置与计划任务在侧栏的快捷入口直接展示；计划任务页默认只显示生效中的任务，可切换已停用、已完成和全部任务；管理员与退出登录仍保留在账号菜单，管理后台仍在 `#/admin`。外壳铺满视口：左侧为可折叠导航（品牌、语言与主题选择，均提供「跟随系统」及明确选项并保存在 `localStorage`），主区域占据剩余宽度，无页脚。新建对话使用带搜索的仓库与分支选择器；欢迎页提供按意图分组的快捷提示词，点击后填入输入框。每轮固定到服务端解析的分支头 SHA，消息保存在 SQLite，并可用仓库读写工具与项目/Issue/MR 工具，在用户明确要求时向 GitLab 写入。工作区把仓库信息与 **Chat**、**调用记录**、**轨迹**、**上下文**、**统计**、**变更**、**Git 图谱**、**文件面板** 放在同一行：Chat 流式呈现 Markdown 回复与交错的思考/工具时间线，展示系统提示词，已完成的回复附复制按钮、TPS、耗时与模型标签；轨迹默认合并全部轮次，可聚焦单轮，按轮分段、每段自带标尺，支持缩放与框选；「上下文」标签按请求展示窗口占用、组成条、请求时间线、逐项脱敏预览与上下文事件，选中请求后各区块同步更新，采集可在「设置 → 预算」关闭；文件面板默认读取本地工作区，必要时回退到 GitLab 接口并显示来源。输入框默认三行，底栏内置模型切换器，选择后立即作用于下一轮；斜杠命令只是本轮模型指令，不创建状态也不发布。系统级概览位于管理后台（`#/admin/overview`）；管理后台还提供用户、上下文指标、执行环境、「反馈」与「存储管理」（列出镜像/工作树的大小与修改时间并可清理）；每个用户还有个人设置页（`#/settings`），用「偏好设置」（语言与主题）、「模型」与「个人技能」三个分区管理自己的配置。语言与主题按用户保存在 SQLite，换浏览器或设备登录后自动应用；浏览器本地存储只作为未登录时的缓存。对话列表、Git 图谱与文件面板的布局可在 `localStorage` 中持久化。控制台是构建阶段打包到 `dist/app/ui` 的 React 应用；本地可用 `pnpm run ui:build` 构建，或用 `pnpm run ui:dev` 连接本地 Server 进行界面开发（`ui:dev` 把 `/api` 代理到 `http://127.0.0.1:8080`）。`/ops` 只响应 `GET` 和 `HEAD`。
 
