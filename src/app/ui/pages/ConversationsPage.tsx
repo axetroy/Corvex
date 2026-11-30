@@ -654,9 +654,10 @@ export function ConversationsPage({
         ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
       });
     }
-    for (const item of subagents) byId.set(item.id, item);
+    // 轮次结束后实时快照可能停在最后一次 running 增量；此时必须让落库终态胜出。
+    if (hasActiveTurn) for (const item of subagents) byId.set(item.id, item);
     return [...byId.values()];
-  }, [conversation?.subagentRuns, subagents]);
+  }, [conversation?.subagentRuns, subagents, hasActiveTurn]);
   useEffect(() => {
     let active = true;
     if (!selectedConversationId) {
