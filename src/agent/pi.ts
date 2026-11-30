@@ -551,11 +551,14 @@ export class PiAgent {
     const sessionKey = request.taskType === "conversation" && request.conversationId && !request.noTools && !request.subagent
       ? request.conversationId
       : undefined;
+    const subagentSessionId = request.subagent?.runId ? request.subagentSessionId : undefined;
     const savedHeadSha = sessionKey ? this.store?.conversationSessionHead(sessionKey) : undefined;
     const staleSession = Boolean(sessionKey && savedHeadSha && request.headSha && savedHeadSha !== request.headSha);
     const restoredEntries = sessionKey
       ? restoreSessionEntries(this.store?.conversationSessionEntries(sessionKey), staleSession)
-      : undefined;
+      : subagentSessionId
+        ? restoreSessionEntries(request.subagentSessionEntries ?? this.store?.getSubagentSessionEntries(subagentSessionId), false)
+        : undefined;
     if (staleSession) {
       try {
         request.onContextDelta?.({
@@ -1613,7 +1616,7 @@ export class PiAgent {
      * 只恢复真实的 tool_use/tool_result 链，让中断后仍能接着做而不是只靠文本摘要。
      */
     const persistSessionEntries = (): void => {
-      if (!sessionKey) return;
+      if (!sessionKey && !subagentSessionId) return;
       try {
         const manager = session.sessionManager;
         const header = manager.getHeader();
@@ -1625,7 +1628,11 @@ export class PiAgent {
           maxPersistedSessionBytes,
         );
         if (bounded.entries.length > 0) {
-          this.store?.saveConversationSessionEntries(sessionKey, JSON.stringify(bounded.entries), request.headSha);
+          if (subagentSessionId) {
+            this.store?.saveSubagentSessionEntries(subagentSessionId, JSON.stringify(bounded.entries), request.headSha);
+          } else {
+            this.store?.saveConversationSessionEntries(sessionKey!, JSON.stringify(bounded.entries), request.headSha);
+          }
           try {
             request.onCheckpointDelta?.({
               id: `checkpoint-${request.turnId ?? sessionKey}`,

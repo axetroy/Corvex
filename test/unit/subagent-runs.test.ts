@@ -53,4 +53,33 @@ describe("subagent run records and trace isolation", () => {
     expect(child[0]?.name).toBe("subagent:read_file");
     expect(child[0]?.subAgentRunId).toBe(runId);
   });
+
+  it("persists subagent session entries and delivers background results once", async () => {
+    store = await AppStore.open(":memory:");
+    const created = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const runId = "22222222-2222-4222-8222-222222222222";
+    store.startSubagentRun({
+      id: runId, conversationId: created.conversationId, turnId: created.turnId,
+      name: "explore", status: "completed", task: "bg", result: "background report",
+      steps: [], startedAt: "2026-11-30T00:00:00.000Z",
+    });
+    store.saveSubagentSessionEntries(runId, '[{"type":"message"}]');
+    store.markSubagentNotified(runId);
+    expect(store.getSubagentSessionEntries(runId)).toBe('[{"type":"message"}]');
+    expect(store.getSubagentRun(runId)?.conversationId).toBe(created.conversationId);
+    expect(store.listUnnotifiedSubagentResults()).toHaveLength(0);
+
+    const second = "33333333-3333-4333-8333-333333333333";
+    store.startSubagentRun({
+      id: second, conversationId: created.conversationId, turnId: created.turnId,
+      name: "oracle", status: "completed", task: "bg2", result: "second report",
+      steps: [], startedAt: "2026-11-30T00:01:00.000Z",
+    });
+    expect(store.listUnnotifiedSubagentResults()).toContainEqual(
+      expect.objectContaining({ runId: second, result: "second report" }),
+    );
+  });
 });

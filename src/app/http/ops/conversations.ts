@@ -982,7 +982,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       sendJson(reply, 400, { error: "text must be between 1 and 4000 characters" });
       return;
     }
-    const delivery = await ctx.conversations.steerSubagent(turnId, runId, text);
+    const delivery = await ctx.conversations.steerSubagent(turnId, runId, text, conversationId);
     if (delivery === "unavailable") {
       sendJson(reply, 409, { error: "subagent is not running in this turn" });
       return;
@@ -1005,7 +1005,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       sendJson(reply, 404, { error: "conversation turn not found" });
       return;
     }
-    if (!ctx.conversations.cancelSubagent(turnId, runId)) {
+    if (!ctx.conversations.cancelSubagent(turnId, runId, conversationId)) {
       sendJson(reply, 409, { error: "subagent is not running in this turn" });
       return;
     }

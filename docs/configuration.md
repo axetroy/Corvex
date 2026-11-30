@@ -136,6 +136,12 @@ Editable keys (stored in SQLite with these underscored names; the YAML equivalen
 | `task_max_rounds_hard` | 0–10,000 | Stop the turn when model calls reach this limit; `0` disables it. |
 | `task_max_output_tokens_hard` | 0–100,000,000 | Stop the turn when output tokens reach this limit; `0` disables it. |
 | `max_tool_calls_hard` | 0–10,000 | Stop the turn after this many tool calls; `0` disables it. |
+| `subagent_max_concurrent` | 0–100 | Max concurrent subagents per turn; `0` disables delegation. |
+| `subagent_max_depth` | 1–5 | Maximum delegation depth; `1` prevents subagents from spawning further subagents. |
+| `subagent_output_chars` | 100–200,000 | Final subagent report returned to the parent model, in characters. |
+| `subagent_result_chars` | 100–50,000 | Result preview shown on the conversation card, in characters. |
+| `subagent_patch_chars` | 100–500,000 | Unified diff returned by write-capable subagents, in characters. |
+| `subagent_max_steps` | 1–200 | Maximum live activity steps kept per subagent card. |
 | `agent_response_stall_timeout` | 0–3,600 seconds | Abort a turn when the model produces no output (headers, text or tool calls) for this long; the console shows a waiting notice while idle. `0` disables the watchdog. Default `180`. |
 | `skill_paths` | List of paths | Trusted Skill roots, read at the next session creation. |
 | `web_search_backends` | List of backend ids | Search backends in preference order: `tavily`, `exa`, `you`, `tinyfish`, `wikipedia`, `hackernews`, `duckduckgo`, `searxng`. Actual order is a composite score of source quality, success rate and latency; rate-limited backends cool down. |

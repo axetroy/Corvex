@@ -95,6 +95,53 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
     expect(runner.cancelSubagent("turn-1", "run-a")).toBe(false);
   });
 
+  it("starts background subagents without blocking the parent turn", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-subagent-bg-"));
+    store = await AppStore.open(join(directory, "state.db"));
+    const created = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const config = {
+      storage: { root: directory },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: {
+        subagentMaxConcurrent: 2, subagentMaxDepth: 1, subagentOutputChars: 8_000,
+        subagentResultChars: 1_500, subagentPatchChars: 16_000, subagentMaxSteps: 24,
+      },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const runId = "44444444-4444-4444-8444-444444444444";
+    const hooks = (runner as unknown as {
+      subagentHooks: (...args: unknown[]) => { spawn: (input: unknown) => Promise<string> };
+    }).subagentHooks(
+      {
+        turnId: created.turnId, conversationId: created.conversationId, projectId: 7,
+        projectName: "group/project", targetBranch: "main", headSha: "a".repeat(40),
+        actorId: 0, request: "first", mode: "gitlab", attempt: 1,
+        history: [], summary: null, summaryMessageId: null,
+      },
+      {
+        generate: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return { content: "background report", usage: {} };
+        },
+      },
+      { path: directory, projectId: 7, workspaceName: "ws", headSha: "a".repeat(40), submodules: [] },
+      new AbortController().signal, "zh-CN", {},
+    );
+    const started = Date.now();
+    const reply = await hooks.spawn({
+      definition: { name: "explore", description: "", systemPrompt: "", allowedTools: [] },
+      task: "inspect", runId, depth: 1, background: true,
+    });
+    expect(Date.now() - started).toBeLessThan(100);
+    expect(reply).toContain(runId);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(store.getSubagentRun(runId)?.status).toBe("completed");
+    expect(store.listUnnotifiedSubagentResults().some((item) => item.runId === runId)).toBe(true);
+  });
+
   it("enforces the configured per-turn concurrency limit", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-subagent-limit-"));
     store = await AppStore.open(join(directory, "state.db"));

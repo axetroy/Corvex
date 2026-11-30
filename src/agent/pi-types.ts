@@ -85,6 +85,10 @@ export interface ModelRequest {
   };
   /** 当前委派深度；0 为顶层轮次。 */
   subagentDepth?: number;
+  /** 子代理运行 ID；有值时持久化会话条目，供 resume 恢复。 */
+  subagentSessionId?: string;
+  /** resume 时从磁盘恢复的会话条目。 */
+  subagentSessionEntries?: string;
   /** 本轮固定的分支头；与持久化条目的基线不同时旧工具结果按过期处理。 */
   headSha?: string;
   /** 对话轮次的模式；仅 `taskType === "conversation"` 时使用。 */

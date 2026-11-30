@@ -8,13 +8,12 @@
 
 把「短对话生命周期」升级为「长任务生命周期」：进度写成可恢复的状态机，无进展变成硬停止条件，验证交给干净上下文。下面列出仍未完成的部分。
 
-### 子代理：管理界面与后台模式（延期）
+### 子代理：编排与专属面板（延期）
 
-`spawn_subagent`、内置只读 explore/reviewer、全新上下文、工具集收窄与深度 1 已实现，见 [subagent-design.md](subagent-design.md)（中文）。仍延期：管理员自定义 agent 的界面与 SQLite 定义、`resume` 续跑、可配并发 / token 预算、后台完成通知与 worktree 隔离的写入型子代理。
+`spawn_subagent`、六个内置角色、管理员自定义定义、仓库内只读定义、可配并发/深度/预算、`resume` 续跑、`model` 覆盖、后台完成通知、写入型 worktree 隔离、运行记录与 UI 卡片均已实现，见 [subagent-design.md](subagent-design.md)（中文）。仍延期：独立 FleetView 面板、chain/parallel 编排、Trace 页专用子代理轨道。
 
 ### P2 其它
 
-- `deadline` / `checkpoint` 事件在对话头部的独立可视化（事件已发出并由前端解析；`progress` 已展示轮次、工具、token 与耗时）。
 - 统一剩余少量配置项的校验与运维台数值上限。
 
 ## GitLab Webhook 驱动的事件（延期）

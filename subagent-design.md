@@ -1,6 +1,6 @@
 # 子代理（sub-agent）调研与设计方案
 
-本文调研主流编码 Agent 的子代理实现，并给出 Corvex 的落地方案。当前状态：**P0 已实现**（`spawn_subagent`、内置只读 explore/reviewer、全新上下文、工具集收窄、深度 1、只回传最终文本），P1/P2 仍规划中（见 `ROADMAP.zh_CN.md`）。执行环境（`execution-design.md`）是可读终端与命令执行的前置能力，子代理会复用它的授权边界。
+本文调研主流编码 Agent 的子代理实现，并给出 Corvex 的落地方案。当前状态：**P0/P1/P2 的核心能力均已实现**：`spawn_subagent`、六个内置角色、全新上下文、工具集收窄、可配深度/并发/预算、管理员自定义定义与仓库内只读定义、`resume` 续跑、`model` 覆盖、后台完成通知、运行记录与 Trace 侧链、UI 实时卡片与单子代理 steer/停止；尚未实现 chain/parallel 编排与独立 FleetView 面板。执行环境（`execution-design.md`）是可读终端与命令执行的前置能力，子代理会复用它的授权边界。
 
 ## 1. 主流实现调研（2026-11）
 
@@ -47,29 +47,34 @@
 
 - `agent`：子代理定义名；`task`：自包含任务描述（**必填且要求写全路径与背景**）；
 - `model`：可选，不指定则继承当前轮的用户模型（与 OpenCode / Pi 一致）；
-- `resume`：子代理运行 ID，续跑已有子会话。
+- `resume`：子代理运行 ID，续跑已有子会话（会话条目存 `subagent_sessions`，跨轮恢复）；
+- `model`：可选模型名，覆盖当前轮模型；
+- `run_in_background`：后台启动，立即返回运行 ID，完成后在后续轮次注入通知。
+
+工具结果末尾附带 `(subagent run id: …)`，父模型可用它做 `resume`。
 
 **先做前台同步**（父等待结果再继续），不做后台通知通道——它要新增一套"把子结果作为后续轮次注入"的机制，复杂度高且当前 UI 没有对应的通知位。后台留到 P2。
 
 ### 3.2 子代理定义
 
-- 管理员在运维台维护（存 SQLite `subagent_definitions`，与技能同风格），字段：`name` / `description` / `systemPrompt` / `tools`（允许列表）/ `readonly` / `maxRounds` / `maxOutputTokens`；
-- 同时支持从固定 SHA 的 worktree 读取 `.corvex/agents/*.md`（frontmatter 同 Pi 示例），**但仓库定义只能缩小工具集**，不能引入父会话没有的工具，也不能覆盖系统提示；
+- 管理员在运维台「子代理」页维护（存 SQLite `subagent_definitions`），字段：`name` / `description` / `systemPrompt` / `allowedTools` / `writable`；工具只能从内置工具并集里挑选，`writable` 还受 writer 工具集约束；
+- 同时支持从固定 SHA 的 worktree 读取 `.corvex/agents/*.md`（frontmatter `description` / `allowed-tools` / 正文作为提示词），**仓库定义只能缩小工具集**，不能引入父会话没有的工具，也不能覆盖基础系统提示；
+- 运行时可配：`subagent_max_concurrent`（每轮）、`subagent_max_depth`、`subagent_output_chars`、`subagent_result_chars`、`subagent_patch_chars`、`subagent_max_steps`。
 - 内置角色：`explore`（只读 fs + `tree`/`glob`/`search_text`/`git_grep`/只读 Git）、`reviewer`（只读 + `git_diff`）、`writer`（独立临时 worktree 中写入，只回传 patch，不提交/推送）、`researcher`（只读 + `web_search`/`web_fetch`/`web_download`）、`oracle`（只读，挑战假设的第二意见）、`evidence-auditor`（只读 + web，检查主张是否有来源支撑）。除 `writer` 外都不给写工具；所有角色默认不给 `run_command`、GitLab 写工具与 `spawn_subagent`。角色设计参考 `pi-subagents` 的 scout / researcher / worker / reviewer / oracle / evidence-auditor 分工（https://pi.dev/packages/pi-subagents）。
 
 ### 3.3 执行链路
 
-1. `ConversationRunner` 把 `spawn_subagent` 注册进本轮的 Pi 工具集（仅当 `agent.subagentsEnabled` 开启）；
+1. `ConversationRunner` 把 `spawn_subagent` 注册进本轮的 Pi 工具集（并发上限为 0 时禁用委派）；
 2. 工具 `execute` 里为本次调用创建独立的 `SessionManager.inMemory()`，复用 `PiAgent` 的 `runSession`，构造一个 `ModelRequest`：
-   - `taskType: "subagent"`，`conversationId` / `turnId` 指向父轮（用于审计关联）；
+   - `taskType` 沿用 `conversation` 并带 `subagent` 标记，`conversationId` / `turnId` 指向父轮（仅用于审计关联；不恢复父会话条目，也不注册父轮的上下文洞察/计划/目标扩展）；
    - `systemPrompt` = 子代理定义 prompt + 精简的 Corvex 能力说明（不含父轮 currentRequest）；
    - `userPrompt` = 模型写的 `task`（自包含）；
    - `history` 为空（全新上下文）；
    - 工具集 = 父工具集 ∩ 定义允许列表，并且**强制去掉** `spawn_subagent`（默认深度 1）、写工具与 GitLab 写工具（除非定义显式允许且非只读）；
-   - `signal` = 父轮 signal（整轮取消时子代理一起取消），并给每个子代理独立 controller 以支持单子代理停止；
-3. 子代理的完整轨迹写 `conversation_trace`，`name` 前缀 `subagent:<name>`、携带 `subAgentRunId`，与父轨迹同库但可过滤；不写 `conversation_messages`；
-4. 只把子代理**最终 assistant 文本**作为工具结果回传父模型（截断到 `maxOutputTokens`），前者的中间思考与工具输出不进父上下文；
-5. `conversation_subagent_runs` 记录运行 ID、父轮、定义名、模型、状态、起止时间、token 用量、结果摘要，供 Trace 标签与审计展示。
+   - 前台子代理 `signal` = 父轮 signal（整轮取消时一起取消），并给每个子代理独立 controller 以支持单子代理停止；后台子代理只跟服务器关闭信号；
+3. 子代理的完整轨迹写 `conversation_trace`，`name` 前缀 `subagent:`、携带 `subAgentRunId`，父轮轨迹查询显式排除这些条目；不写 `conversation_messages`；
+4. 只把子代理**最终 assistant 文本**作为工具结果回传父模型（截断到 `subagent_output_chars`），中间思考与工具输出不进父上下文；UI 卡片另收有界活动轨迹与结果预览；
+5. `conversation_subagent_runs` 记录运行 ID、父轮、定义名、状态、起止时间、活动与结果摘要，对话详情返回它，刷新后仍能恢复卡片；`subagent_sessions` 保存会话条目供 `resume`；后台结果标记未通知后由后续轮次的 background 段注入。
 
 ### 3.4 安全与边界（不可协商）
 
@@ -77,17 +82,18 @@
 - 只读定义下禁止一切写工具（fs 写、Git 写、GitLab 写、`run_command`）；
 - 子代理与父共享 worktree，但路径守卫仍是 `resolveWorktreePath`，不允许绝对路径或越界；
 - 网络工具沿用同一套 SSRF 守卫与按用户令牌；
-- 深度默认 1，并发默认 2（可配 `agent.subagentMaxConcurrent` / `subagentDepth`），超限直接报错而不是排队失控；
+- 深度默认 1、每轮并发默认 2，均可由运行时设置调整；超限直接报错而不是排队失控；
 - 子代理输出按不可信数据处理：脱敏、限长，且不能把"我做过 X"当证据（沿用 `claim-verification` 的读回要求）；
 - 取消：父轮取消 → 所有子代理 abort；单子代理停止只 abort 它自己。
 
 ### 3.5 分阶段
 
-| 阶段 | 内容 |
-|---|---|
-| P0 | `spawn_subagent` 工具 + SQLite 定义（内置 explore/reviewer）+ 前台同步执行 + 全新上下文 + 只读工具集 + 深度 1 + trace/运行记录 |
-| P1 | 运维台定义管理 UI、Trace 子代理轨道与运行详情、`resume` 续跑、并发上限与 token 预算 |
-| P2 | 后台子代理（完成通知注入后续轮次）、worktree 隔离（写型子代理）、可选的 chain/parallel 编排 |
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P0 | `spawn_subagent` 工具、六个内置角色、前台执行、全新上下文、只读工具集、深度 1、trace/运行记录 | 已实现 |
+| P1 | 运维台定义管理 UI、运行记录与卡片恢复、`resume` 续跑、可配并发/深度/输出预算 | 已实现 |
+| P2 | 后台子代理完成通知、worktree 隔离的写入型子代理、单子代理 steer/停止 | 已实现 |
+| P3 | 独立 FleetView 面板、chain/parallel 编排、Trace 页专用子代理轨道 | 未实现 |
 
 ## 4. 测试策略
 

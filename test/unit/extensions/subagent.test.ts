@@ -65,6 +65,31 @@ describe("read-only subagents", () => {
     expect(registered).toEqual(["read_file", "git_push"]);
   });
 
+  it("forwards model, resume and background options to the spawn hook", async () => {
+    let execute: ((id: string, params: Record<string, unknown>) => Promise<unknown>) | undefined;
+    let received: Record<string, unknown> | undefined;
+    const pi = {
+      registerTool: (tool: { name: string; execute: typeof execute }) => {
+        if (tool.name === "spawn_subagent") execute = tool.execute;
+      },
+    } as unknown as ExtensionAPI;
+    createSubagentExtension({
+      depth: 0, maxDepth: 2, outputChars: 8_000,
+      hooks: {
+        definitions: () => builtinSubagents,
+        resolve: async (name: string) => builtinSubagents.find((item) => item.name === name),
+        spawn: async (input) => { received = input as unknown as Record<string, unknown>; return "ok"; },
+      },
+    })(pi);
+    await execute!("call-2", {
+      agent: "explore", task: "inspect", model: "fast-model",
+      resume: "11111111-1111-4111-8111-111111111111", run_in_background: true,
+    });
+    expect(received).toMatchObject({
+      model: "fast-model", resume: "11111111-1111-4111-8111-111111111111", background: true, depth: 1,
+    });
+  });
+
   it("reports a user stop as a neutral result instead of a failure the model may retry", async () => {
     let execute: ((id: string, params: { agent: string; task: string }) => Promise<{ content: Array<{ text?: string }> }>) | undefined;
     const pi = {

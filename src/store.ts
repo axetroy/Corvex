@@ -917,6 +917,42 @@ export class AppStore {
     };
   }
 
+  /** 保存子代理会话条目；resume 用它恢复同一委派上下文。 */
+  saveSubagentSessionEntries(runId: string, entries: string, headSha?: string): void {
+    this.db.prepare(
+      `INSERT INTO subagent_sessions (run_id,entries,head_sha,updated_at) VALUES (?,?,?,?)
+       ON CONFLICT(run_id) DO UPDATE SET entries=excluded.entries, head_sha=excluded.head_sha, updated_at=excluded.updated_at`,
+    ).run(runId, entries, headSha ?? null, new Date().toISOString());
+  }
+
+  /** 读取子代理会话条目；不存在时返回 undefined。 */
+  getSubagentSessionEntries(runId: string): string | undefined {
+    const row = this.db.prepare("SELECT entries FROM subagent_sessions WHERE run_id=?").get(runId) as
+      | { entries: string } | undefined;
+    return row?.entries;
+  }
+
+  /** 已结束但尚未在后续轮次通知的子代理结果。 */
+  listUnnotifiedSubagentResults(): Array<{ runId: string; name: string; status: string; result: string }> {
+    return (this.db.prepare(
+      `SELECT id,name,status,result FROM conversation_subagent_runs
+       WHERE notified=0 AND status IN ('completed','failed','cancelled') AND result IS NOT NULL AND result<>''`,
+    ).all() as Array<{ id: string; name: string; status: string; result: string }>).map((row) => ({
+      runId: row.id, name: row.name, status: row.status, result: row.result,
+    }));
+  }
+
+  markSubagentNotified(runId: string): void {
+    this.db.prepare("UPDATE conversation_subagent_runs SET notified=1 WHERE id=?").run(runId);
+  }
+
+  /** 按运行 ID 查询记录；resume 用它校验运行属于同一个会话。 */
+  getSubagentRun(runId: string): SubagentRun | undefined {
+    const row = this.db.prepare("SELECT * FROM conversation_subagent_runs WHERE id=?").get(runId) as
+      | Record<string, unknown> | undefined;
+    return row ? this.readSubagentRun(row) : undefined;
+  }
+
   /** 列出管理员自定义的子代理定义。 */
   listSubagentDefinitions(): StoredSubagentDefinition[] {
     return (this.db.prepare(
@@ -4255,11 +4291,16 @@ export class AppStore {
         turn_id TEXT NOT NULL REFERENCES conversation_turns(id) ON DELETE CASCADE,
         name TEXT NOT NULL, status TEXT NOT NULL, task TEXT NOT NULL,
         result TEXT, error TEXT, steps TEXT NOT NULL DEFAULT '[]',
-        started_at TEXT NOT NULL, finished_at TEXT, duration_ms INTEGER
+        started_at TEXT NOT NULL, finished_at TEXT, duration_ms INTEGER,
+        notified INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS subagent_runs_turn_started_idx ON conversation_subagent_runs(turn_id,started_at,id);
       CREATE INDEX IF NOT EXISTS subagent_runs_conversation_idx ON conversation_subagent_runs(conversation_id,started_at DESC,id DESC);
       -- 管理员自定义的子代理定义；只能缩小内置工具集，不存仓库内定义。
+      -- 子代理会话条目：resume 时恢复同一上下文，不与父会话的会话表混用。
+      CREATE TABLE IF NOT EXISTS subagent_sessions (
+        run_id TEXT PRIMARY KEY, entries TEXT NOT NULL, head_sha TEXT, updated_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS subagent_definitions (
         name TEXT PRIMARY KEY, description TEXT NOT NULL, system_prompt TEXT NOT NULL,
         allowed_tools TEXT NOT NULL, writable INTEGER NOT NULL, updated_at TEXT NOT NULL
@@ -4323,6 +4364,12 @@ export class AppStore {
       if (!existingTraceColumns.has(name)) this.db.exec(`ALTER TABLE conversation_trace ADD COLUMN ${name} ${definition}`);
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS conversation_trace_subagent_idx ON conversation_trace(sub_agent_run_id)");
+    const subagentRunColumns = new Set(
+      (this.db.prepare("PRAGMA table_info(conversation_subagent_runs)").all() as { name: string }[]).map((column) => column.name),
+    );
+    if (!subagentRunColumns.has("notified")) {
+      this.db.exec("ALTER TABLE conversation_subagent_runs ADD COLUMN notified INTEGER NOT NULL DEFAULT 0");
+    }
     const stepColumns = new Set(
       (this.db.prepare("PRAGMA table_info(execution_steps)").all() as { name: string }[]).map((column) => column.name),
     );

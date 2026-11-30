@@ -86,6 +86,12 @@ export interface SubagentSpawnInput {
   runId: string;
   /** 本次委派的深度；子代理据此决定还能不能再往下委派。 */
   depth: number;
+  /** 可选模型名；不指定则沿用当前轮的用户模型。 */
+  model?: string;
+  /** 要续跑的子代理运行 ID；必须是同一会话已结束的运行。 */
+  resume?: string;
+  /** 后台启动：立即返回运行 ID，完成后在后续轮次注入结果。 */
+  background?: boolean;
 }
 
 export interface SubagentHooks {
@@ -128,11 +134,14 @@ export function createSubagentExtension(options: SubagentExtensionOptions): (pi:
         "Delegate a self-contained investigation to a read-only subagent with a fresh context. It consumes its own tool budget and returns only a bounded final report; its trace stays in a sidechain. " +
         "Describe the task fully (paths, background, what to report) because the subagent cannot see this conversation. " +
         `Available agents: ${options.hooks?.definitions(options.workspacePath).map((item) => `${item.name} (${item.description})`).join("; ") || "(none)"}. ` +
-        "Subagents cannot spawn further subagents.",
+        "Optional model overrides the provider model, resume continues a previous run id from the same conversation, and run_in_background returns immediately then notifies a later turn. Subagents cannot spawn further subagents.",
       promptSnippet: "spawn_subagent: delegate a fresh-context read-only investigation and receive a bounded report.",
       parameters: Type.Object({
         agent: Type.String({ minLength: 1, maxLength: 80 }),
         task: Type.String({ minLength: 1, maxLength: 12_000 }),
+        model: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+        resume: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+        run_in_background: Type.Optional(Type.Boolean()),
       }),
       execute: async (_toolCallId, params) => {
         if (options.depth >= options.maxDepth) {
@@ -147,7 +156,15 @@ export function createSubagentExtension(options: SubagentExtensionOptions): (pi:
         }
         const runId = randomUUID();
         try {
-          const result = await options.hooks.spawn({ definition, task: params.task, runId, depth: options.depth + 1 });
+          const result = await options.hooks.spawn({
+            definition,
+            task: params.task,
+            runId,
+            depth: options.depth + 1,
+            ...(params.model ? { model: params.model } : {}),
+            ...(params.resume ? { resume: params.resume } : {}),
+            ...(params.run_in_background ? { background: true } : {}),
+          });
           const bounded = redactSensitiveText(result).slice(0, options.outputChars);
           return { content: [{ type: "text", text: bounded || "(the subagent returned no report)" }], details: {} };
         } catch (error) {

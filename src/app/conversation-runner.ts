@@ -72,7 +72,10 @@ interface RunningTurn {
 /** 可单独干预的子代理：只绑定本轮，停止时不影响整轮或其它子代理。 */
 interface RunningSubagent {
   turnId: string;
+  conversationId: string;
   name: string;
+  /** 后台子代理不随父轮结束而停止。 */
+  background: boolean;
   steer: SteerChannel;
   /** 只触发一次；重复点击停止不应再次推送事件或误报成功。 */
   stopped: boolean;
@@ -107,6 +110,8 @@ export class ConversationRunner {
   private readonly execStops = new Map<string, { turnId: string; stop: (reason: string) => void }>();
   /** 正在运行的子代理：runId → 所属轮次与插话/停止句柄，用于 UI 单独 steer 与停止。 */
   private readonly subagentControls = new Map<string, RunningSubagent>();
+  /** 后台子代理任务；关闭服务时也要等它们收敛，避免留下半写入的 worktree。 */
+  private readonly backgroundSubagents = new Set<Promise<void>>();
   /** 每个对话只允许一个排队消费者，避免并发轮次重复取出同一条补充。 */
   private readonly draining = new Set<string>();
   /** 排队消息连续失败后的指数退避，避免同一失败项被高频重试。 */
@@ -339,7 +344,7 @@ export class ConversationRunner {
       }
       // 子代理的独立信号与插话通道同样按轮次清理，避免跨轮复用或内存泄漏。
       for (const [runId, control] of this.subagentControls) {
-        if (control.turnId !== turnId) continue;
+        if (control.turnId !== turnId || control.background) continue;
         control.steer.close();
         control.stop();
         this.subagentControls.delete(runId);
@@ -978,13 +983,23 @@ export class ConversationRunner {
     return true;
   }
 
+  /** 前台子代理要求父轮仍在运行；后台子代理只要求会话 ID 匹配。 */
+  private subagentActive(control: RunningSubagent, turnId: string, conversationId?: string): boolean {
+    if (this.running.has(turnId)) return true;
+    return control.background && Boolean(conversationId) && control.conversationId === conversationId;
+  }
+
   /**
    * 把用户补充送进指定子代理。runId 必须属于该轮次且子代理仍在运行，
    * 否则返回 unavailable，由界面提示刷新而不是把消息静默送进别处。
    */
-  async steerSubagent(turnId: string, runId: string, text: string): Promise<"steered" | "buffered" | "unavailable"> {
+  async steerSubagent(
+    turnId: string, runId: string, text: string, conversationId?: string,
+  ): Promise<"steered" | "buffered" | "unavailable"> {
     const control = this.subagentControls.get(runId);
-    if (!control || control.turnId !== turnId || !this.running.has(turnId)) return "unavailable";
+    if (!control || control.turnId !== turnId || !this.subagentActive(control, turnId, conversationId)) {
+      return "unavailable";
+    }
     const disposition = await control.steer.send(text);
     if (disposition === "unavailable") return "unavailable";
     control.note(text, disposition === "buffered");
@@ -992,9 +1007,10 @@ export class ConversationRunner {
   }
 
   /** 停止单个子代理（不取消整轮）；runId 跨轮次或已结束时返回 false。 */
-  cancelSubagent(turnId: string, runId: string): boolean {
+  cancelSubagent(turnId: string, runId: string, conversationId?: string): boolean {
     const control = this.subagentControls.get(runId);
-    if (!control || control.turnId !== turnId || !this.running.has(turnId) || control.stopped) return false;
+    if (!control || control.turnId !== turnId || control.stopped ||
+        !this.subagentActive(control, turnId, conversationId)) return false;
     control.stopped = true;
     // 立即回推终态，UI 不必等模型拒绝 abort 才更新；保留上一次快照的字段，
     // 避免同 id 覆盖后任务描述与活动轨迹变成空白。
@@ -1090,7 +1106,7 @@ export class ConversationRunner {
    */
   async releaseAll(timeoutMs = 30_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
-    while (this.running.size > 0 && Date.now() < deadline) {
+    while ((this.running.size > 0 || this.backgroundSubagents.size > 0) && Date.now() < deadline) {
       await new Promise((resolvePromise) => setTimeout(resolvePromise, 50));
     }
     const cached = [...this.workspaces.values()];
@@ -1293,6 +1309,18 @@ export class ConversationRunner {
       truncated: item.truncated,
     }));
     for (const result of results) await jobs.markNotified(result.jobId);
+    // 后台子代理与后台命令共用通知段，但不共用磁盘 job 存储；结果已在 SQLite。
+    for (const run of this.store.listUnnotifiedSubagentResults()) {
+      results.push({
+        jobId: `subagent:${run.runId}`,
+        command: `subagent ${run.name}`,
+        status: run.status,
+        exitCode: null,
+        stdout: run.result.slice(0, 4_000),
+        truncated: run.result.length > 4_000,
+      });
+      this.store.markSubagentNotified(run.runId);
+    }
     return results;
   }
 
@@ -1682,7 +1710,15 @@ export class ConversationRunner {
         }
         return override ?? base;
       },
-      spawn: async ({ definition, task, runId, depth }) => {
+      spawn: async ({ definition, task, runId: requestedRunId, depth, model, resume, background }) => {
+        const runId = resume ?? requestedRunId;
+        if (resume) {
+          if (!/^[0-9a-f-]{36}$/i.test(resume)) throw new Error("invalid subagent resume id");
+          const previous = this.store.getSubagentRun(resume);
+          if (!previous || previous.conversationId !== turn.conversationId) {
+            throw new Error("subagent run cannot be resumed in this conversation");
+          }
+        }
         const limit = this.config.agent.subagentMaxConcurrent;
         const count = this.subagentCounts.get(turn.turnId) ?? 0;
         if (limit <= 0) throw new Error("subagents are disabled");
@@ -1707,7 +1743,7 @@ export class ConversationRunner {
           extra: { result?: string; error?: string } = {},
         ): void => {
           const durationMs = Date.now() - startedAt;
-          this.publishStream(turn.turnId, {
+          if (!background) this.publishStream(turn.turnId, {
             type: "subagent",
             subagent: {
               id: runId,
@@ -1732,16 +1768,25 @@ export class ConversationRunner {
           } catch (error) {
             console.warn("subagent run snapshot could not be persisted", { runId, error: errorMessage(error) });
           }
+          // 前台结果已经回传父轮，不需要再作为后台通知注入下一轮。
+          if (!background && status !== "running") {
+            try { this.store.markSubagentNotified(runId); } catch { /* 不影响主流程 */ }
+          }
         };
-        // 子代理自己的信号：用户单独停止时只中断它，不影响父轮与其它子代理。
+        // 子代理自己的信号：前台随父轮取消；后台只跟服务器关闭信号，父轮结束后继续跑。
         const controller = new AbortController();
-        const abortWithTurn = () => controller.abort();
+        const abortWithTurn = () => { if (!background) controller.abort(); };
         signal.addEventListener("abort", abortWithTurn, { once: true });
         if (signal.aborted) abortWithTurn();
+        const effectiveSignal = background && this.shutdownSignal
+          ? AbortSignal.any([controller.signal, this.shutdownSignal])
+          : controller.signal;
         const steer = createSteerChannel();
         this.subagentControls.set(runId, {
           turnId: turn.turnId,
+          conversationId: turn.conversationId,
           name: definition.name,
+          background: background === true,
           steer,
           stopped: false,
           stop: () => controller.abort(),
@@ -1773,11 +1818,20 @@ export class ConversationRunner {
           console.warn("subagent run could not be created", { runId, error: errorMessage(error) });
         }
         publishSubagent("running");
+        // 模型覆盖只克隆配置，不改全局；运行时设置已应用到 this.config。
+        const effectiveAgent = model
+          ? new PiAgent(
+              { ...structuredClone(this.config), agent: { ...structuredClone(this.config.agent), model } },
+              this.store, this.repo, gitlab, this.hooks,
+            )
+          : agent;
         const run = async (target: Workspace, collectDiff?: () => Promise<string>): Promise<string> => {
-          const response = await agent.generate({
+          const response = await effectiveAgent.generate({
             taskType: "conversation",
             subagent: { name: definition.name, runId, allowedTools: definition.allowedTools },
             subagentDepth: depth,
+            subagentSessionId: runId,
+            ...(resume ? { subagentSessionEntries: this.store.getSubagentSessionEntries(resume) } : {}),
             responseLanguage: language,
             systemPrompt: `${definition.systemPrompt}${definition.writable ? writableCapability : readonlyCapability}`,
             userPrompt: task,
@@ -1793,7 +1847,7 @@ export class ConversationRunner {
               ? {}
               : {
                   gitTools: this.gitTools(
-                    workspace, turn.conversationId, turn.turnId, turn.targetBranch, gitlab, signal, turn.request,
+                    workspace, turn.conversationId, turn.turnId, turn.targetBranch, gitlab, effectiveSignal, turn.request,
                   ),
                 }),
             searchHealth: this.searchHealth,
@@ -1827,7 +1881,7 @@ export class ConversationRunner {
               });
               publishSubagent("running");
             },
-          }, target.path, controller.signal, {
+          }, target.path, effectiveSignal, {
             scope: { turnId: turn.turnId, subAgentRunId: runId },
             attempt: 1,
             taskType: "conversation",
@@ -1836,33 +1890,47 @@ export class ConversationRunner {
           const patch = collectDiff ? await collectDiff() : "";
           return `${response.content}\n\n--- unified diff (not applied) ---\n${patch.slice(0, this.config.agent.subagentPatchChars) || "(no changes)"}`;
         };
-        try {
-          // 写入型子代理使用独立 worktree，只产出补丁，父轮审核后手动应用。
-          const result = definition.writable
-            ? await this.repo.withSubagentWorkspace(
-                turn.projectId, turn.headSha, runId, (isolated, diff) => run(isolated, diff), controller.signal,
-              )
-            : await run(workspace);
-          publishSubagent("completed", {
-            result: redactSensitiveText(result).slice(0, this.config.agent.subagentResultChars),
-          });
-          return result;
-        } catch (error) {
-          // 区分用户单独停止与整轮中止：前者给父模型一句明确的说明，避免它误判为执行失败。
-          const stoppedByUser = controller.signal.aborted && !signal.aborted;
-          publishSubagent(controller.signal.aborted ? "cancelled" : "failed", {
-            error: redactSensitiveText(errorMessage(error)).slice(0, 500),
-          });
-          if (stoppedByUser) throw new SubagentStoppedError();
-          throw error;
-        } finally {
-          signal.removeEventListener("abort", abortWithTurn);
-          steer.close();
-          this.subagentControls.delete(runId);
-          const remaining = (this.subagentCounts.get(turn.turnId) ?? 1) - 1;
-          if (remaining > 0) this.subagentCounts.set(turn.turnId, remaining);
-          else this.subagentCounts.delete(turn.turnId);
+        const execute = async (): Promise<string> => {
+          try {
+            // 写入型子代理使用独立 worktree，只产出补丁，父轮审核后手动应用。
+            const result = definition.writable
+              ? await this.repo.withSubagentWorkspace(
+                  turn.projectId, turn.headSha, runId, (isolated, diff) => run(isolated, diff), effectiveSignal,
+                )
+              : await run(workspace);
+            publishSubagent("completed", {
+              result: redactSensitiveText(result).slice(0, this.config.agent.subagentResultChars),
+            });
+            return `${result}\n\n(subagent run id: ${runId})`;
+          } catch (error) {
+            // 区分用户单独停止与整轮中止：前者给父模型一句明确的说明，避免它误判为执行失败。
+            const stoppedByUser = controller.signal.aborted && !signal.aborted;
+            publishSubagent(controller.signal.aborted ? "cancelled" : "failed", {
+              error: redactSensitiveText(errorMessage(error)).slice(0, 500),
+            });
+            if (stoppedByUser) throw new SubagentStoppedError();
+            throw error;
+          } finally {
+            signal.removeEventListener("abort", abortWithTurn);
+            steer.close();
+            this.subagentControls.delete(runId);
+            const remaining = (this.subagentCounts.get(turn.turnId) ?? 1) - 1;
+            if (remaining > 0) this.subagentCounts.set(turn.turnId, remaining);
+            else this.subagentCounts.delete(turn.turnId);
+          }
+        };
+        if (background) {
+          // 后台运行不阻塞父轮；结果落库后在下一轮以 background_result 注入。
+          const pending: Promise<void> = execute()
+            .then(() => undefined)
+            .catch((error: unknown) => {
+              console.warn("background subagent failed", { runId, error: errorMessage(error) });
+            });
+          this.backgroundSubagents.add(pending);
+          void pending.finally(() => this.backgroundSubagents.delete(pending));
+          return `subagent ${definition.name} started in background (run id: ${runId}); the result will be delivered in a later turn.`;
         }
+        return await execute();
       },
     };
   }
