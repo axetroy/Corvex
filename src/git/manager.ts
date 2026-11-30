@@ -775,6 +775,50 @@ export class GitManager {
   }
 
   /**
+   * 在独立临时 worktree 中执行写入型子代理；子代理只改这个副本，
+   * 输出由调用方生成 patch，父轮审核后再决定是否应用。绝不写会话 ref 或 GitLab。
+   */
+  async withSubagentWorkspace<T>(
+    projectId: number,
+    baseSha: string,
+    runId: string,
+    work: (workspace: Workspace, diff: () => Promise<string>) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (projectId <= 0 || !/^[0-9a-f-]{36}$/i.test(runId) || !shaPattern.test(baseSha)) {
+      throw new Error("invalid subagent workspace parameters");
+    }
+    const mirror = join(this.mirrorRoot, `${projectId}.git`);
+    const workspaceName = `subagent-${runId}`;
+    const workspacePath = join(this.workspaceRoot, String(projectId), workspaceName);
+    await mkdir(dirname(workspacePath), { recursive: true, mode: 0o750 });
+    await this.run(
+      mirror,
+      ["--git-dir", mirror, "worktree", "add", "--detach", workspacePath, baseSha],
+      undefined,
+      maxErrorOutput,
+      signal,
+    );
+    const workspace: Workspace = { projectId, workspaceName, path: workspacePath, headSha: baseSha, submodules: [] };
+    const diff = async (): Promise<string> => {
+      const result = await this.run(
+        workspacePath,
+        ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3", "HEAD", "--"],
+        undefined,
+        maxWorkspaceDiffBytes,
+        signal,
+        { timeoutMs: 10_000, terminateOnOutputLimit: true },
+      );
+      return result.stdout.toString("utf8");
+    };
+    try {
+      return await work(workspace, diff);
+    } finally {
+      await this.removeWorktree(mirror, workspacePath, signal);
+    }
+  }
+
+  /**
    * 启动时清理所有遗留的对话 worktree：重启后不存在运行中的对话轮次，
    * 这些目录都可以按需重建，留着只会长期占用磁盘。镜像保留不动。
    */
