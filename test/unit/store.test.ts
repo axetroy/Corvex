@@ -1595,6 +1595,16 @@ describe("fork conversation state", () => {
     local.close();
   });
 
+  it("reserves and settles daily model cost with a hard cap", async () => {
+    const local = await AppStore.open(":memory:");
+    const day = local.reserveModelCost(1, 0.4);
+    expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    local.settleModelCost(day, 0.4, 0.25);
+    expect(local.reserveModelCost(1, 0.7)).toBe(day);
+    expect(() => local.reserveModelCost(1, 0.2)).toThrow();
+    local.close();
+  });
+
   it("invalidates ACP state when the model or window changes and on fork", async () => {
     const local = await AppStore.open(":memory:");
     const created = local.createConversation({

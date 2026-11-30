@@ -1195,6 +1195,34 @@ export class AppStore {
     return day;
   }
 
+  /** 预留当日模型费用；超额抛统一预算错误，按 UTC 日归集。 */
+  reserveModelCost(limitUsd: number, costUsd: number): string {
+    if (limitUsd <= 0 || costUsd <= 0) {
+      throw new Error("model cost limit and reservation must be positive");
+    }
+    const day = new Date().toISOString().slice(0, 10);
+    this.transaction(() => {
+      this.db.prepare("INSERT INTO model_cost_usage(day) VALUES (?) ON CONFLICT(day) DO NOTHING").run(day);
+      const result = this.db.prepare(
+        `UPDATE model_cost_usage SET reserved_usd = reserved_usd + ?
+         WHERE day = ? AND used_usd + reserved_usd + ? <= ?`,
+      ).run(costUsd, day, costUsd, limitUsd);
+      if (result.changes !== 1) throw new ModelBudgetExceededError(limitUsd);
+    });
+    return day;
+  }
+
+  /** 结算费用预留；失败时按预留量计入，避免漏算。 */
+  settleModelCost(day: string, reserved: number, actual: number): void {
+    if (!day || reserved <= 0 || actual < 0) return;
+    const settled = Math.min(actual, reserved);
+    this.transaction(() => {
+      this.db.prepare(
+        "UPDATE model_cost_usage SET used_usd = used_usd + ?, reserved_usd = MAX(0, reserved_usd - ?) WHERE day=?",
+      ).run(settled, reserved, day);
+    });
+  }
+
   settleModelTokens(day: string, reserved: number, actual: number): void {
     if (!day || reserved <= 0 || actual < 0) throw new Error("model token reservation settlement is invalid");
     const result = this.db
@@ -4087,6 +4115,9 @@ export class AppStore {
       CREATE INDEX IF NOT EXISTS conversation_trace_turn_started_idx ON conversation_trace(turn_id,started_at,id);
       CREATE TABLE IF NOT EXISTS model_token_usage (
         day TEXT PRIMARY KEY, used_tokens INTEGER NOT NULL DEFAULT 0, reserved_tokens INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS model_cost_usage (
+        day TEXT PRIMARY KEY, used_usd REAL NOT NULL DEFAULT 0, reserved_usd REAL NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS model_call_metrics (
         task_type TEXT NOT NULL, outcome TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,

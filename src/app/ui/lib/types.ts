@@ -217,6 +217,10 @@ export const settingGroups: readonly SettingGroup[] = [
       { key: "task_continuation_enabled", kind: "boolean", labelKey: "settingsTaskContinuationEnabled", hintKey: "settingsTaskContinuationEnabledHint" },
       { key: "task_continuation_max_rounds", kind: "number", min: 0, max: 1_000, step: 1, labelKey: "settingsTaskContinuationMaxRounds", hintKey: "settingsTaskContinuationMaxRoundsHint" },
       { key: "task_continuation_max_output_tokens", kind: "number", min: 0, max: 1_000_000_000, step: 1000, unit: "token", labelKey: "settingsTaskContinuationMaxOutputTokens", hintKey: "settingsTaskContinuationMaxOutputTokensHint" },
+      { key: "agent_max_cost_usd", kind: "number", min: 0, max: 1_000_000, step: 1, labelKey: "settingsAgentMaxCostUsd", hintKey: "settingsAgentMaxCostUsdHint" },
+      { key: "agent_cost_per_million_input_usd", kind: "number", min: 0, max: 10_000, step: 0.1, labelKey: "settingsCostPerMillionInputUsd", hintKey: "settingsCostPerMillionInputUsdHint" },
+      { key: "agent_cost_per_million_output_usd", kind: "number", min: 0, max: 10_000, step: 0.1, labelKey: "settingsCostPerMillionOutputUsd", hintKey: "settingsCostPerMillionOutputUsdHint" },
+      { key: "agent_max_concurrent_turns", kind: "number", min: 0, max: 1_000, step: 1, labelKey: "settingsAgentMaxConcurrentTurns", hintKey: "settingsAgentMaxConcurrentTurnsHint" },
     ],
   },
   {

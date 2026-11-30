@@ -348,6 +348,15 @@ export class PiAgent {
     if (this.config.agent.dailyTokenBudget > 0 && !this.store) {
       throw new Error("daily model token budget requires a persistent task store");
     }
+    // 费用硬顶：provider 未上报费用时按配置的 token 单价估算，按 UTC 日预留与结算。
+    const estimatedInputTokens = Math.ceil(promptBytes / 4);
+    const estimatedCostUsd =
+      (estimatedInputTokens / 1e6) * this.config.agent.costPerMillionInputUsd +
+      (this.config.agent.maxOutputTokens / 1e6) * this.config.agent.costPerMillionOutputUsd;
+    const costDay =
+      this.config.agent.maxCostUsd > 0 && estimatedCostUsd > 0 && this.store
+        ? this.store.reserveModelCost(this.config.agent.maxCostUsd, estimatedCostUsd)
+        : undefined;
 
     let response: ModelResponse | undefined;
     let reasoningRetried = false;
@@ -471,6 +480,13 @@ export class PiAgent {
           );
         }
       }
+      if (costDay) {
+        try {
+          this.store!.settleModelCost(costDay, estimatedCostUsd, estimatedCostUsd);
+        } catch {
+          // 费用结算失败不能掩盖原始错误。
+        }
+      }
       throw new Error(`Pi agent run failed: ${errorMessage(error)}`, {
         cause: error,
       });
@@ -488,6 +504,16 @@ export class PiAgent {
         );
       } catch (error) {
         throw new Error(`settle daily model token budget: ${String(error)}`, { cause: error });
+      }
+    }
+    if (costDay) {
+      try {
+        const actualCostUsd =
+          (response.usage.inputTokens / 1e6) * this.config.agent.costPerMillionInputUsd +
+          (response.usage.outputTokens / 1e6) * this.config.agent.costPerMillionOutputUsd;
+        this.store!.settleModelCost(costDay, estimatedCostUsd, actualCostUsd);
+      } catch (error) {
+        console.warn("daily model cost settlement failed", { error: errorMessage(error) });
       }
     }
     if (this.hooks) await callAsyncHook(this.hooks.agentAfterModel, request, response);

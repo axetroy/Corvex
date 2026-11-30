@@ -224,8 +224,42 @@ export class ConversationRunner {
     }
   }
 
-  /** 领取并执行一轮对话；轮次已被领取或不存在时返回 false。 */
+  /** 进程内并发轮次闸门；0 表示不限制。 */
+  private activeTurns = 0;
+  private readonly turnWaiters: Array<() => void> = [];
+
+  private async acquireTurnSlot(): Promise<void> {
+    const max = this.config.agent.maxConcurrentTurns;
+    if (!Number.isFinite(max) || max <= 0) return;
+    while (this.activeTurns >= max) {
+      await new Promise<void>((resolve) => this.turnWaiters.push(resolve));
+    }
+    this.activeTurns += 1;
+  }
+
+  private releaseTurnSlot(): void {
+    if (this.activeTurns <= 0) return;
+    this.activeTurns -= 1;
+    this.turnWaiters.shift()?.();
+  }
+
+  /** 领取并执行一轮对话；超过配置上限时排队等待，轮次已被领取或不存在时返回 false。 */
   async runTurn(
+    turnId: string,
+    signal: AbortSignal,
+    gitlab: GitLabClient,
+    responseLanguage?: ResponseLanguage,
+    drainFollowUps = true,
+  ): Promise<boolean> {
+    await this.acquireTurnSlot();
+    try {
+      return await this.runTurnInner(turnId, signal, gitlab, responseLanguage, drainFollowUps);
+    } finally {
+      this.releaseTurnSlot();
+    }
+  }
+
+  private async runTurnInner(
     turnId: string,
     signal: AbortSignal,
     gitlab: GitLabClient,

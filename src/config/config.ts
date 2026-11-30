@@ -98,6 +98,14 @@ export interface CorvexConfig {
     taskContinuationMaxRounds: number;
     /** 单任务续跑累计输出 token 上限；0 表示不限制。 */
     taskContinuationMaxOutputTokens: number;
+    /** 每日模型费用硬上限（USD）；0 表示不限制。 */
+    maxCostUsd: number;
+    /** provider 未上报费用时的输入 token 单价（USD / 百万 token）。 */
+    costPerMillionInputUsd: number;
+    /** provider 未上报费用时的输出 token 单价（USD / 百万 token）。 */
+    costPerMillionOutputUsd: number;
+    /** 进程内最大并发对话轮次；0 表示不限制。 */
+    maxConcurrentTurns: number;
     /** 单任务模型调用轮次硬上限，达到后中止本轮；0 表示不限制。 */
     taskMaxRoundsHard?: number;
     /** 单任务输出 token 硬上限，达到后中止本轮；0 表示不限制。 */
@@ -232,6 +240,10 @@ const defaults: CorvexConfig = {
     taskContinuationEnabled: true,
     taskContinuationMaxRounds: 20,
     taskContinuationMaxOutputTokens: 0,
+    maxCostUsd: 0,
+    costPerMillionInputUsd: 0,
+    costPerMillionOutputUsd: 0,
+    maxConcurrentTurns: 0,
     taskMaxRoundsHard: 0,
     taskMaxOutputTokensHard: 0,
     maxToolCallsHard: 0,
@@ -522,6 +534,10 @@ function parseConfig(raw: unknown): CorvexConfig {
       taskContinuationEnabled: boolean(agent.task_continuation_enabled, defaults.agent.taskContinuationEnabled),
       taskContinuationMaxRounds: number(agent.task_continuation_max_rounds, defaults.agent.taskContinuationMaxRounds),
       taskContinuationMaxOutputTokens: number(agent.task_continuation_max_output_tokens, defaults.agent.taskContinuationMaxOutputTokens),
+      maxCostUsd: number(agent.max_cost_usd, defaults.agent.maxCostUsd),
+      costPerMillionInputUsd: number(agent.cost_per_million_input_usd, defaults.agent.costPerMillionInputUsd),
+      costPerMillionOutputUsd: number(agent.cost_per_million_output_usd, defaults.agent.costPerMillionOutputUsd),
+      maxConcurrentTurns: number(agent.max_concurrent_turns, defaults.agent.maxConcurrentTurns),
       taskMaxRoundsHard: number(agent.task_max_rounds_hard, defaults.agent.taskMaxRoundsHard ?? 0),
       taskMaxOutputTokensHard: number(agent.task_max_output_tokens_hard, defaults.agent.taskMaxOutputTokensHard ?? 0),
       maxToolCallsHard: number(agent.max_tool_calls_hard, defaults.agent.maxToolCallsHard ?? 0),
