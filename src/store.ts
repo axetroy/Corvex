@@ -693,12 +693,24 @@ export class AppStore {
     ).run(conversationId, JSON.stringify(samples.slice(-12)), new Date().toISOString());
   }
 
-  /** 读取会话的 ACP 压缩状态与内容缓存；不存在或损坏时返回 undefined。 */
-  getAcpState(conversationId: string): { state: string; contentStore: string } | undefined {
+  /**
+   * 读取会话的 ACP 压缩状态与内容缓存。传入当前模型与窗口做指纹校验：
+   * 不一致时视为旧状态并清除，避免换模型/改窗口后沿用错误的 ref 与阈值。
+   */
+  getAcpState(conversationId: string, model?: string, contextWindow?: number): { state: string; contentStore: string } | undefined {
     const row = this.db.prepare(
-      "SELECT state, content_store FROM conversation_acp_state WHERE conversation_id=?",
-    ).get(conversationId) as { state: string; content_store: string } | undefined;
+      "SELECT state, content_store, model, context_window FROM conversation_acp_state WHERE conversation_id=?",
+    ).get(conversationId) as {
+      state: string; content_store: string; model: string; context_window: number;
+    } | undefined;
     if (!row) return undefined;
+    if (
+      (model !== undefined && row.model !== model) ||
+      (contextWindow !== undefined && row.context_window !== contextWindow)
+    ) {
+      this.deleteAcpState(conversationId);
+      return undefined;
+    }
     try {
       JSON.parse(row.state);
       JSON.parse(row.content_store);
@@ -709,15 +721,16 @@ export class AppStore {
   }
 
   /** 覆盖写入会话的 ACP 压缩状态；传空字符串表示清除该会话状态。 */
-  saveAcpState(conversationId: string, state: string, contentStore: string): void {
+  saveAcpState(conversationId: string, state: string, contentStore: string, model = "", contextWindow = 0): void {
     if (!state || !contentStore) {
       this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
       return;
     }
     this.db.prepare(
-      `INSERT INTO conversation_acp_state (conversation_id,state,content_store,updated_at) VALUES (?,?,?,?)
-       ON CONFLICT(conversation_id) DO UPDATE SET state=excluded.state, content_store=excluded.content_store, updated_at=excluded.updated_at`,
-    ).run(conversationId, state, contentStore, new Date().toISOString());
+      `INSERT INTO conversation_acp_state (conversation_id,state,content_store,model,context_window,updated_at) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(conversation_id) DO UPDATE SET state=excluded.state, content_store=excluded.content_store,
+         model=excluded.model, context_window=excluded.context_window, updated_at=excluded.updated_at`,
+    ).run(conversationId, state, contentStore, model, contextWindow, new Date().toISOString());
   }
 
   /** 删除会话的 ACP 压缩状态。 */
@@ -1418,6 +1431,8 @@ export class AppStore {
       const session = this.db.prepare("SELECT entries FROM conversation_sessions WHERE conversation_id=?")
         .get(sourceId) as { entries: string } | undefined;
       if (session) this.saveConversationSessionEntries(targetId, session.entries);
+      // 压缩状态里的 ref 绑定源会话消息，派生会话必须从历史重建，不能直接复制。
+      this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(targetId);
       this.db.prepare("UPDATE conversations SET title=?,summary=?,summary_message_id=? WHERE id=?")
         .run(source.title, source.summary, source.summary_message_id, targetId);
 
@@ -3942,7 +3957,8 @@ export class AppStore {
         conversation_id TEXT PRIMARY KEY, samples TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS conversation_acp_state (
-        conversation_id TEXT PRIMARY KEY, state TEXT NOT NULL, content_store TEXT NOT NULL, updated_at TEXT NOT NULL
+        conversation_id TEXT PRIMARY KEY, state TEXT NOT NULL, content_store TEXT NOT NULL,
+        model TEXT NOT NULL DEFAULT '', context_window INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS provider_models (
         id TEXT PRIMARY KEY, provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,
@@ -4038,6 +4054,14 @@ export class AppStore {
     );
     if (!sessionColumns.has("tool_fingerprint")) this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN tool_fingerprint TEXT");
     if (!sessionColumns.has("tool_names")) this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN tool_names TEXT");
+    // ACP 压缩状态绑定模型与窗口；配置变化时按指纹失效，避免复用错误的 ref 与阈值。
+    const acpStateColumns = new Set(
+      (this.db.prepare("PRAGMA table_info(conversation_acp_state)").all() as { name: string }[]).map((column) => column.name),
+    );
+    if (acpStateColumns.size > 0) {
+      if (!acpStateColumns.has("model")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN model TEXT NOT NULL DEFAULT ''");
+      if (!acpStateColumns.has("context_window")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0");
+    }
     // 运行时设置记录修改者，便于回答「谁把窗口改小了」；旧库留空。
     const runtimeColumns = new Set(
       (this.db.prepare("PRAGMA table_info(runtime_settings)").all() as { name: string }[]).map((column) => column.name),

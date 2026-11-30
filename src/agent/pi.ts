@@ -765,11 +765,13 @@ export class PiAgent {
     const acpEngine = config.agent.contextEngine === "acp-kernel" && request.conversationId && !request.subagent
       ? new AcpContextEngine({
         conversationId: request.conversationId,
+        model: config.agent.model,
         contextWindow: config.agent.contextWindow,
         compactionTriggerPercent: config.agent.compactionTriggerPercent,
         persist: this.store ? {
-          load: (id) => this.store!.getAcpState(id),
-          save: (id, state, contentStore) => this.store!.saveAcpState(id, state, contentStore),
+          load: (id, model, window) => this.store!.getAcpState(id, model, window),
+          save: (id, state, contentStore, model, window) =>
+            this.store!.saveAcpState(id, state, contentStore, model, window),
         } : undefined,
         onNotice: (text) => emitContextStream({
           id: `acp-${request.conversationId}`,
@@ -1208,7 +1210,11 @@ export class PiAgent {
         } catch (error) {
           console.warn("ACP token count failed; using estimate", { error: errorMessage(error) });
         }
-        prepared = acpEngine.transform(history, counted ?? estimateTokens(historyText)) as typeof history;
+        const tokens = counted ?? estimateTokens(historyText);
+        const hasState = this.store?.getAcpState(request.conversationId!, config.agent.model, config.agent.contextWindow) !== undefined;
+        // 派生会话没有压缩状态：先按复制来的历史重建块与 ref，再做本轮管线。
+        if (!hasState) await acpEngine.rebuild(history, tokens);
+        prepared = await acpEngine.transform(history, tokens) as typeof history;
       }
       for (const message of seedHistoryMessages(prepared, providerId, config.agent.model)) {
         session.sessionManager.appendMessage(message);
@@ -1225,7 +1231,10 @@ export class PiAgent {
       } catch (error) {
         console.warn("ACP token count failed; using estimate", { error: errorMessage(error) });
       }
-      acpEngine.transform(entries, counted ?? estimateTokens(text));
+      const tokens = counted ?? estimateTokens(text);
+      const hasState = this.store?.getAcpState(request.conversationId!, config.agent.model, config.agent.contextWindow) !== undefined;
+      if (!hasState) await acpEngine.rebuild(entries, tokens);
+      await acpEngine.transform(entries, tokens);
     }
     // 动态阈值需要本轮的真实增量：先记录历史注入后的 token 基线，回合结束时用
     // 「最终 token − 基线」衡量本轮增长。只记录文本/思考，与结束时的计数口径一致。

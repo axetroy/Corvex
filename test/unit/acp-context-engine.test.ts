@@ -40,15 +40,15 @@ describe("ACP context engine adapter", () => {
     expect(rebuilt[2]).toMatchObject({ content: messages[2].content });
   });
 
-  it("supports plain-string history and an explicit token count", () => {
+  it("supports plain-string history and an explicit token count", async () => {
     const messages = [
       { role: "user", content: "question", timestamp: 1 },
       { role: "assistant", content: "answer", timestamp: 2 },
     ];
     const mapped = toCoreMessages(messages);
     expect(mapped.core.map((item) => item.contentType)).toEqual(["text", "text"]);
-    const engine = new AcpContextEngine({ conversationId: "conv-string", contextWindow: 100_000 });
-    const rebuilt = engine.transform(messages, 1_000) as Array<Record<string, unknown>>;
+    const engine = new AcpContextEngine({ conversationId: "conv-string", model: "m", contextWindow: 100_000 });
+    const rebuilt = await engine.transform(messages, 1_000) as Array<Record<string, unknown>>;
     expect(rebuilt).toHaveLength(2);
     expect(String((rebuilt[1] as Record<string, unknown>).content)).toContain("answer");
   });
@@ -69,11 +69,12 @@ describe("ACP context engine adapter", () => {
     expect(withNudge.at(-1)?.role).toBe("user");
   });
 
-  it("persists state and fails open when stored state is corrupt", () => {
+  it("persists state and fails open when stored state is corrupt", async () => {
     const saved = new Map<string, { state: string; contentStore: string }>();
     const onNotice = vi.fn();
     const engine = new AcpContextEngine({
       conversationId: "conv-1",
+      model: "m",
       contextWindow: 100_000,
       persist: {
         load: (id) => saved.get(id),
@@ -81,7 +82,7 @@ describe("ACP context engine adapter", () => {
       },
       onNotice,
     });
-    engine.transform([
+    await engine.transform([
       { role: "user", content: "hello world", timestamp: 1 },
       { role: "assistant", api: "openai-completions", provider: "p", model: "m", usage: {}, stopReason: "stop", content: [{ type: "text", text: "answer" }], timestamp: 2 },
     ]);
@@ -91,24 +92,44 @@ describe("ACP context engine adapter", () => {
     saved.set("conv-1", { state: "{broken", contentStore: "{broken" });
     const recovered = new AcpContextEngine({
       conversationId: "conv-1",
+      model: "m",
       contextWindow: 100_000,
       persist: { load: (id) => saved.get(id), save: () => {} },
     });
-    expect(recovered.transform([{ role: "user", content: "still works", timestamp: 3 }])).toHaveLength(1);
+    expect(await recovered.transform([{ role: "user", content: "still works", timestamp: 3 }])).toHaveLength(1);
   });
 
-  it("redacts credentials in model-written summaries before storing them", () => {
-    const engine = new AcpContextEngine({ conversationId: "conv-2", contextWindow: 100_000 });
-    engine.transform(
+  it("binds state to model and window and can rebuild from copied history", async () => {
+    const loads: unknown[][] = [];
+    const saves: unknown[][] = [];
+    const port = {
+      load: (...args: unknown[]) => { loads.push(args); return undefined; },
+      save: (...args: unknown[]) => { saves.push(args); },
+    };
+    const engine = new AcpContextEngine({
+      conversationId: "conv-fork", model: "gpt-x", contextWindow: 64_000, persist: port,
+    });
+    const history = [{ role: "user", content: "copied history", timestamp: 1 }];
+    await engine.rebuild(history, 100);
+    await engine.transform(history, 100);
+    expect(loads[0]).toEqual(["conv-fork", "gpt-x", 64_000]);
+    expect(saves.at(-1)).toEqual([
+      "conv-fork", expect.any(String), expect.any(String), "gpt-x", 64_000,
+    ]);
+  });
+
+  it("redacts credentials in model-written summaries before storing them", async () => {
+    const engine = new AcpContextEngine({ conversationId: "conv-2", model: "m", contextWindow: 100_000 });
+    await engine.transform(
       Array.from({ length: 7 }, (_, index) => ({
         role: "user", content: `x${index}`.repeat(3_000), timestamp: index,
       })),
     );
-    const result = engine.compress([{
+    const result = await engine.compress([{
       startRef: "m00001", endRef: "m00002",
       summary: `token=abc123 ${"the agent changed the login flow and verified it".repeat(3)}`,
     }]);
     expect(result, JSON.stringify(result)).toMatchObject({ blocksCreated: 1 });
-    expect(engine.decompress("b1")).not.toContain("abc123");
+    expect(await engine.decompress("b1")).not.toContain("abc123");
   });
 });

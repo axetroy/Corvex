@@ -1501,9 +1501,16 @@ describe("fork conversation state", () => {
       projectId: 7, projectName: "group/project", targetBranch: "main",
       headSha: "a".repeat(40), actorId: 0, request: "fork message",
     });
+    opened.saveAcpState(
+      source.conversationId, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000,
+    );
+    opened.saveAcpState(
+      target.conversationId, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000,
+    );
     const copied = await opened.forkConversationState(
       source.conversationId, target.conversationId, source.turnId, "/tmp/corvex-fork-state-test",
     );
+    expect(opened.getAcpState(target.conversationId)).toBeUndefined();
     expect(copied.copiedTurns).toBe(1);
     const targetTurns = opened.getConversationTurns(target.conversationId)?.turns ?? [];
     expect(targetTurns).toHaveLength(2);
@@ -1563,6 +1570,25 @@ describe("fork conversation state", () => {
     expect(local.getCompactionSamples(id)).toEqual([100, 200]);
     local.saveCompactionSamples(id, []);
     expect(local.getCompactionSamples(id)).toEqual([]);
+    local.close();
+  });
+
+  it("invalidates ACP state when the model or window changes and on fork", async () => {
+    const local = await AppStore.open(":memory:");
+    const created = local.createConversation({
+      projectId: 7, projectName: "g/p", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const id = created.conversationId;
+    local.saveAcpState(id, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000);
+    expect(local.getAcpState(id, "m1", 100_000)).toBeDefined();
+    expect(local.getAcpState(id, "m2", 100_000)).toBeUndefined();
+    local.saveAcpState(id, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000);
+    expect(local.getAcpState(id, "m1", 200_000)).toBeUndefined();
+
+    local.saveAcpState(id, "{\"blocks\":[]}", "{\"version\":1,\"byHash\":{},\"byRef\":{}}", "m1", 100_000);
+    local.deleteAcpState(id);
+    expect(local.getAcpState(id)).toBeUndefined();
     local.close();
   });
 });

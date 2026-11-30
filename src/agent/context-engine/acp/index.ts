@@ -15,6 +15,7 @@ import {
   createInitialState,
   defaultConfig,
   parseCompressArgs,
+  rebuildCompressionState,
   renderNudgeText,
   type CompressionState,
   type Config,
@@ -27,16 +28,35 @@ import { estimateTokens } from "../../budget.js";
 
 /** 与 AppStore 的持久化端口；字符串是内核状态的 JSON 序列化结果。 */
 export interface AcpPersistPort {
-  load(conversationId: string): { state: string; contentStore: string } | undefined;
-  save(conversationId: string, state: string, contentStore: string): void;
+  load(conversationId: string, model?: string, contextWindow?: number): { state: string; contentStore: string } | undefined;
+  save(conversationId: string, state: string, contentStore: string, model?: string, contextWindow?: number): void;
 }
 
 export interface AcpEngineOptions {
   conversationId: string;
+  model: string;
   contextWindow: number;
   compactionTriggerPercent?: number;
   persist?: AcpPersistPort;
   onNotice?: (text: string) => void;
+}
+
+/** 同一会话的引擎实例可能同时存在（父轮次、重试、子代理）；按会话串行读改写状态。 */
+const acpLocks = new Map<string, Promise<void>>();
+
+async function withAcpLock<T>(id: string, fn: () => T | Promise<T>): Promise<T> {
+  const previous = acpLocks.get(id) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => { release = resolve; });
+  const chained = previous.then(() => current);
+  acpLocks.set(id, chained);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (acpLocks.get(id) === chained) acpLocks.delete(id);
+  }
 }
 
 type MessageLike = Record<string, unknown>;
@@ -170,26 +190,49 @@ export function fromCoreMessages(
 export class AcpContextEngine {
   private readonly core = createCore();
   private readonly config: Config;
-  private state: CompressionState;
-  private contentStore: MessageContentStore;
+  private state: CompressionState = createInitialState();
+  private contentStore: MessageContentStore = createContentStore();
   private lastCore: CoreMessage[] = [];
   private readonly persist?: AcpPersistPort;
   private readonly conversationId: string;
+  private readonly model: string;
+  private readonly contextWindow: number;
   private readonly onNotice?: (text: string) => void;
+  private dirty = false;
 
   constructor(options: AcpEngineOptions) {
     this.conversationId = options.conversationId;
+    this.model = options.model;
+    this.contextWindow = options.contextWindow;
     const percent = Math.max(0.5, Math.min(0.95, (options.compactionTriggerPercent ?? 85) / 100));
     this.config = defaultConfig(options.contextWindow);
     this.config.nudge.maxContextLimitPct = percent;
     this.config.nudge.emergencyThresholdPct = 0.95;
     this.persist = options.persist;
     this.onNotice = options.onNotice;
-    const saved = options.persist?.load(options.conversationId);
+  }
+
+  /** 在会话锁内重新读取状态、执行操作、按需写回；并发实例不会互相覆盖。 */
+  private async withState<T>(fn: () => T | Promise<T>): Promise<T> {
+    return withAcpLock(this.conversationId, async () => {
+      this.reload();
+      const result = await fn();
+      if (this.dirty) this.save();
+      return result;
+    });
+  }
+
+  private reload(): void {
+    this.dirty = false;
+    if (!this.persist) return;
+    const saved = this.persist.load(this.conversationId, this.model, this.contextWindow);
     try {
-      this.state = saved ? JSON.parse(saved.state) as CompressionState : createInitialState();
-      this.contentStore = saved ? JSON.parse(saved.contentStore) as MessageContentStore : createContentStore();
-      if (!this.state || !Array.isArray(this.state.blocks) || !this.contentStore?.byHash) throw new Error("invalid state");
+      if (!saved) throw new Error("no state");
+      const parsed = JSON.parse(saved.state) as CompressionState;
+      const store = JSON.parse(saved.contentStore) as MessageContentStore;
+      if (!parsed || !Array.isArray(parsed.blocks) || !store?.byHash) throw new Error("invalid state");
+      this.state = parsed;
+      this.contentStore = store;
     } catch {
       this.state = createInitialState();
       this.contentStore = createContentStore();
@@ -200,56 +243,79 @@ export class AcpContextEngine {
    * 运行内核管线，返回改写后的 Pi 消息。调用方在每轮开始前调用一次，并传入真实 token 数；
    * 省掉 tokenCount 时用保守估算兜底。
    */
-  transform(messages: readonly unknown[], tokenCount?: number): unknown[] {
+  async transform(messages: readonly unknown[], tokenCount?: number): Promise<unknown[]> {
     const mapped = toCoreMessages(messages);
     try {
-      const counted = tokenCount ?? estimateTokens(mapped.core.map((item) => item.text ?? "").join("\n"));
-      const result = this.core.processTurn({
-        messages: mapped.core,
-        state: this.state,
-        config: this.config,
-        tokenCount: counted,
-        renderTags: "text-only",
-        contentStore: this.contentStore,
+      return await this.withState(() => {
+        const counted = tokenCount ?? estimateTokens(mapped.core.map((item) => item.text ?? "").join("\n"));
+        const result = this.core.processTurn({
+          messages: mapped.core,
+          state: this.state,
+          config: this.config,
+          tokenCount: counted,
+          renderTags: "text-only",
+          contentStore: this.contentStore,
+        });
+        this.state = result.state;
+        this.contentStore = result.contentStore;
+        this.lastCore = result.messages;
+        this.dirty = true;
+        if (result.nudge?.shouldInject) this.onNotice?.(renderNudgeText(result.nudge).text);
+        return fromCoreMessages(mapped.originals, result.messages, result.nudge);
       });
-      this.state = result.state;
-      this.contentStore = result.contentStore;
-      this.lastCore = result.messages;
-      this.save();
-      if (result.nudge?.shouldInject) this.onNotice?.(renderNudgeText(result.nudge).text);
-      return fromCoreMessages(mapped.originals, result.messages, result.nudge);
     } catch (error) {
       console.warn("ACP context transform failed; sending original messages", { error });
       return messages as unknown[];
     }
   }
 
-  /** 模型调用 compress 工具后应用折叠；摘要先过脱敏。 */
-  compress(ranges: readonly { startRef: string; endRef: string; summary: string; topic?: string; compressCallId?: string }[]) {
-    const safe = ranges.map((range) => ({ ...range, summary: redactSensitiveText(range.summary) }));
-    const result = this.core.applyCompression({
-      ranges: safe, messages: this.lastCore, state: this.state, config: this.config,
+  /** 派生会话没有压缩状态，用复制来的历史重建块与 ref 映射。 */
+  async rebuild(messages: readonly unknown[], tokenCount?: number): Promise<void> {
+    const mapped = toCoreMessages(messages);
+    await this.withState(() => {
+      const counted = tokenCount ?? estimateTokens(mapped.core.map((item) => item.text ?? "").join("\n"));
+      const result = rebuildCompressionState(this.state, mapped.core, this.config, {
+        countTokens: () => counted,
+      });
+      this.state = result.state;
+      this.lastCore = mapped.core;
+      this.dirty = true;
     });
-    this.state = result.state;
-    this.save();
-    return result.result;
   }
 
-  status(): string {
-    const report = this.core.status(this.state, this.lastTokenCount(), this.config);
-    return JSON.stringify(report);
+  /** 模型调用 compress 工具后应用折叠；摘要先过脱敏。 */
+  async compress(ranges: readonly { startRef: string; endRef: string; summary: string; topic?: string; compressCallId?: string }[]) {
+    const safe = ranges.map((range) => ({ ...range, summary: redactSensitiveText(range.summary) }));
+    return this.withState(() => {
+      const result = this.core.applyCompression({
+        ranges: safe, messages: this.lastCore, state: this.state, config: this.config,
+      });
+      this.state = result.state;
+      this.dirty = true;
+      return result.result;
+    });
   }
 
-  decompress(blockId: string): string {
-    const block = this.core.decompress(blockId, this.state);
-    return block ? `${block.topic ?? block.blockId}:\n${block.summary}` : `Block ${blockId} not found.`;
+  async status(): Promise<string> {
+    return this.withState(() => JSON.stringify(
+      this.core.status(this.state, this.lastTokenCount(), this.config),
+    ));
   }
 
-  search(query: string, limit: number): string {
-    const hits = this.core.search(query, this.state).slice(0, limit);
-    return hits.length === 0
-      ? "No matching compressed context."
-      : hits.map((block) => `[${block.blockId}] ${block.topic ?? ""}\n${block.summary}`).join("\n\n");
+  async decompress(blockId: string): Promise<string> {
+    return this.withState(() => {
+      const block = this.core.decompress(blockId, this.state);
+      return block ? `${block.topic ?? block.blockId}:\n${block.summary}` : `Block ${blockId} not found.`;
+    });
+  }
+
+  async search(query: string, limit: number): Promise<string> {
+    return this.withState(() => {
+      const hits = this.core.search(query, this.state).slice(0, limit);
+      return hits.length === 0
+        ? "No matching compressed context."
+        : hits.map((block) => `[${block.blockId}] ${block.topic ?? ""}\n${block.summary}`).join("\n\n");
+    });
   }
 
   private lastTokenCount(): number {
@@ -263,7 +329,10 @@ export class AcpContextEngine {
         this.conversationId,
         JSON.stringify(this.state),
         JSON.stringify(this.contentStore),
+        this.model,
+        this.contextWindow,
       );
+      this.dirty = false;
     } catch (error) {
       console.warn("ACP state could not be persisted", { error });
     }
@@ -293,7 +362,7 @@ export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI)
         if (parsed.ranges.length === 0) {
           return result({ compressed: false, reason: parsed.diagnostics.kind });
         }
-        return result(engine.compress(parsed.ranges));
+        return result(await engine.compress(parsed.ranges));
       },
     });
     pi.registerTool({
@@ -302,7 +371,7 @@ export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI)
       executionMode: "parallel",
       description: "Read-only report of the current compressed context usage and active summary blocks.",
       parameters: Type.Object({}),
-      execute: async () => ({ content: [{ type: "text", text: engine.status() }], details: {} }),
+      execute: async () => ({ content: [{ type: "text", text: await engine.status() }], details: {} }),
     });
     pi.registerTool({
       name: "decompress",
@@ -311,7 +380,7 @@ export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI)
       description: "Read the summary of a previously compressed block by its block id.",
       parameters: Type.Object({ blockId: Type.String({ minLength: 1 }) }),
       execute: async (_id, params) => ({
-        content: [{ type: "text", text: engine.decompress(params.blockId) }], details: {},
+        content: [{ type: "text", text: await engine.decompress(params.blockId) }], details: {},
       }),
     });
     pi.registerTool({
@@ -324,7 +393,7 @@ export function createAcpExtension(engine: AcpContextEngine): (pi: ExtensionAPI)
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
       }),
       execute: async (_id, params) => ({
-        content: [{ type: "text", text: engine.search(params.query, params.limit ?? 5) }], details: {},
+        content: [{ type: "text", text: await engine.search(params.query, params.limit ?? 5) }], details: {},
       }),
     });
   };
