@@ -1580,6 +1580,25 @@ export class ConversationRunner {
       spawn: async ({ definition, task, runId }) => {
         if (this.activeSubagents >= 2) throw new Error("too many concurrent subagents (limit 2)");
         this.activeSubagents += 1;
+        const startedAt = Date.now();
+        const taskPreview = task.slice(0, 200);
+        const publishSubagent = (
+          status: "running" | "completed" | "failed",
+          extra: { result?: string; error?: string } = {},
+        ): void => {
+          this.publishStream(turn.turnId, {
+            type: "subagent",
+            subagent: {
+              id: runId,
+              name: definition.name,
+              status,
+              task: taskPreview,
+              durationMs: Date.now() - startedAt,
+              ...extra,
+            },
+          });
+        };
+        publishSubagent("running");
         const run = async (target: Workspace, collectDiff?: () => Promise<string>): Promise<string> => {
           const response = await agent.generate({
             taskType: "conversation",
@@ -1611,12 +1630,16 @@ export class ConversationRunner {
         };
         try {
           // 写入型子代理使用独立 worktree，只产出补丁，父轮审核后手动应用。
-          if (definition.writable) {
-            return await this.repo.withSubagentWorkspace(
-              turn.projectId, turn.headSha, runId, (isolated, diff) => run(isolated, diff), signal,
-            );
-          }
-          return await run(workspace);
+          const result = definition.writable
+            ? await this.repo.withSubagentWorkspace(
+                turn.projectId, turn.headSha, runId, (isolated, diff) => run(isolated, diff), signal,
+              )
+            : await run(workspace);
+          publishSubagent("completed", { result: result.slice(0, 1_500) });
+          return result;
+        } catch (error) {
+          publishSubagent("failed", { error: errorMessage(error).slice(0, 500) });
+          throw error;
         } finally {
           this.activeSubagents -= 1;
         }

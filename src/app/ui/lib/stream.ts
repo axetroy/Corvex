@@ -96,6 +96,14 @@ export function parseSseFrames(buffer: string): {
           checkpoint: checkpoint as unknown as Extract<ConversationStreamEvent, { type: "checkpoint" }>["checkpoint"],
         });
       }
+    } else if (event.type === "subagent" && event.subagent && typeof event.subagent === "object" && !Array.isArray(event.subagent)) {
+      const item = event.subagent as Record<string, unknown>;
+      if (
+        typeof item.id === "string" && typeof item.name === "string" && typeof item.task === "string" &&
+        (item.status === "running" || item.status === "completed" || item.status === "failed")
+      ) {
+        events.push({ type: "subagent", subagent: item as unknown as Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"] });
+      }
     } else if (event.type === "tool" && event.tool && typeof event.tool === "object" && !Array.isArray(event.tool)) {
       const tool = event.tool as Record<string, unknown>;
       if (
@@ -137,6 +145,8 @@ export interface ConversationStreamHandlers {
   onExec?: (event: Extract<ConversationStreamEvent, { type: "exec" }>) => void;
   /** 上下文压缩/裁剪通知；同一 id 的后续事件替换前面的提示。 */
   onContext?: (context: ConversationStreamContext) => void;
+  /** 子代理生命周期；同一 id 的后续事件替换前面的展示。 */
+  onSubagent?: (subagent: Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]) => void;
   /** 长任务进度快照；同一 id 的后续事件替换前面的展示。 */
   onProgress?: (progress: ConversationProgress) => void;
   /** 无进展剩余时间；活动续期后重新变大。 */
@@ -196,6 +206,8 @@ export async function streamConversationTurn(
           handlers.onExec?.(event);
         } else if (event.type === "context") {
           handlers.onContext?.(event.context);
+        } else if (event.type === "subagent") {
+          handlers.onSubagent?.(event.subagent);
         } else if (event.type === "progress") {
           handlers.onProgress?.(event.progress);
         } else if (event.type === "deadline") {

@@ -983,6 +983,52 @@
   text-overflow: ellipsis;
 }
 
+.conversation-subagents {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.conversation-subagent {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  min-width: 0;
+}
+
+.conversation-subagent-role {
+  color: var(--primary);
+  font-weight: 600;
+  flex: none;
+}
+
+.conversation-subagent-status {
+  flex: none;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.conversation-subagent.is-completed .conversation-subagent-status { color: var(--success); }
+.conversation-subagent.is-failed .conversation-subagent-status { color: var(--danger); }
+
+.conversation-subagent-task,
+.conversation-subagent-result,
+.conversation-subagent-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.conversation-subagent-error { color: var(--danger); }
+
 .conversation-pending {
   position: relative;
   display: flex;

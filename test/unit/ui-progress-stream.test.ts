@@ -24,6 +24,17 @@ describe("progress SSE frames", () => {
     expect(events[1]).toMatchObject({ type: "checkpoint", checkpoint: { id: "cp" } });
   });
 
+  it("parses subagent lifecycle frames", () => {
+    const frame = (status: string) => `data: ${JSON.stringify({
+      type: "subagent",
+      subagent: { id: "run-1", name: "explorer", status, task: "find auth flow" },
+    })}\n\n`;
+    const { events } = parseSseFrames(frame("running") + frame("completed"));
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({ type: "subagent", subagent: { status: "running" } });
+    expect(events[1]).toMatchObject({ type: "subagent", subagent: { status: "completed" } });
+  });
+
   it("ignores malformed progress frames", () => {
     const { events } = parseSseFrames(
       `data: ${JSON.stringify({ type: "progress", progress: { id: "p" } })}\n\n`,

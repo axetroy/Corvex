@@ -596,6 +596,19 @@ export type ConversationStreamEvent =
   | { type: "context"; context: ConversationStreamContext }
   /** 轮次进度：模型轮次、工具调用、输出 token 与预算上限。 */
   | { type: "progress"; progress: ConversationProgress }
+  /** 子代理生命周期；同一 id 的后续事件替换展示。 */
+  | {
+      type: "subagent";
+      subagent: {
+        id: string;
+        name: string;
+        status: "running" | "completed" | "failed";
+        task: string;
+        result?: string;
+        error?: string;
+        durationMs?: number;
+      };
+    }
   /** 无进展截止时间；剩余时间归零前模型仍有活动就安全。 */
   | {
       type: "deadline";

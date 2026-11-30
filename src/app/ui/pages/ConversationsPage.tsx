@@ -144,6 +144,7 @@ function MessageContent({
   waitingSince,
   progress,
   deadline,
+  subagents,
   onSuggestion,
   showSuggestions,
   execs,
@@ -166,6 +167,7 @@ function MessageContent({
   /** 长任务进度快照；仅在流式期间展示。 */
   progress?: ConversationProgress;
   deadline?: Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"];
+  subagents?: ReadonlyArray<Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>;
   onSuggestion?: (text: string) => void;
   /** 命令终端状态：execId → 显示条目；流式期间用实时状态，刷新后从落库输出还原。 */
   execs?: ReadonlyMap<string, ExecDisplay>;
@@ -276,6 +278,19 @@ function MessageContent({
               ? `day cost ${Math.round(progress.dailyCostRemainingRatio * 100)}%`
               : "",
           ].filter(Boolean).join(" · ")}
+        </div>
+      ) : null}
+      {streaming && subagents && subagents.length > 0 ? (
+        <div className="conversation-subagents">
+          {subagents.map((item) => (
+            <div className={`conversation-subagent is-${item.status}`} key={item.id}>
+              <span className="conversation-subagent-role">{item.name}</span>
+              <span className="conversation-subagent-status">{item.status}</span>
+              <span className="conversation-subagent-task">{item.task}</span>
+              {item.result ? <span className="conversation-subagent-result">{item.result}</span> : null}
+              {item.error ? <span className="conversation-subagent-error">{item.error}</span> : null}
+            </div>
+          ))}
         </div>
       ) : null}
       {settled ? (
@@ -493,6 +508,7 @@ export function ConversationsPage({
   /** 最近一次结构化进度快照；按轮次替换，轮次结束后清空。 */
   const [progress, setProgress] = useState<ConversationProgress | undefined>(undefined);
   const [deadline, setDeadline] = useState<Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"] | undefined>(undefined);
+  const [subagents, setSubagents] = useState<Array<Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>>([]);
   useEffect(() => {
     let active = true;
     if (!selectedConversationId) {
@@ -714,6 +730,13 @@ export function ConversationsPage({
         onQueue: () => void loadFollowUps(),
         onProgress: (snapshot) => setProgress(snapshot),
         onDeadline: (snapshot) => setDeadline(snapshot),
+        onSubagent: (item) => setSubagents((current) => {
+          const index = current.findIndex((entry) => entry.id === item.id);
+          if (index < 0) return [...current, item];
+          const next = [...current];
+          next[index] = item;
+          return next;
+        }),
         onDone: (status) => {
           if (flushTimer !== undefined) window.clearTimeout(flushTimer);
           flushTimer = undefined;
@@ -1427,6 +1450,7 @@ export function ConversationsPage({
         waitingSince={streaming ? waitingSince : null}
         progress={streaming ? progress : undefined}
         deadline={streaming ? deadline : undefined}
+        subagents={streaming ? subagents : undefined}
         execs={execs}
         conversationId={selectedConversationId}
         onSuggestion={(text) => applySuggestion(text)}
