@@ -2,6 +2,8 @@
 
 Corvex exposes one HTTP surface: health and metrics probes, GitLab OAuth2 setup/login, and the operator API under `/api/ops`. The same server serves the agent console at `/ops`. All endpoints are defined by the Fastify routes in `src/app/http`.
 
+Each endpoint below is one line. Expand it to see the request **input** and response **output**; everything is collapsed by default.
+
 ## Authentication and error handling
 
 - `/healthz`, `/readyz`, `/metrics`, `/api/auth/status`, `/api/setup/status` and the OAuth start/callback endpoints are public.
@@ -11,62 +13,557 @@ Corvex exposes one HTTP surface: health and metrics probes, GitLab OAuth2 setup/
 - `/ops` responds only to `GET` and `HEAD` and carries a strict Content Security Policy with `X-Robots-Tag: noindex`.
 - Do not expose `/metrics` publicly unless monitoring requires it; restrict it at the network or proxy layer. Webhook and event endpoints are deferred; see [ROADMAP.zh_CN.md](https://github.com/ranxianglei/Corvex/blob/main/ROADMAP.zh_CN.md).
 
-## Endpoint reference
+## Health and probes
 
-| Method and path | Purpose |
-|---|---|
-| `GET /healthz` | Process liveness check; returns `200 ok`. |
-| `GET /readyz` | Readiness check that pings SQLite; returns `503` if the database is unavailable. |
-| `GET /metrics` | Prometheus text metrics for model calls, duration and token totals (`corvex_model_calls_total`, `corvex_model_call_duration_seconds_sum`, `corvex_model_input_tokens_total`, `corvex_model_output_tokens_total`). |
-| `GET /auth/gitlab` | Start GitLab OAuth2 login. Returns `503` when OAuth is not configured. |
-| `GET /auth/gitlab/callback` | OAuth callback; sets the session cookie and redirects to `/ops#/conversations`. |
-| `POST /auth/logout` | Clear the session. |
-| `GET /api/auth/status` | Public 200-only status probe used by the console route guard (`authenticated`, `oauthConfigured`, `setupRequired`). |
-| `GET /api/auth/me` | Current signed-in user. Returns 401 JSON with `setupRequired` when OAuth is not configured, so the console redirects to `/setup` rather than the unavailable login page. |
-| `GET /api/setup/status` | Whether OAuth has been configured. |
-| `POST /api/setup/oauth` | First-run setup: GitLab URL and OAuth client ID, secret and callback URL. |
-| `GET /ops` | Agent console; requires GitLab OAuth2 login. |
-| `GET /api/ops/overview` | Console summary with conversation turn counts, oldest queued age and model call metrics. |
-| `GET /api/ops/projects` / `GET /api/ops/projects/<id>` | Search projects visible to the signed-in user / read repository metadata for the panel opened from the project name. |
-| `GET /api/ops/projects/<id>/branches` | Search the branches of a project. |
-| `GET /api/ops/conversations` / `GET /api/ops/conversations/<id>` | List persistent conversations (turn counts and latest turn status) and their messages; the detail response also carries the derived system prompt. |
-| `POST /api/ops/conversations` / `POST /api/ops/conversations/<id>/messages` | Create a pinned conversation or enqueue its next turn. |
-| `POST /api/ops/conversations/<id>/archive` | Archive or unarchive a conversation with `{ "archived": true|false }`; the list endpoint accepts `archived=true|false`. |
-| `POST /api/ops/conversations/<id>/feedback` | Report a bug from a conversation with `{ "content": "..." }`; the server stores the conversation ID and, when supplied, its current turn ID. |
-| `POST /api/ops/feedback` | Report a bug outside a conversation; the feedback is stored without a conversation or turn binding. |
-| `DELETE /api/ops/conversations/<id>` | Delete a conversation and its turns, messages and process records; rejected while a turn is running. |
-| `GET /api/ops/conversations/<id>/turns` | Read all turns: trajectory and execution records merged into one ordered timeline. |
-| `GET /api/ops/conversations/<id>/turns/<turnId>` | Read one turn's trajectory, execution records and lifecycle transitions; the turn must belong to that conversation. |
-| `GET /api/ops/conversations/<id>/turns/<turnId>/checkpoint` | Read the turn's saved checkpoint (commit SHA, parent SHA and changed paths). |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/restore` | Restore the conversation to that moment: move the local changes ref and truncate later turns, messages, trajectory and attachment records (`confirm: true` required, rejected while a turn is active). |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/fork` | Start a new conversation from that checkpoint, copying the history up to it (turns, messages, trajectory and attachments) into the new conversation; the source conversation is unchanged. |
-| `GET /api/ops/conversations/<id>/turns/<turnId>/stream` | SSE stream of the running turn's assistant text (`text`), thinking (`thinking`), tool executions (`tool`) and context notices (`context`), ending with `done`. |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` | Request cancellation of a queued or running turn. |
-| `GET /api/ops/conversations/<id>/stats` | Aggregate usage and timing for the whole conversation, plus a per-turn breakdown. |
-| `GET /api/ops/conversations/<id>/context` / `.../context/<seq>` | Per-request context snapshot summary (no item previews) or the full bounded items for one request. |
-| `GET /api/ops/conversations/<id>/git/graph`, `/git/authors`, `/git/commit/:sha`, `/git/commit/:sha/patch` | Read-only commit graph, author filter, commit details and a downloadable patch from the project mirror. |
-| `GET /api/ops/conversations/<id>/files/tree`, `/files/content`, `/files/image` | Browse the pinned worktree (with a GitLab fallback) and preview images; image responses carry `x-corvex-file-source`. |
-| `GET` / `DELETE /api/ops/conversations/<id>/changes` | Inspect or remove the conversation's saved changes ref and worktree. |
-| `GET /api/ops/storage/cleanups` | Recent Git storage cleanup records from the CLI, daily retention and the console. |
-| `POST /api/ops/storage/cleanup` | Preview (`apply: false`) or run (`apply: true`) cleanup; queued and running turns are protected. |
-| `GET` / `POST /api/ops/model-providers` | List providers with their models, or add a provider; API keys are never returned. |
-| `PUT` / `DELETE /api/ops/model-providers/<id>` | Edit or remove a provider and its models; an empty `apiKey` keeps the saved value. |
-| `POST /api/ops/model-providers/<id>/models`, `PUT` / `DELETE /api/ops/model-providers/<id>/models/<modelId>` | Add, edit or remove a model. |
-| `POST /api/ops/model-providers/<id>/models/<modelId>/activate` | Select the active global model; the first model added is active by default. |
-| `POST /api/ops/model-providers/test`, `POST /api/ops/model-providers/<id>/models/test` | Connection tests; results never echo the API key. |
-| `GET` / `PUT /api/ops/settings` | Read the effective runtime settings, or replace them. `PUT` stores the submitted set in SQLite (the source of truth after the first save). |
-| `GET` / `POST /api/ops/me/model-providers` and the `/api/ops/me/...` variants | Per-user providers, models and activation; system providers are read-only there. |
-| `GET /api/ops/admin/users`, `PUT /api/ops/admin/users/<id>` | Administrator-only user list and updates: `{admin}` to grant/revoke admin, `{disabled}` to disable/enable. Disabling clears the user's tokens and all sessions, so they must sign in again once re-enabled. An administrator cannot revoke or disable itself, and a user must be demoted before being disabled; at least one administrator must remain. A disabled user is rejected at login and gets 401 on every API call. |
-| `GET /api/ops/skills` | Enabled conversation skills (SKILL.md documents following [agentskills.io/specification](https://agentskills.io/specification)) for every signed-in user. |
-| `GET` / `POST /api/ops/admin/skills`, `PUT` / `DELETE /api/ops/admin/skills/<id>` | Administrator CRUD for conversation skills; the seven seeded system skills can be edited or disabled but not deleted. |
-| `POST /api/ops/me/skills/verify` / `/api/ops/admin/skills/verify` | Check lock/disk consistency (`checkOnly: true` reports without restoring); the personal and admin endpoints share behavior. |
-| `POST /api/ops/me/skills/update/check` / `/api/ops/admin/skills/update/check` | Re-download remote skills from the recorded source and compare directory hashes; read-only, returns per-skill update status. System/manual/upload skills are not updatable. |
-| `POST /api/ops/me/skills/update/prepare` / `/api/ops/admin/skills/update/prepare` | Prepare an update preview from the lock-file source only; the returned token is applied with the existing import endpoint. |
-| `GET` / `PUT` / `DELETE /api/ops/admin/execution` | Read, save or reset the execution environment config (enabled, backend, sandbox/local limits). Admin-only; stored in SQLite and validated fail-closed; YAML/env is the file fallback. |
-| `GET /api/ops/admin/storage` | Read-only scan of Git mirrors and conversation worktrees with size and last-modified time; admin-only, bounded and marked `truncated` when the scan limit is hit. |
-| `GET` / `PATCH /api/ops/admin/feedback`, `GET /api/ops/admin/feedback/<id>/export` | Administrator-only feedback list (paginated; defaults to unresolved reports, with `status=unresolved|pending|in_progress|resolved`), handling note/status update, and a bounded Markdown issue download (`.md`) with the feedback context and every turn, its trajectory and execution records, ready to hand to an Agent. Downloads are redacted with `src/redact.ts` and must be handled as sensitive data. |
-| `GET /api/ops/conversations/<id>/executions` | Past `run_command` invocations for a conversation (command, backend, exit code, time). |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/executions/<execId>/cancel` | Stop one running command without cancelling the turn. |
+<details>
+<summary><code>GET</code> <code>/healthz</code> — Process liveness check.</summary>
+
+**Input:** none.
+
+**Output:** `200` with body `ok`.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/readyz</code> — Readiness check that pings SQLite.</summary>
+
+**Input:** none.
+
+**Output:** `200` when the database responds; `503` when it is unavailable.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/metrics</code> — Prometheus text metrics.</summary>
+
+**Input:** none.
+
+**Output:** Prometheus text with `corvex_model_calls_total`, `corvex_model_call_duration_seconds_sum`, `corvex_model_input_tokens_total`, `corvex_model_output_tokens_total`.
+</details>
+
+## Authentication and setup
+
+<details>
+<summary><code>GET</code> <code>/auth/gitlab</code> — Start GitLab OAuth2 login.</summary>
+
+**Input:** none.
+
+**Output:** redirect to GitLab; `503` when OAuth is not configured.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/auth/gitlab/callback</code> — OAuth callback.</summary>
+
+**Input:** OAuth `code` / `state` query parameters from GitLab.
+
+**Output:** sets the session cookie and redirects to `/ops#/conversations`.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/auth/logout</code> — Clear the session.</summary>
+
+**Input:** none.
+
+**Output:** `200`; the session cookie is cleared.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/auth/status</code> — Public status probe for the console route guard.</summary>
+
+**Input:** none.
+
+**Output:** `200` with `{ authenticated, oauthConfigured, setupRequired }`.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/auth/me</code> — Current signed-in user.</summary>
+
+**Input:** none.
+
+**Output:** the user profile, or `401` JSON with `setupRequired` when OAuth is not configured.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/setup/status</code> — Whether OAuth has been configured.</summary>
+
+**Input:** none.
+
+**Output:** `200` with the setup state.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/setup/oauth</code> — First-run OAuth setup.</summary>
+
+**Input:** `{ gitlabBaseUrl, oauthClientId, oauthClientSecret, oauthRedirectUri }`.
+
+**Output:** `200` when stored; the values are persisted in SQLite.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/ops</code> — Agent console.</summary>
+
+**Input:** none (session cookie).
+
+**Output:** the console HTML; requires GitLab OAuth2 login.
+</details>
+
+## Projects
+
+<details>
+<summary><code>GET</code> <code>/api/ops/overview</code> — Console summary.</summary>
+
+**Input:** none.
+
+**Output:** conversation turn counts, oldest queued age and model call metrics.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/projects</code> — Search visible projects.</summary>
+
+**Input:** `q` (search text), `limit`, `offset`.
+
+**Output:** a page of projects visible to the signed-in user.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/projects/&lt;id&gt;</code> — Repository metadata.</summary>
+
+**Input:** path `id`.
+
+**Output:** repository metadata for the panel opened from the project name.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/projects/&lt;id&gt;/branches</code> — Search branches.</summary>
+
+**Input:** path `id`; `q`, `limit`, `offset`.
+
+**Output:** a page of branches for the project.
+</details>
+
+## Conversations
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations</code> — List conversations.</summary>
+
+**Input:** `archived=true|false` (optional filter).
+
+**Output:** conversations with turn counts and latest turn status.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;</code> — Conversation detail.</summary>
+
+**Input:** path `id`.
+
+**Output:** the conversation, its messages and the derived system prompt.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations</code> — Create a pinned conversation.</summary>
+
+**Input:** `{ projectId, targetBranch, message, mode?, responseLanguage?, uploadIds? }`.
+
+**Output:** `202` with the created conversation and its first turn.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/messages</code> — Enqueue the next turn.</summary>
+
+**Input:** `{ message, delivery?: "steer" | "queue" | "interrupt", uploadIds?, responseLanguage? }`.
+
+**Output:** `202` with the delivery outcome (`steer` / `queued` / new turn).
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/archive</code> — Archive or unarchive.</summary>
+
+**Input:** `{ archived: true | false }`.
+
+**Output:** `200` with the updated conversation.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/feedback</code> — Report a bug from a conversation.</summary>
+
+**Input:** `{ content, turnId? }`.
+
+**Output:** `201` with the stored feedback (conversation and current turn bound).
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/feedback</code> — Report a bug outside a conversation.</summary>
+
+**Input:** `{ content }`.
+
+**Output:** `201` with the stored feedback, unbound to any conversation.
+</details>
+
+<details>
+<summary><code>DELETE</code> <code>/api/ops/conversations/&lt;id&gt;</code> — Delete a conversation.</summary>
+
+**Input:** path `id`.
+
+**Output:** `200`; turns, messages and process records are removed. Rejected while a turn is running.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/executions</code> — Past commands.</summary>
+
+**Input:** path `id`.
+
+**Output:** past `run_command` invocations (command, backend, exit code, time).
+</details>
+
+## Turns and streams
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns</code> — All turns.</summary>
+
+**Input:** path `id`.
+
+**Output:** trajectory and execution records merged into one ordered timeline.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;</code> — One turn.</summary>
+
+**Input:** path `id`, `turnId` (must belong to that conversation).
+
+**Output:** the turn's trajectory, execution records and lifecycle transitions.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/checkpoint</code> — Saved checkpoint.</summary>
+
+**Input:** path `id`, `turnId`.
+
+**Output:** the checkpoint commit SHA, parent SHA and changed paths.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/restore</code> — Restore to that moment.</summary>
+
+**Input:** path `id`, `turnId`; `{ confirm: true }`.
+
+**Output:** `200`; moves the changes ref and truncates later turns, messages, trajectory and attachments. Rejected while a turn is active.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/fork</code> — Fork from a checkpoint.</summary>
+
+**Input:** path `id`, `turnId`; `{ message }`.
+
+**Output:** `202` with the new conversation, copying history up to the checkpoint. The source is unchanged.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/stream</code> — SSE turn stream.</summary>
+
+**Input:** path `id`, `turnId`.
+
+**Output:** Server-Sent Events (`text`, `thinking`, `tool`, `exec`, `context`, `interjection`, `subagent`), ending with `done`. See [Turn streams](#turn-streams).
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/cancel</code> — Cancel a turn.</summary>
+
+**Input:** path `id`, `turnId`.
+
+**Output:** `202`; a queued or running turn is cancelled, otherwise `409`.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/executions/&lt;execId&gt;/cancel</code> — Stop one command.</summary>
+
+**Input:** path `id`, `turnId`, `execId`.
+
+**Output:** `202`; stops one running command without cancelling the turn, otherwise `409`.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/stats</code> — Usage and timing.</summary>
+
+**Input:** path `id`.
+
+**Output:** aggregate usage and timing for the conversation, plus a per-turn breakdown.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/context</code> — Context summary.</summary>
+
+**Input:** path `id`.
+
+**Output:** per-request context snapshot summaries (no item previews).
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/context/&lt;seq&gt;</code> — One request's context.</summary>
+
+**Input:** path `id`, `seq`.
+
+**Output:** the full bounded items for that request.
+</details>
+
+## Changes and files
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/graph</code> — Commit graph.</summary>
+
+**Input:** path `id`; `limit`, author filter.
+
+**Output:** a read-only commit graph from the project mirror with the pinned SHA and conversation commits highlighted.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/authors</code> — Authors.</summary>
+
+**Input:** path `id`.
+
+**Output:** the author filter list for the commit graph.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/commit/&lt;sha&gt;</code> — Commit details.</summary>
+
+**Input:** path `id`, `sha`.
+
+**Output:** commit metadata and diffstat.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/commit/&lt;sha&gt;/patch</code> — Downloadable patch.</summary>
+
+**Input:** path `id`, `sha`.
+
+**Output:** a `git apply`-able patch download.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/files/tree</code> — Worktree tree.</summary>
+
+**Input:** path `id`; directory path.
+
+**Output:** the pinned worktree listing (GitLab fallback), or `409` when the worktree was reclaimed.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/files/content</code> — File content.</summary>
+
+**Input:** path `id`; file path.
+
+**Output:** bounded text content of a worktree file.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/files/image</code> — Image preview.</summary>
+
+**Input:** path `id`; file path.
+
+**Output:** image bytes with `x-corvex-file-source` header.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/changes</code> — Saved changes.</summary>
+
+**Input:** path `id`.
+
+**Output:** the conversation's saved changes ref and worktree diff.
+</details>
+
+<details>
+<summary><code>DELETE</code> <code>/api/ops/conversations/&lt;id&gt;/changes</code> — Remove saved changes.</summary>
+
+**Input:** path `id`.
+
+**Output:** `200`; removes the changes ref and worktree.
+</details>
+
+## Storage
+
+<details>
+<summary><code>GET</code> <code>/api/ops/storage/cleanups</code> — Cleanup history.</summary>
+
+**Input:** none.
+
+**Output:** recent Git storage cleanup records from the CLI, daily retention and the console.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/storage/cleanup</code> — Preview or run cleanup.</summary>
+
+**Input:** `{ apply: false | true }`.
+
+**Output:** the cleanup result; queued and running turns are protected.
+</details>
+
+## Model providers
+
+<details>
+<summary><code>GET</code> <code>/api/ops/model-providers</code> — List providers.</summary>
+
+**Input:** none.
+
+**Output:** providers with their models; API keys are never returned.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers</code> — Add a provider.</summary>
+
+**Input:** `{ name, baseUrl, apiKey }`.
+
+**Output:** `200` with the created provider (key redacted).
+</details>
+
+<details>
+<summary><code>PUT</code> <code>/api/ops/model-providers/&lt;id&gt;</code> — Edit a provider.</summary>
+
+**Input:** path `id`; `{ name?, baseUrl?, apiKey? }` (empty `apiKey` keeps the saved value).
+
+**Output:** `200` with the updated provider.
+</details>
+
+<details>
+<summary><code>DELETE</code> <code>/api/ops/model-providers/&lt;id&gt;</code> — Remove a provider.</summary>
+
+**Input:** path `id`.
+
+**Output:** `200`; the provider and its models are removed.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers/&lt;id&gt;/models</code> — Add a model.</summary>
+
+**Input:** path `id`; `{ name, contextWindow, maxOutputTokens, supportsVision? }`.
+
+**Output:** `200` with the created model.
+</details>
+
+<details>
+<summary><code>PUT</code> / <code>DELETE</code> <code>/api/ops/model-providers/&lt;id&gt;/models/&lt;modelId&gt;</code> — Edit or remove a model.</summary>
+
+**Input:** path `id`, `modelId`; fields to update for `PUT`.
+
+**Output:** `200` with the updated model, or confirmation of removal.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers/&lt;id&gt;/models/&lt;modelId&gt;/activate</code> — Select the active model.</summary>
+
+**Input:** path `id`, `modelId`.
+
+**Output:** `200`; the model becomes the active global model. The first model added is active by default.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers/test</code> · <code>/api/ops/model-providers/&lt;id&gt;/models/test</code> — Connection tests.</summary>
+
+**Input:** provider/model parameters to test.
+
+**Output:** the test result; the API key is never echoed.
+</details>
+
+## Settings
+
+<details>
+<summary><code>GET</code> <code>/api/ops/settings</code> — Effective runtime settings.</summary>
+
+**Input:** none.
+
+**Output:** the effective settings map, including `updated_at` / `updated_by` for overridden keys.
+</details>
+
+<details>
+<summary><code>PUT</code> <code>/api/ops/settings</code> — Replace runtime settings.</summary>
+
+**Input:** the complete editable settings set.
+
+**Output:** `200`; stores the set in SQLite (the source of truth after the first save) and applies it to subsequent turns.
+</details>
+
+## Per-user (me)
+
+<details>
+<summary><code>GET</code> / <code>POST</code> <code>/api/ops/me/model-providers</code> — Per-user providers.</summary>
+
+**Input:** provider fields for `POST`.
+
+**Output:** the user's own providers; system providers are read-only here.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/skills</code> — Enabled skills.</summary>
+
+**Input:** none.
+
+**Output:** enabled conversation skills (SKILL.md following [agentskills.io](https://agentskills.io/specification)) for the signed-in user.
+</details>
+
+## Skills administration
+
+<details>
+<summary><code>GET</code> / <code>POST</code> <code>/api/ops/admin/skills</code> · <code>PUT</code> / <code>DELETE</code> <code>/api/ops/admin/skills/&lt;id&gt;</code> — Skill CRUD.</summary>
+
+**Input:** the full SKILL.md for create/update.
+
+**Output:** the skill list or the stored skill. The seven seeded system skills can be edited or disabled but not deleted.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/me/skills/verify</code> · <code>/api/ops/admin/skills/verify</code> — Consistency check.</summary>
+
+**Input:** `{ checkOnly: true }` reports without restoring.
+
+**Output:** per-skill lock/disk consistency result.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/me/skills/update/check</code> · <code>/api/ops/admin/skills/update/check</code> — Update check.</summary>
+
+**Input:** none.
+
+**Output:** per-skill update status from the recorded source. System/manual/upload skills are not updatable.
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/me/skills/update/prepare</code> · <code>/api/ops/admin/skills/update/prepare</code> — Prepare an update.</summary>
+
+**Input:** none.
+
+**Output:** an update preview token, applied with the existing import endpoint.
+</details>
+
+## Administration
+
+<details>
+<summary><code>GET</code> <code>/api/ops/admin/users</code> · <code>PUT</code> <code>/api/ops/admin/users/&lt;id&gt;</code> — User administration.</summary>
+
+**Input:** `{ admin }` to grant/revoke admin, `{ disabled }` to disable/enable.
+
+**Output:** the user list or the updated user. Disabling clears tokens and sessions; an administrator cannot revoke or disable itself, and at least one administrator must remain.
+</details>
+
+<details>
+<summary><code>GET</code> / <code>PUT</code> / <code>DELETE</code> <code>/api/ops/admin/execution</code> — Execution config.</summary>
+
+**Input:** execution config fields (enabled, backend, sandbox/local limits) for `PUT`.
+
+**Output:** the execution config; stored in SQLite and validated fail-closed. YAML/env is the file fallback.
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/admin/storage</code> — Storage scan.</summary>
+
+**Input:** none.
+
+**Output:** a read-only scan of Git mirrors and worktrees with size and last-modified time; bounded and marked `truncated` at the limit.
+</details>
+
+<details>
+<summary><code>GET</code> / <code>PATCH</code> <code>/api/ops/admin/feedback</code> · <code>GET</code> <code>/api/ops/admin/feedback/&lt;id&gt;/export</code> — Feedback administration.</summary>
+
+**Input:** `status=unresolved|pending|in_progress|resolved`, pagination for the list; `{ status?, note? }` for `PATCH`.
+
+**Output:** the paginated feedback list, the updated report, or a bounded redacted Markdown issue download (`.md`) with context and every turn. Handle downloads as sensitive data.
+</details>
 
 ## Turn streams
 
@@ -80,6 +577,7 @@ Corvex exposes one HTTP surface: health and metrics probes, GitLab OAuth2 setup/
 | `exec` | Live `run_command` terminal delta (chunk, exit, stop). |
 | `context` | Bounded context notice with id and text; transient waiting notices are filtered by the console. |
 | `interjection` | Notice that a message arrived while the turn was running. |
+| `subagent` | Subagent lifecycle and bounded activity; same id replaces the previous snapshot. |
 | `done` | Terminal status of the turn. |
 
 See [Architecture](./architecture.md) for how turns, trajectories and context snapshots are stored, and [Operations](./operations.md) for deployment and CLI commands.

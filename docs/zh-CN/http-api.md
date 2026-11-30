@@ -2,6 +2,8 @@
 
 Corvex 只暴露一组 HTTP 服务：健康与指标探测、GitLab OAuth2 安装/登录，以及 `/api/ops` 下的运维接口。同一个 Server 还在 `/ops` 提供运维台。全部路由定义在 `src/app/http` 的 Fastify 路由中。
 
+下面每个接口占一行，展开后可查看请求 **输入** 与响应 **输出**；默认全部收起。
+
 ## 鉴权与错误处理
 
 - `/healthz`、`/readyz`、`/metrics`、`/api/auth/status`、`/api/setup/status` 以及 OAuth 入口/回调为公开接口。
@@ -11,62 +13,557 @@ Corvex 只暴露一组 HTTP 服务：健康与指标探测、GitLab OAuth2 安�
 - `/ops` 只响应 `GET` 和 `HEAD`，响应带严格的 Content Security Policy 与 `X-Robots-Tag: noindex`。
 - 除非监控系统需要，否则不要公开暴露 `/metrics`；应在网络或代理层限制访问。Webhook 与事件端点已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
-## 接口列表
+## 健康与探测
 
-| 方法和路径 | 用途 |
-|---|---|
-| `GET /healthz` | 进程存活检查，返回 `200 ok`。 |
-| `GET /readyz` | SQLite 就绪检查；数据库不可用时返回 `503`。 |
-| `GET /metrics` | Prometheus 文本格式指标，仅含模型调用次数、耗时与输入/输出 Token 汇总：`corvex_model_calls_total`、`corvex_model_call_duration_seconds_sum`、`corvex_model_input_tokens_total`、`corvex_model_output_tokens_total`。 |
-| `GET /auth/gitlab` | 开始 GitLab OAuth2 登录；未配置 OAuth 时返回 `503`。 |
-| `GET /auth/gitlab/callback` | OAuth 回调；设置会话 Cookie 并重定向到 `/ops#/conversations`。 |
-| `POST /auth/logout` | 清除会话。 |
-| `GET /api/auth/status` | 公开的 200-only 状态探测，供前端路由守卫判断 `authenticated` / `oauthConfigured` / `setupRequired`。 |
-| `GET /api/auth/me` | 当前登录用户；OAuth 未配置时返回带 `setupRequired` 的 401 JSON，控制台会跳到 `/setup` 而不是不可用的登录页。 |
-| `GET /api/setup/status` | 是否已配置 OAuth。 |
-| `POST /api/setup/oauth` | 首次安装：GitLab 地址、OAuth Client ID/Secret 与回调地址。 |
-| `GET /ops` | 运维台；需要 GitLab OAuth2 登录。 |
-| `GET /api/ops/overview` | 概览：对话轮次健康度、最老排队轮次时长、模型调用指标。 |
-| `GET /api/ops/projects`、`GET /api/ops/projects/<id>` | 搜索当前用户可见的项目，或读取仓库信息（对话上方的信息弹窗）。 |
-| `GET /api/ops/projects/<id>/branches` | 搜索项目分支。 |
-| `GET /api/ops/conversations`、`GET /api/ops/conversations/<id>` | 列出持久对话（含轮次数与最近一轮状态）及消息；详情还附带派生的系统提示词。 |
-| `POST /api/ops/conversations`、`POST /api/ops/conversations/<id>/messages` | 创建固定版本的可读可写对话，或排入下一轮。 |
-| `POST /api/ops/conversations/<id>/archive` | 用 `{ "archived": true|false }` 归档/取消归档；列表接口支持 `archived=true|false` 过滤。 |
-| `POST /api/ops/conversations/<id>/feedback` | 在会话页用 `{ "content": "..." }` 反馈 BUG；服务端记录会话 ID 与（如有）当前轮次 ID。 |
-| `POST /api/ops/feedback` | 非会话页反馈；不绑定会话或轮次。 |
-| `DELETE /api/ops/conversations/<id>` | 删除对话及其轮次、消息与过程记录；轮次运行中拒绝。 |
-| `GET /api/ops/conversations/<id>/turns` | 读取整段对话合并后的时间线（轨迹与执行记录）。 |
-| `GET /api/ops/conversations/<id>/turns/<turnId>` | 读取单轮的轨迹、执行记录与状态流转；校验轮次归属。 |
-| `GET /api/ops/conversations/<id>/turns/<turnId>/checkpoint` | 读取该轮保存的检查点（提交 SHA、父提交与变更路径）。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/restore` | 把会话还原到那一刻：移动本地改动 ref，并截断其后的轮次、消息、轨迹与附件记录（需 `confirm: true`，活动轮次时拒绝）。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/fork` | 从该检查点派生新对话，把截至该检查点的轮次、消息、轨迹与附件复制到新会话；原对话不受影响。 |
-| `GET /api/ops/conversations/<id>/turns/<turnId>/stream` | SSE：运行中轮次的累计助手正文（`text`）、思考（`thinking`）、工具执行（`tool`）与上下文变化（`context`），以 `done` 结束。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/cancel` | 请求取消排队或运行中的轮次。 |
-| `GET /api/ops/conversations/<id>/stats` | 整段对话的用量与耗时汇总，含逐轮明细。 |
-| `GET /api/ops/conversations/<id>/context`、`.../context/<seq>` | 按请求记录的上下文快照概要（不含条目预览），或单次请求的完整有界条目。 |
-| `GET /api/ops/conversations/<id>/git/graph`、`/git/authors`、`/git/commit/:sha`、`/git/commit/:sha/patch` | 从项目镜像读取 Git 图谱、作者筛选、提交详情与补丁下载。 |
-| `GET /api/ops/conversations/<id>/files/tree`、`/files/content`、`/files/image` | 浏览固定版本工作树（必要时回退 GitLab）与预览图片；图片响应带 `x-corvex-file-source`。 |
-| `GET` / `DELETE /api/ops/conversations/<id>/changes` | 查看或删除会话改动 ref 与工作树。 |
-| `GET /api/ops/storage/cleanups` | 最近的 Git 存储清理记录（CLI、每日保留与控制台）。 |
-| `POST /api/ops/storage/cleanup` | 预览（`apply: false`）或执行（`apply: true`）清理；排队中/运行中的轮次受保护。 |
-| `GET` / `POST /api/ops/model-providers` | 列出或新增系统级模型供应商；不回显 API Key。 |
-| `PUT` / `DELETE /api/ops/model-providers/<id>` | 修改或删除供应商及其模型；`apiKey` 留空保留原值。 |
-| `POST /api/ops/model-providers/<id>/models`、`PUT` / `DELETE /api/ops/model-providers/<id>/models/<modelId>` | 供应商下模型的增删改。 |
-| `POST /api/ops/model-providers/<id>/models/<modelId>/activate` | 选择全局激活模型；第一个新增模型默认激活。 |
-| `POST /api/ops/model-providers/test`、`POST /api/ops/model-providers/<id>/models/test` | 连接测试；结果不回显密钥。 |
-| `GET` / `PUT /api/ops/settings` | 读取运行时设置的生效值，或整份替换；首次保存后 SQLite 即为唯一来源。 |
-| `GET` / `POST /api/ops/me/model-providers` 及 `/api/ops/me/...` 子路径 | 当前用户私有的模型供应商、模型与激活选择；系统级供应商在此只读。 |
-| `GET /api/ops/admin/users`、`PUT /api/ops/admin/users/<id>` | 仅管理员可用：列出用户；`{admin}` 授予/取消管理员，`{disabled}` 禁用/启用。禁用会清空令牌与会话，恢复后必须重新登录；管理员不能取消或禁用自己，用户需先取消管理员身份才能被禁用，且至少保留一名管理员。被禁用用户登录被拒，调用任何接口返回 401。 |
-| `GET /api/ops/skills` | 所有登录用户可读的已启用对话技能（遵循 [agentskills.io/specification](https://agentskills.io/specification) 的 SKILL.md 文档）。 |
-| `GET` / `POST /api/ops/admin/skills`、`PUT` / `DELETE /api/ops/admin/skills/<id>` | 管理员增删改对话技能；七个系统种子技能可编辑或停用，但不可删除。 |
-| `POST /api/ops/me/skills/verify` / `/api/ops/admin/skills/verify` | 检查锁文件与磁盘一致性（`checkOnly: true` 只报告不恢复）；个人与管理端点行为相同。 |
-| `POST /api/ops/me/skills/update/check` / `/api/ops/admin/skills/update/check` | 按锁文件记录的来源重新下载并比对目录哈希，只读返回每条技能是否有更新；system/manual/upload 技能不可更新。 |
-| `POST /api/ops/me/skills/update/prepare` / `/api/ops/admin/skills/update/prepare` | 只根据锁文件来源准备更新预览；返回的 token 继续用现有导入端点应用。 |
-| `GET` / `PUT` / `DELETE /api/ops/admin/execution` | 读取、保存或重置执行环境配置（开关、后端、沙箱/本地限额）。仅管理员可用；存 SQLite 并做 fail-closed 校验，YAML/环境变量作为文件兜底。 |
-| `GET /api/ops/admin/storage` | 只读扫描 Git 镜像与会话工作树，返回大小和最近修改时间；仅管理员可用，扫描有上限，超限标记 `truncated`。 |
-| `GET` / `PATCH /api/ops/admin/feedback`、`GET /api/ops/admin/feedback/<id>/export` | 管理员专属：分页反馈列表（默认未解决，可用 `status=unresolved|pending|in_progress|resolved` 筛选）、更新处理状态与备注，并下载有界 Markdown Issue（`.md`）：含反馈上下文与每一轮请求、回复、轨迹与执行记录，可直接交给 Agent。内容经 `src/redact.ts` 脱敏，仍应按敏感数据保管。 |
-| `GET /api/ops/conversations/<id>/executions` | 会话内历史 `run_command` 记录（命令、后端、退出码、时间）。 |
-| `POST /api/ops/conversations/<id>/turns/<turnId>/executions/<execId>/cancel` | 只停止某条正在运行的命令，不取消整轮。 |
+<details>
+<summary><code>GET</code> <code>/healthz</code> — 进程存活检查。</summary>
+
+**输入：** 无。
+
+**输出：** `200`，正文 `ok`。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/readyz</code> — SQLite 就绪检查。</summary>
+
+**输入：** 无。
+
+**输出：** 数据库可用时 `200`，不可用时 `503`。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/metrics</code> — Prometheus 文本指标。</summary>
+
+**输入：** 无。
+
+**输出：** Prometheus 文本，含 `corvex_model_calls_total`、`corvex_model_call_duration_seconds_sum`、`corvex_model_input_tokens_total`、`corvex_model_output_tokens_total`。
+</details>
+
+## 鉴权与安装
+
+<details>
+<summary><code>GET</code> <code>/auth/gitlab</code> — 开始 GitLab OAuth2 登录。</summary>
+
+**输入：** 无。
+
+**输出：** 重定向到 GitLab；未配置 OAuth 时返回 `503`。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/auth/gitlab/callback</code> — OAuth 回调。</summary>
+
+**输入：** GitLab 回传的 `code` / `state` 查询参数。
+
+**输出：** 设置会话 Cookie 并重定向到 `/ops#/conversations`。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/auth/logout</code> — 清除会话。</summary>
+
+**输入：** 无。
+
+**输出：** `200`；会话 Cookie 被清除。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/auth/status</code> — 供前端路由守卫使用的公开状态探测。</summary>
+
+**输入：** 无。
+
+**输出：** `200`，含 `{ authenticated, oauthConfigured, setupRequired }`。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/auth/me</code> — 当前登录用户。</summary>
+
+**输入：** 无。
+
+**输出：** 用户信息；OAuth 未配置时返回带 `setupRequired` 的 401 JSON。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/setup/status</code> — 是否已配置 OAuth。</summary>
+
+**输入：** 无。
+
+**输出：** `200`，含安装状态。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/setup/oauth</code> — 首次安装 OAuth。</summary>
+
+**输入：** `{ gitlabBaseUrl, oauthClientId, oauthClientSecret, oauthRedirectUri }`。
+
+**输出：** 保存成功返回 `200`；值持久化到 SQLite。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/ops</code> — 运维台。</summary>
+
+**输入：** 无（会话 Cookie）。
+
+**输出：** 运维台 HTML；需要 GitLab OAuth2 登录。
+</details>
+
+## 项目
+
+<details>
+<summary><code>GET</code> <code>/api/ops/overview</code> — 运维台概览。</summary>
+
+**输入：** 无。
+
+**输出：** 对话轮次统计、最老排队轮次时长与模型调用指标。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/projects</code> — 搜索可见项目。</summary>
+
+**输入：** `q`（搜索词）、`limit`、`offset`。
+
+**输出：** 当前用户可见项目的一页结果。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/projects/&lt;id&gt;</code> — 仓库信息。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 项目名弹窗展示的仓库信息。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/projects/&lt;id&gt;/branches</code> — 搜索分支。</summary>
+
+**输入：** 路径 `id`；`q`、`limit`、`offset`。
+
+**输出：** 该项目分支的一页结果。
+</details>
+
+## 对话
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations</code> — 列出对话。</summary>
+
+**输入：** `archived=true|false`（可选过滤）。
+
+**输出：** 对话列表，含轮次数与最近一轮状态。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;</code> — 对话详情。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 对话、消息与派生的系统提示词。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations</code> — 创建固定版本的对话。</summary>
+
+**输入：** `{ projectId, targetBranch, message, mode?, responseLanguage?, uploadIds? }`。
+
+**输出：** `202`，含新建对话与首轮。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/messages</code> — 排入下一轮。</summary>
+
+**输入：** `{ message, delivery?: "steer" | "queue" | "interrupt", uploadIds?, responseLanguage? }`。
+
+**输出：** `202`，含投递结果（`steer` / `queued` / 新轮次）。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/archive</code> — 归档/取消归档。</summary>
+
+**输入：** `{ archived: true | false }`。
+
+**输出：** `200`，含更新后的对话。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/feedback</code> — 在会话页反馈 BUG。</summary>
+
+**输入：** `{ content, turnId? }`。
+
+**输出：** `201`，含已存储反馈（绑定会话与当前轮次）。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/feedback</code> — 非会话页反馈。</summary>
+
+**输入：** `{ content }`。
+
+**输出：** `201`，含已存储反馈，不绑定任何会话。
+</details>
+
+<details>
+<summary><code>DELETE</code> <code>/api/ops/conversations/&lt;id&gt;</code> — 删除对话。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** `200`；轮次、消息与过程记录被移除。轮次运行中拒绝。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/executions</code> — 历史命令。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 会话内历史 `run_command` 记录（命令、后端、退出码、时间）。
+</details>
+
+## 轮次与事件流
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns</code> — 全部轮次。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 轨迹与执行记录合并成一条有序时间线。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;</code> — 单轮。</summary>
+
+**输入：** 路径 `id`、`turnId`（须属于该会话）。
+
+**输出：** 该轮的轨迹、执行记录与状态流转。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/checkpoint</code> — 保存的检查点。</summary>
+
+**输入：** 路径 `id`、`turnId`。
+
+**输出：** 检查点提交 SHA、父提交与变更路径。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/restore</code> — 还原到那一刻。</summary>
+
+**输入：** 路径 `id`、`turnId`；`{ confirm: true }`。
+
+**输出：** `200`；移动改动 ref 并截断其后的轮次、消息、轨迹与附件。活动轮次时拒绝。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/fork</code> — 从检查点派生。</summary>
+
+**输入：** 路径 `id`、`turnId`；`{ message }`。
+
+**输出：** `202`，含新对话，复制截至该检查点的历史；原对话不变。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/stream</code> — SSE 轮次事件流。</summary>
+
+**输入：** 路径 `id`、`turnId`。
+
+**输出：** Server-Sent Events（`text`、`thinking`、`tool`、`exec`、`context`、`interjection`、`subagent`），以 `done` 结束。见[轮次事件流](#轮次事件流)。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/cancel</code> — 取消轮次。</summary>
+
+**输入：** 路径 `id`、`turnId`。
+
+**输出：** `202`；排队或运行中的轮次被取消，否则 `409`。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/conversations/&lt;id&gt;/turns/&lt;turnId&gt;/executions/&lt;execId&gt;/cancel</code> — 停止单条命令。</summary>
+
+**输入：** 路径 `id`、`turnId`、`execId`。
+
+**输出：** `202`；只停止一条运行中的命令而不取消整轮，否则 `409`。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/stats</code> — 用量与耗时。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 整段对话的用量与耗时汇总，含逐轮明细。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/context</code> — 上下文概要。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 按请求记录的上下文快照概要（不含条目预览）。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/context/&lt;seq&gt;</code> — 单次请求的上下文。</summary>
+
+**输入：** 路径 `id`、`seq`。
+
+**输出：** 该次请求的完整有界条目。
+</details>
+
+## 变更与文件
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/graph</code> — 提交图谱。</summary>
+
+**输入：** 路径 `id`；`limit`、作者筛选。
+
+**输出：** 项目镜像的只读提交图，高亮固定 SHA 与会话提交。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/authors</code> — 作者。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 提交图谱的作者筛选列表。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/commit/&lt;sha&gt;</code> — 提交详情。</summary>
+
+**输入：** 路径 `id`、`sha`。
+
+**输出：** 提交元信息与改动统计。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/git/commit/&lt;sha&gt;/patch</code> — 补丁下载。</summary>
+
+**输入：** 路径 `id`、`sha`。
+
+**输出：** 可直接 `git apply` 的补丁下载。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/files/tree</code> — 工作树目录。</summary>
+
+**输入：** 路径 `id`；目录路径。
+
+**输出：** 固定版本工作树列表（必要时回退 GitLab）；工作树被回收时返回 `409`。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/files/content</code> — 文件内容。</summary>
+
+**输入：** 路径 `id`；文件路径。
+
+**输出：** 工作树文件的有界文本内容。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/files/image</code> — 图片预览。</summary>
+
+**输入：** 路径 `id`；文件路径。
+
+**输出：** 图片字节，带 `x-corvex-file-source` 头。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;/changes</code> — 会话改动。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** 会话改动 ref 与工作树差异。
+</details>
+
+<details>
+<summary><code>DELETE</code> <code>/api/ops/conversations/&lt;id&gt;/changes</code> — 删除会话改动。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** `200`；移除改动 ref 与工作树。
+</details>
+
+## 存储
+
+<details>
+<summary><code>GET</code> <code>/api/ops/storage/cleanups</code> — 清理历史。</summary>
+
+**输入：** 无。
+
+**输出：** 最近的 Git 存储清理记录（CLI、每日保留与控制台）。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/storage/cleanup</code> — 预览或执行清理。</summary>
+
+**输入：** `{ apply: false | true }`。
+
+**输出：** 清理结果；排队中/运行中的轮次受保护。
+</details>
+
+## 模型供应商
+
+<details>
+<summary><code>GET</code> <code>/api/ops/model-providers</code> — 列出供应商。</summary>
+
+**输入：** 无。
+
+**输出：** 供应商及其模型；不回显 API Key。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers</code> — 新增供应商。</summary>
+
+**输入：** `{ name, baseUrl, apiKey }`。
+
+**输出：** `200`，含新建供应商（密钥脱敏）。
+</details>
+
+<details>
+<summary><code>PUT</code> <code>/api/ops/model-providers/&lt;id&gt;</code> — 修改供应商。</summary>
+
+**输入：** 路径 `id`；`{ name?, baseUrl?, apiKey? }`（`apiKey` 留空保留原值）。
+
+**输出：** `200`，含更新后的供应商。
+</details>
+
+<details>
+<summary><code>DELETE</code> <code>/api/ops/model-providers/&lt;id&gt;</code> — 删除供应商。</summary>
+
+**输入：** 路径 `id`。
+
+**输出：** `200`；供应商及其模型被移除。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers/&lt;id&gt;/models</code> — 新增模型。</summary>
+
+**输入：** 路径 `id`；`{ name, contextWindow, maxOutputTokens, supportsVision? }`。
+
+**输出：** `200`，含新建模型。
+</details>
+
+<details>
+<summary><code>PUT</code> / <code>DELETE</code> <code>/api/ops/model-providers/&lt;id&gt;/models/&lt;modelId&gt;</code> — 修改或删除模型。</summary>
+
+**输入：** 路径 `id`、`modelId`；`PUT` 时为要更新的字段。
+
+**输出：** `200`，含更新后的模型或删除确认。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers/&lt;id&gt;/models/&lt;modelId&gt;/activate</code> — 选择激活模型。</summary>
+
+**输入：** 路径 `id`、`modelId`。
+
+**输出：** `200`；该模型成为全局激活模型。第一个新增模型默认激活。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/model-providers/test</code> · <code>/api/ops/model-providers/&lt;id&gt;/models/test</code> — 连接测试。</summary>
+
+**输入：** 要测试的供应商/模型参数。
+
+**输出：** 测试结果；不回显密钥。
+</details>
+
+## 设置
+
+<details>
+<summary><code>GET</code> <code>/api/ops/settings</code> — 运行时设置生效值。</summary>
+
+**输入：** 无。
+
+**输出：** 生效设置映射，含被覆盖键的 `updated_at` / `updated_by`。
+</details>
+
+<details>
+<summary><code>PUT</code> <code>/api/ops/settings</code> — 整份替换运行时设置。</summary>
+
+**输入：** 完整的可编辑设置集合。
+
+**输出：** `200`；存入 SQLite（首次保存后即为唯一来源）并作用于后续轮次。
+</details>
+
+## 个人（me）
+
+<details>
+<summary><code>GET</code> / <code>POST</code> <code>/api/ops/me/model-providers</code> — 个人供应商。</summary>
+
+**输入：** `POST` 时为供应商字段。
+
+**输出：** 当前用户自己的供应商；系统级供应商在此只读。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/skills</code> — 已启用技能。</summary>
+
+**输入：** 无。
+
+**输出：** 当前登录用户可用的已启用对话技能（遵循 [agentskills.io](https://agentskills.io/specification) 的 SKILL.md）。
+</details>
+
+## 技能管理
+
+<details>
+<summary><code>GET</code> / <code>POST</code> <code>/api/ops/admin/skills</code> · <code>PUT</code> / <code>DELETE</code> <code>/api/ops/admin/skills/&lt;id&gt;</code> — 技能增删改。</summary>
+
+**输入：** 新增/更新时为完整 SKILL.md。
+
+**输出：** 技能列表或已存储技能。七个系统种子技能可编辑或停用，但不可删除。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/me/skills/verify</code> · <code>/api/ops/admin/skills/verify</code> — 一致性检查。</summary>
+
+**输入：** `{ checkOnly: true }` 只报告不恢复。
+
+**输出：** 每条技能的锁/磁盘一致性结果。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/me/skills/update/check</code> · <code>/api/ops/admin/skills/update/check</code> — 更新检查。</summary>
+
+**输入：** 无。
+
+**输出：** 每条技能按记录来源的更新状态。system/manual/upload 技能不可更新。
+</details>
+
+<details>
+<summary><code>POST</code> <code>/api/ops/me/skills/update/prepare</code> · <code>/api/ops/admin/skills/update/prepare</code> — 准备更新。</summary>
+
+**输入：** 无。
+
+**输出：** 更新预览 token，继续用现有导入端点应用。
+</details>
+
+## 管理
+
+<details>
+<summary><code>GET</code> <code>/api/ops/admin/users</code> · <code>PUT</code> <code>/api/ops/admin/users/&lt;id&gt;</code> — 用户管理。</summary>
+
+**输入：** `{ admin }` 授予/取消管理员，`{ disabled }` 禁用/启用。
+
+**输出：** 用户列表或更新后的用户。禁用会清空令牌与会话；管理员不能取消或禁用自己，且至少保留一名管理员。
+</details>
+
+<details>
+<summary><code>GET</code> / <code>PUT</code> / <code>DELETE</code> <code>/api/ops/admin/execution</code> — 执行环境配置。</summary>
+
+**输入：** `PUT` 时为执行环境字段（开关、后端、沙箱/本地限额）。
+
+**输出：** 执行环境配置；存 SQLite 并做 fail-closed 校验，YAML/环境变量作为文件兜底。
+</details>
+
+<details>
+<summary><code>GET</code> <code>/api/ops/admin/storage</code> — 存储扫描。</summary>
+
+**输入：** 无。
+
+**输出：** Git 镜像与工作树的只读扫描，含大小与最近修改时间；扫描有上限，超限标记 `truncated`。
+</details>
+
+<details>
+<summary><code>GET</code> / <code>PATCH</code> <code>/api/ops/admin/feedback</code> · <code>GET</code> <code>/api/ops/admin/feedback/&lt;id&gt;/export</code> — 反馈管理。</summary>
+
+**输入：** 列表用 `status=unresolved|pending|in_progress|resolved` 与分页；`PATCH` 用 `{ status?, note? }`。
+
+**输出：** 分页反馈列表、更新后的报告，或下载有界脱敏 Markdown Issue（`.md`，含上下文与每一轮）。下载内容应按敏感数据保管。
+</details>
 
 ## 轮次事件流
 
@@ -80,6 +577,7 @@ Corvex 只暴露一组 HTTP 服务：健康与指标探测、GitLab OAuth2 安�
 | `exec` | `run_command` 的实时终端增量（输出块、退出、停止）。 |
 | `context` | 有界上下文提示（id 与文本）；等待类瞬时提示由前端过滤。 |
 | `interjection` | 轮次运行期间收到用户补充消息的提示。 |
+| `subagent` | 子代理生命周期与有界活动；同 id 事件替换上一条快照。 |
 | `done` | 轮次终态。 |
 
 轮次、轨迹与上下文快照的存储方式见[架构与流程](./architecture.md)；部署与 CLI 命令见[运行与运维](./operations.md)。
