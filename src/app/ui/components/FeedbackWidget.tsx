@@ -59,8 +59,22 @@ export function FeedbackWidget({ copy, conversationId }: Props) {
 
   useEffect(() => {
     if (!open) return;
-    const frame = requestAnimationFrame(() => inputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
+    let cancelled = false;
+    const focusInput = () => {
+      if (!cancelled) inputRef.current?.focus();
+    };
+    // 双帧等面板的 visibility 过渡生效；定时器兜底后台标签页里被暂停的 rAF。
+    const frame = requestAnimationFrame(() => requestAnimationFrame(focusInput));
+    const timer = window.setTimeout(focusInput, 0);
+    // 打开面板时标签页在后台：等它回到前台再补一次聚焦。
+    const onVisible = () => { if (!document.hidden) focusInput(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [open]);
 
   // 提交成功后短暂显示确认，再自动收起；期间用户继续输入则取消自动关闭。

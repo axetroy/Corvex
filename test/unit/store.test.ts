@@ -1559,7 +1559,7 @@ describe("fork conversation state", () => {
     local.close();
   });
 
-  it("binds session entries to a baseline SHA and persists compaction samples", async () => {
+  it("binds session entries to a baseline SHA", async () => {
     const local = await AppStore.open(":memory:");
     const created = local.createConversation({
       projectId: 7, projectName: "g/p", targetBranch: "main",
@@ -1571,10 +1571,6 @@ describe("fork conversation state", () => {
     // 不传 SHA 的调用不能抹掉已有基线。
     local.saveConversationSessionEntries(id, JSON.stringify([{ type: "session" }]));
     expect(local.conversationSessionHead(id)).toBe("b".repeat(40));
-    local.saveCompactionSamples(id, [100, 200]);
-    expect(local.getCompactionSamples(id)).toEqual([100, 200]);
-    local.saveCompactionSamples(id, []);
-    expect(local.getCompactionSamples(id)).toEqual([]);
     local.close();
   });
 

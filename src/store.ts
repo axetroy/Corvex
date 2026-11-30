@@ -664,35 +664,6 @@ export class AppStore {
     ).run(conversationId, entries, new Date().toISOString(), headSha ?? null);
   }
 
-  /** 读取会话的 token 增长样本，供自适应压缩阈值跨重启复用。 */
-  getCompactionSamples(conversationId: string): number[] {
-    const row = this.db.prepare(
-      "SELECT samples FROM conversation_compaction_samples WHERE conversation_id=?",
-    ).get(conversationId) as { samples: string } | undefined;
-    if (!row) return [];
-    try {
-      const parsed: unknown = JSON.parse(row.samples);
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter((item): item is number =>
-        typeof item === "number" && Number.isFinite(item) && item >= 0,
-      ).slice(-12);
-    } catch {
-      return [];
-    }
-  }
-
-  /** 覆盖写入会话的 token 增长样本；空数组表示清除。 */
-  saveCompactionSamples(conversationId: string, samples: readonly number[]): void {
-    if (samples.length === 0) {
-      this.db.prepare("DELETE FROM conversation_compaction_samples WHERE conversation_id=?").run(conversationId);
-      return;
-    }
-    this.db.prepare(
-      `INSERT INTO conversation_compaction_samples (conversation_id,samples,updated_at) VALUES (?,?,?)
-       ON CONFLICT(conversation_id) DO UPDATE SET samples=excluded.samples, updated_at=excluded.updated_at`,
-    ).run(conversationId, JSON.stringify(samples.slice(-12)), new Date().toISOString());
-  }
-
   /**
    * 读取会话的 ACP 压缩状态与内容缓存。传入当前模型与窗口做指纹校验：
    * 不一致时视为旧状态并清除，避免换模型/改窗口后沿用错误的 ref 与阈值。
@@ -1148,9 +1119,6 @@ export class AppStore {
           .run(...ids);
         this.db
           .prepare(`DELETE FROM conversation_push_compensations WHERE conversation_id IN (${placeholders})`)
-          .run(...ids);
-        this.db
-          .prepare(`DELETE FROM conversation_compaction_samples WHERE conversation_id IN (${placeholders})`)
           .run(...ids);
         this.db
           .prepare(`DELETE FROM conversation_acp_state WHERE conversation_id IN (${placeholders})`)
@@ -2861,7 +2829,6 @@ export class AppStore {
       this.db.prepare("DELETE FROM conversation_plans WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_goals WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_push_compensations WHERE conversation_id=?").run(conversationId);
-      this.db.prepare("DELETE FROM conversation_compaction_samples WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_turns WHERE conversation_id=?").run(conversationId);
       return this.db.prepare("DELETE FROM conversations WHERE id=?").run(conversationId).changes === 1;
@@ -3995,9 +3962,6 @@ export class AppStore {
         sha TEXT NOT NULL, branch TEXT NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS conversation_compaction_samples (
-        conversation_id TEXT PRIMARY KEY, samples TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
       CREATE TABLE IF NOT EXISTS conversation_acp_state (
         conversation_id TEXT PRIMARY KEY, state TEXT NOT NULL, content_store TEXT NOT NULL,
         model TEXT NOT NULL DEFAULT '', context_window INTEGER NOT NULL DEFAULT 0,
@@ -4253,6 +4217,17 @@ export class AppStore {
       this.db
         .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
         .run("schema:reset-microcompact-metrics", now, now, "migration");
+    }
+    // 自适应阈值已移除，旧的增长样本表不再被读写；一次性删掉遗留数据。
+    const samplesTableMigration = this.db
+      .prepare("SELECT value FROM runtime_settings WHERE key='schema:drop-compaction-samples'")
+      .get() as { value: string } | undefined;
+    if (!samplesTableMigration) {
+      this.db.exec("DROP TABLE IF EXISTS conversation_compaction_samples");
+      const now = new Date().toISOString();
+      this.db
+        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
+        .run("schema:drop-compaction-samples", now, now, "migration");
     }
     // 同步基线：旧库没有该列，按最近一轮的轮次快照回填；新建会话在首轮开始时补齐。
     const baseShaMigration = this.db

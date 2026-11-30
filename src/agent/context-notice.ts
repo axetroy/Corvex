@@ -77,9 +77,3 @@ export function responseWaitNoticeText(language: ResponseLanguage, waitedSeconds
     : `The model is taking longer than usual (${waitedSeconds}s); the turn aborts after ${stallSeconds}s without output.`;
 }
 
-/** 旧工具结果被裁剪时的通知文本。 */
-export function microcompactNoticeText(language: ResponseLanguage, pruned: number, savedChars: number): string {
-  return language === "zh-CN"
-    ? `已裁剪 ${pruned} 条旧工具结果，节省约 ${savedChars} 字符。`
-    : `Pruned ${pruned} older tool results (~${savedChars} chars).`;
-}

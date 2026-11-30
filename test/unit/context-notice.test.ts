@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextNoticeText, microcompactNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "../../src/agent/context-notice.js";
+import { contextNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "../../src/agent/context-notice.js";
 import { isTransientContextNotice } from "../../src/model.js";
 
 describe("context change notices", () => {
@@ -49,13 +49,6 @@ describe("response wait notices", () => {
     expect(responseWaitNoticeText("zh-CN", 30, 180)).toContain("已等待 30 秒");
     expect(responseWaitNoticeText("en", 30, 180)).toContain("(30s)");
     expect(responseWaitNoticeText("en", 30, 180)).toContain("180s");
-  });
-});
-
-describe("microcompact notices", () => {
-  it("reports how many old tool results were pruned", () => {
-    expect(microcompactNoticeText("zh-CN", 3, 4200)).toBe("已裁剪 3 条旧工具结果，节省约 4200 字符。");
-    expect(microcompactNoticeText("en", 3, 4200)).toBe("Pruned 3 older tool results (~4200 chars).");
   });
 });
 
