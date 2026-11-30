@@ -135,6 +135,125 @@ function ModelWaiting({ since, copy }: { since: number; copy: Copy }) {
   );
 }
 
+/** 子代理状态文案；cancelled 与 failed 分开显示，避免用户把主动停止误认为出错。 */
+function subagentStatusLabel(status: string, copy: Copy): string {
+  if (status === "completed") return copy.subagentStatusCompleted;
+  if (status === "failed") return copy.subagentStatusFailed;
+  if (status === "cancelled") return copy.subagentStatusCancelled;
+  return copy.subagentStatusRunning;
+}
+
+/** 单个子代理卡片：状态、实时活动轨迹、运行中追加指令与单独停止。 */
+function SubagentCard({
+  item,
+  copy,
+  onSteer,
+  onCancel,
+}: {
+  item: Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"];
+  copy: Copy;
+  onSteer?: (runId: string, text: string) => Promise<void>;
+  onCancel?: (runId: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState<"steer" | "stop" | null>(null);
+  const [notice, setNotice] = useState("");
+  const running = item.status === "running";
+  const stop = async () => {
+    if (!onCancel || busy) return;
+    setBusy("stop");
+    setNotice("");
+    try {
+      await onCancel(item.id);
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const submitSteer = async () => {
+    const text = draft.trim();
+    if (!onSteer || !text || busy) return;
+    setBusy("steer");
+    setNotice("");
+    try {
+      await onSteer(item.id, text);
+      setDraft("");
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className={`conversation-subagent is-${item.status}`}>
+      <div className="conversation-subagent-head">
+        <span className="conversation-subagent-role">{item.name}</span>
+        <span className="conversation-subagent-status">{subagentStatusLabel(item.status, copy)}</span>
+        {item.durationMs !== undefined
+          ? <span className="conversation-subagent-elapsed">{Math.floor(item.durationMs / 1_000)}s</span>
+          : null}
+        {running && onCancel ? (
+          <button
+            type="button"
+            className="conversation-subagent-stop"
+            disabled={busy !== null}
+            title={copy.subagentStop}
+            onClick={() => void stop()}
+          >
+            {busy === "stop" ? copy.subagentStopping : copy.subagentStop}
+          </button>
+        ) : null}
+      </div>
+      <div className="conversation-subagent-task">{item.task}</div>
+      {item.steps && item.steps.length > 0 ? (
+        <div className="conversation-subagent-steps" aria-label={copy.subagentActivityLabel}>
+          {item.steps.map((step) => (
+            <div className={`conversation-subagent-step is-${step.kind}${step.status ? ` is-${step.status}` : ""}`} key={step.id}>
+              <span className="conversation-subagent-step-kind">
+                {step.kind === "steer" ? copy.subagentSteer : step.kind === "tool" ? "tool" : "text"}
+              </span>
+              <span className="conversation-subagent-step-text">{step.text}</span>
+            </div>
+          ))}
+        </div>
+      ) : running ? <div className="conversation-subagent-empty">{copy.subagentNoActivity}</div> : null}
+      {item.result ? <div className="conversation-subagent-result">{item.result}</div> : null}
+      {item.error && item.status !== "cancelled"
+        ? <div className="conversation-subagent-error">{item.error}</div>
+        : null}
+      {running && onSteer ? (
+        <div className="conversation-subagent-steer">
+          <input
+            className="conversation-subagent-steer-input"
+            value={draft}
+            maxLength={4_000}
+            placeholder={copy.subagentSteerPlaceholder}
+            title={copy.subagentSteerHint}
+            disabled={busy !== null}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                void submitSteer();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="conversation-subagent-steer-send"
+            disabled={busy !== null || !draft.trim()}
+            onClick={() => void submitSteer()}
+          >
+            {busy === "steer" ? copy.subagentSteering : copy.subagentSteer}
+          </button>
+        </div>
+      ) : null}
+      {notice ? <div className="conversation-subagent-notice" role="status">{notice}</div> : null}
+    </div>
+  );
+}
+
 /** 单条消息的正文：助手回复按 Markdown 渲染并提供复制，用户消息保持纯文本。 */
 function MessageContent({
   message,
@@ -145,6 +264,8 @@ function MessageContent({
   progress,
   deadline,
   subagents,
+  onSubagentSteer,
+  onSubagentCancel,
   onSuggestion,
   showSuggestions,
   execs,
@@ -168,6 +289,10 @@ function MessageContent({
   progress?: ConversationProgress;
   deadline?: Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"];
   subagents?: ReadonlyArray<Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>;
+  /** 运行中给单个子代理追加指令；不传时不渲染输入框。 */
+  onSubagentSteer?: (runId: string, text: string) => Promise<void>;
+  /** 运行中单独停止某个子代理；不传时不渲染停止按钮。 */
+  onSubagentCancel?: (runId: string) => Promise<void>;
   onSuggestion?: (text: string) => void;
   /** 命令终端状态：execId → 显示条目；流式期间用实时状态，刷新后从落库输出还原。 */
   execs?: ReadonlyMap<string, ExecDisplay>;
@@ -283,13 +408,13 @@ function MessageContent({
       {streaming && subagents && subagents.length > 0 ? (
         <div className="conversation-subagents">
           {subagents.map((item) => (
-            <div className={`conversation-subagent is-${item.status}`} key={item.id}>
-              <span className="conversation-subagent-role">{item.name}</span>
-              <span className="conversation-subagent-status">{item.status}</span>
-              <span className="conversation-subagent-task">{item.task}</span>
-              {item.result ? <span className="conversation-subagent-result">{item.result}</span> : null}
-              {item.error ? <span className="conversation-subagent-error">{item.error}</span> : null}
-            </div>
+            <SubagentCard
+              item={item}
+              copy={copy}
+              key={item.id}
+              onSteer={onSubagentSteer}
+              onCancel={onSubagentCancel}
+            />
           ))}
         </div>
       ) : null}
@@ -1297,6 +1422,21 @@ export function ConversationsPage({
     }
   }
 
+  /** 子代理干预始终绑定当前活跃轮次；轮次刚结束时服务端返回 409，由卡片提示刷新。 */
+  function subagentApi(runId: string, action: "steer" | "cancel"): string {
+    const turnId = activeTurnId ?? pendingReplyTurns.current.get(selectedConversationId);
+    if (!turnId || !currentConversation) throw new Error(copy.cancelTurnUnavailable);
+    return `/api/ops/conversations/${encodeURIComponent(currentConversation.id)}/turns/${encodeURIComponent(turnId)}/subagents/${encodeURIComponent(runId)}/${action}`;
+  }
+
+  async function steerSubagent(runId: string, text: string) {
+    await sendJson(subagentApi(runId, "steer"), { text }, copy, "POST");
+  }
+
+  async function cancelSubagent(runId: string) {
+    await sendJson(subagentApi(runId, "cancel"), {}, copy, "POST");
+  }
+
   async function changeFollowUp(itemId: string, action: "remove" | "up" | "down") {
     setError("");
     try {
@@ -1451,6 +1591,8 @@ export function ConversationsPage({
         progress={streaming ? progress : undefined}
         deadline={streaming ? deadline : undefined}
         subagents={streaming ? subagents : undefined}
+        onSubagentSteer={steerSubagent}
+        onSubagentCancel={cancelSubagent}
         execs={execs}
         conversationId={selectedConversationId}
         onSuggestion={(text) => applySuggestion(text)}

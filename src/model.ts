@@ -363,6 +363,18 @@ export interface ConversationStreamTool {
   output?: string | null;
 }
 
+/**
+ * 子代理实时活动：工具调用、正文片段或用户补充。
+ * `id` 在同一子代理内稳定，后续事件用同 id 覆盖（如工具从 running 变为 completed）。
+ */
+export interface ConversationSubagentStep {
+  id: string;
+  kind: "tool" | "text" | "steer";
+  text: string;
+  status?: "running" | "completed" | "failed";
+  at: number;
+}
+
 /** 上下文通知：稳定标识加可读文本，瞬态等待提示也走这里。 */
 export type ConversationStreamContext = { id: string; text: string };
 
@@ -602,11 +614,13 @@ export type ConversationStreamEvent =
       subagent: {
         id: string;
         name: string;
-        status: "running" | "completed" | "failed";
+        status: "running" | "completed" | "failed" | "cancelled";
         task: string;
         result?: string;
         error?: string;
         durationMs?: number;
+        /** 最近的有界活动轨迹；同一 id 的后续事件整体覆盖前面的数组。 */
+        steps?: ConversationSubagentStep[];
       };
     }
   /** 无进展截止时间；剩余时间归零前模型仍有活动就安全。 */

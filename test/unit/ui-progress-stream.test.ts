@@ -35,6 +35,23 @@ describe("progress SSE frames", () => {
     expect(events[1]).toMatchObject({ type: "subagent", subagent: { status: "completed" } });
   });
 
+  it("parses subagent activity steps and cancellation", () => {
+    const steps = [
+      { id: "tool-1", kind: "tool", text: "read_file ✓", status: "completed", at: 1 },
+      { id: "steer-1", kind: "steer", text: "also check tests", status: "completed", at: 2 },
+      { id: "bad", kind: "unknown", text: "drop me", at: 3 },
+    ];
+    const { events } = parseSseFrames(`data: ${JSON.stringify({
+      type: "subagent",
+      subagent: { id: "run-2", name: "explore", status: "cancelled", task: "inspect", steps },
+    })}\n\n`);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "subagent",
+      subagent: { status: "cancelled", steps: [steps[0], steps[1]] },
+    });
+  });
+
   it("ignores malformed progress frames", () => {
     const { events } = parseSseFrames(
       `data: ${JSON.stringify({ type: "progress", progress: { id: "p" } })}\n\n`,

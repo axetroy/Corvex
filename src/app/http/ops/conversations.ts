@@ -958,6 +958,58 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     sendJson(reply, 202, { conversationId, turnId, execId, cancelled: true });
   });
 
+  // 给运行中的子代理补充指令：只投给同一轮次的活跃 runId，不新建轮次。
+  app.post("/api/ops/conversations/:id/turns/:turnId/subagents/:runId/steer", async (request, reply) => {
+    const params = request.params as { id: string; turnId: string; runId: string };
+    const conversationId = idParam(params.id);
+    const turnId = idParam(params.turnId);
+    const runId = idParam(params.runId);
+    if (!conversationId || !turnId || !runId) {
+      invalidTurnId(reply);
+      return;
+    }
+    if (!ownedConversation(ctx, request, reply, conversationId)) return;
+    // 确认轮次属于该会话，避免用他人的 runId 跨会话干预子代理。
+    if (!ctx.store.getConversationTurn(conversationId, turnId)) {
+      sendJson(reply, 404, { error: "conversation turn not found" });
+      return;
+    }
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text || text.length > 4_000) {
+      sendJson(reply, 400, { error: "text must be between 1 and 4000 characters" });
+      return;
+    }
+    if (!await ctx.conversations.steerSubagent(turnId, runId, text)) {
+      sendJson(reply, 409, { error: "subagent is not running in this turn" });
+      return;
+    }
+    sendJson(reply, 202, { conversationId, turnId, runId, steered: true });
+  });
+
+  // 单独停止一个子代理；轮次和其余子代理继续运行。
+  app.post("/api/ops/conversations/:id/turns/:turnId/subagents/:runId/cancel", async (request, reply) => {
+    const params = request.params as { id: string; turnId: string; runId: string };
+    const conversationId = idParam(params.id);
+    const turnId = idParam(params.turnId);
+    const runId = idParam(params.runId);
+    if (!conversationId || !turnId || !runId) {
+      invalidTurnId(reply);
+      return;
+    }
+    if (!ownedConversation(ctx, request, reply, conversationId)) return;
+    if (!ctx.store.getConversationTurn(conversationId, turnId)) {
+      sendJson(reply, 404, { error: "conversation turn not found" });
+      return;
+    }
+    if (!ctx.conversations.cancelSubagent(turnId, runId)) {
+      sendJson(reply, 409, { error: "subagent is not running in this turn" });
+      return;
+    }
+    sendJson(reply, 202, { conversationId, turnId, runId, cancelled: true });
+  });
+
   // 取消一轮正在内联执行的对话；已结束的轮次返回 409，由界面提示重新拉取。
   app.post("/api/ops/conversations/:id/turns/:turnId/cancel", async (request, reply) => {
     const params = request.params as { id: string; turnId: string };

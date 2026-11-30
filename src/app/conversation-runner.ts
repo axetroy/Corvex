@@ -3,12 +3,13 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CorvexConfig } from "../config/config.js";
 import { errorMessage } from "../errors.js";
+import { redactSensitiveText } from "../redact.js";
 import { isTimeoutError } from "../agent/timeout.js";
 import { isBudgetExhaustedError } from "../agent/task-budget.js";
 import { applyActiveModel } from "../config/settings.js";
 import { conversationCapabilities, isTransientContextNotice, normalizeConversationTitle } from "../model.js";
 import { fingerprintToolCatalog } from "../agent/extensions/tool-catalog/index.js";
-import type { Conversation, ConversationFollowUp, ConversationProcessEntry, ConversationSkill, ConversationStreamEvent, ConversationTurnContext, ConversationTurnStatus, ResponseLanguage } from "../model.js";
+import type { Conversation, ConversationFollowUp, ConversationProcessEntry, ConversationSkill, ConversationStreamEvent, ConversationSubagentStep, ConversationTurnContext, ConversationTurnStatus, ResponseLanguage } from "../model.js";
 import type { AppStore } from "../store.js";
 import { traceExecutionStep } from "../execution.js";
 import { conversationWorkspaceName, GitManager, type SubmoduleOptions } from "../git/manager.js";
@@ -67,6 +68,16 @@ interface RunningTurn {
   steer: SteerChannel;
 }
 
+/** 可单独干预的子代理：只绑定本轮，停止时不影响整轮或其它子代理。 */
+interface RunningSubagent {
+  turnId: string;
+  name: string;
+  steer: SteerChannel;
+  stop: () => void;
+  /** 把用户补充记入子代理实时活动轨迹。 */
+  note: (text: string) => void;
+}
+
 /**
  * 在 Server 进程内联执行对话轮次：不进入事件队列、不占用事件租约。对话统一为
  * 可读可写，可在用户明确要求时通过 GitLab 写工具发布内容。每次执行都重新校验
@@ -91,6 +102,8 @@ export class ConversationRunner {
   private readonly streamSnapshots = new Map<string, ConversationStreamEvent[]>();
   /** 正在运行的命令：execId（工具调用 ID）→ 所属轮次 + 独立停止回调，用于 UI 单命令停止。 */
   private readonly execStops = new Map<string, { turnId: string; stop: (reason: string) => void }>();
+  /** 正在运行的子代理：runId → 所属轮次与插话/停止句柄，用于 UI 单独 steer 与停止。 */
+  private readonly subagentControls = new Map<string, RunningSubagent>();
   /** 每个对话只允许一个排队消费者，避免并发轮次重复取出同一条补充。 */
   private readonly draining = new Set<string>();
   /** 排队消息连续失败后的指数退避，避免同一失败项被高频重试。 */
@@ -320,6 +333,13 @@ export class ConversationRunner {
       // 只清本轮，避免影响并发运行的其他轮次。
       for (const [execId, entry] of this.execStops) {
         if (entry.turnId === turnId) this.execStops.delete(execId);
+      }
+      // 子代理的独立信号与插话通道同样按轮次清理，避免跨轮复用或内存泄漏。
+      for (const [runId, control] of this.subagentControls) {
+        if (control.turnId !== turnId) continue;
+        control.steer.close();
+        control.stop();
+        this.subagentControls.delete(runId);
       }
       signal.removeEventListener("abort", abort);
       // 会话尚未就绪就被终止时，缓冲的插话没有真正送达模型：降级为持久排队消息，
@@ -949,6 +969,27 @@ export class ConversationRunner {
     return true;
   }
 
+  /**
+   * 把用户补充送进指定子代理。runId 必须属于该轮次且子代理仍在运行，
+   * 否则返回 unavailable，由界面提示刷新而不是把消息静默送进别处。
+   */
+  async steerSubagent(turnId: string, runId: string, text: string): Promise<"steered" | "unavailable"> {
+    const control = this.subagentControls.get(runId);
+    if (!control || control.turnId !== turnId || !this.running.has(turnId)) return "unavailable";
+    const disposition = await control.steer.send(text);
+    if (disposition === "unavailable") return "unavailable";
+    control.note(text);
+    return "steered";
+  }
+
+  /** 停止单个子代理（不取消整轮）；runId 跨轮次或已结束时返回 false。 */
+  cancelSubagent(turnId: string, runId: string): boolean {
+    const control = this.subagentControls.get(runId);
+    if (!control || control.turnId !== turnId || !this.running.has(turnId)) return false;
+    control.stop();
+    return true;
+  }
+
   /** 是否正在执行该轮次，用于界面提示「执行中」。 */
   isRunning(turnId: string): boolean {
     return this.running.has(turnId);
@@ -983,6 +1024,10 @@ export class ConversationRunner {
       const previous = events.at(-1);
       // 同一个 token 流里的连续文本事件只需保留最新一条，避免快照无限增长。
       if (event.type === "text" && previous?.type === "text") {
+        events[events.length - 1] = event;
+      } else if (event.type === "subagent" && previous?.type === "subagent" &&
+        previous.subagent.id === event.subagent.id) {
+        // 同一子代理的活动只保留最新快照；UI 也按 id 合并，重连无需回放每一条增量。
         events[events.length - 1] = event;
       } else if (event.type === "exec" && !event.done && previous?.type === "exec" &&
         previous.execId === event.execId && previous.stream === event.stream && !previous.done) {
@@ -1582,8 +1627,18 @@ export class ConversationRunner {
         this.activeSubagents += 1;
         const startedAt = Date.now();
         const taskPreview = task.slice(0, 200);
+        const steps: ConversationSubagentStep[] = [];
+        /** 最多保留 12 条活动：够看清委派过程，又不会让重连快照无限膨胀。 */
+        const upsertStep = (step: ConversationSubagentStep): void => {
+          const index = steps.findIndex((item) => item.id === step.id);
+          if (index >= 0) steps[index] = step;
+          else {
+            steps.push(step);
+            if (steps.length > 12) steps.shift();
+          }
+        };
         const publishSubagent = (
-          status: "running" | "completed" | "failed",
+          status: "running" | "completed" | "failed" | "cancelled",
           extra: { result?: string; error?: string } = {},
         ): void => {
           this.publishStream(turn.turnId, {
@@ -1594,10 +1649,34 @@ export class ConversationRunner {
               status,
               task: taskPreview,
               durationMs: Date.now() - startedAt,
+              steps: [...steps],
               ...extra,
             },
           });
         };
+        // 子代理自己的信号：用户单独停止时只中断它，不影响父轮与其它子代理。
+        const controller = new AbortController();
+        const abortWithTurn = () => controller.abort();
+        signal.addEventListener("abort", abortWithTurn, { once: true });
+        if (signal.aborted) abortWithTurn();
+        const steer = createSteerChannel();
+        this.subagentControls.set(runId, {
+          turnId: turn.turnId,
+          name: definition.name,
+          steer,
+          stop: () => controller.abort(),
+          note: (text) => {
+            upsertStep({
+              id: `steer-${runId}-${steps.filter((step) => step.kind === "steer").length + 1}`,
+              kind: "steer",
+              text: redactSensitiveText(text).slice(0, 200),
+              status: "completed",
+              at: Date.now(),
+            });
+            publishSubagent("running");
+          },
+        });
+        let lastTextAt = 0;
         publishSubagent("running");
         const run = async (target: Workspace, collectDiff?: () => Promise<string>): Promise<string> => {
           const response = await agent.generate({
@@ -1623,7 +1702,34 @@ export class ConversationRunner {
                   ),
                 }),
             searchHealth: this.searchHealth,
-          }, target.path, signal);
+            // 只把子代理的流桥接到 UI 活动轨迹；不写父轮正文，也不生成父轮工具气泡。
+            steer,
+            onTextDelta: ({ reset, text }) => {
+              if (!text.trim()) return;
+              const now = Date.now();
+              // 文本是累计值，按 500ms 节流，避免高频增量把快照与活动列表撑爆。
+              if (!reset && now - lastTextAt < 500) return;
+              lastTextAt = now;
+              upsertStep({
+                id: `text-${runId}`,
+                kind: "text",
+                text: redactSensitiveText(text).slice(-300),
+                status: "running",
+                at: now,
+              });
+              publishSubagent("running");
+            },
+            onToolDelta: (tool) => {
+              upsertStep({
+                id: `tool-${tool.id}`,
+                kind: "tool",
+                text: `${tool.name}${tool.status === "succeeded" ? " ✓" : ""}`,
+                status: tool.status === "succeeded" ? "completed" : tool.status === "failed" ? "failed" : "running",
+                at: Date.now(),
+              });
+              publishSubagent("running");
+            },
+          }, target.path, controller.signal);
           if (!definition.writable) return response.content;
           const patch = collectDiff ? await collectDiff() : "";
           return `${response.content}\n\n--- unified diff (not applied) ---\n${patch.slice(0, 16_000) || "(no changes)"}`;
@@ -1632,15 +1738,23 @@ export class ConversationRunner {
           // 写入型子代理使用独立 worktree，只产出补丁，父轮审核后手动应用。
           const result = definition.writable
             ? await this.repo.withSubagentWorkspace(
-                turn.projectId, turn.headSha, runId, (isolated, diff) => run(isolated, diff), signal,
+                turn.projectId, turn.headSha, runId, (isolated, diff) => run(isolated, diff), controller.signal,
               )
             : await run(workspace);
           publishSubagent("completed", { result: result.slice(0, 1_500) });
           return result;
         } catch (error) {
-          publishSubagent("failed", { error: errorMessage(error).slice(0, 500) });
+          // 区分用户单独停止与整轮中止：前者给父模型一句明确的说明，避免它误判为执行失败。
+          const stoppedByUser = controller.signal.aborted && !signal.aborted;
+          publishSubagent(controller.signal.aborted ? "cancelled" : "failed", {
+            error: errorMessage(error).slice(0, 500),
+          });
+          if (stoppedByUser) throw new Error("subagent stopped by user", { cause: error });
           throw error;
         } finally {
+          signal.removeEventListener("abort", abortWithTurn);
+          steer.close();
+          this.subagentControls.delete(runId);
           this.activeSubagents -= 1;
         }
       },

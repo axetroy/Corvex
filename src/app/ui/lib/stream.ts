@@ -100,9 +100,25 @@ export function parseSseFrames(buffer: string): {
       const item = event.subagent as Record<string, unknown>;
       if (
         typeof item.id === "string" && typeof item.name === "string" && typeof item.task === "string" &&
-        (item.status === "running" || item.status === "completed" || item.status === "failed")
+        (item.status === "running" || item.status === "completed" || item.status === "failed" || item.status === "cancelled")
       ) {
-        events.push({ type: "subagent", subagent: item as unknown as Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"] });
+        const steps = Array.isArray(item.steps)
+          ? item.steps.filter((step): step is Record<string, unknown> =>
+              Boolean(step) && typeof step === "object" && !Array.isArray(step) &&
+              typeof step.id === "string" && typeof step.text === "string" &&
+              (step.kind === "tool" || step.kind === "text" || step.kind === "steer"))
+          : [];
+        const valid: Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"] = {
+          id: item.id,
+          name: item.name,
+          status: item.status,
+          task: item.task,
+          steps: steps as unknown as Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]["steps"],
+        };
+        if (typeof item.result === "string") valid.result = item.result;
+        if (typeof item.error === "string") valid.error = item.error;
+        if (typeof item.durationMs === "number") valid.durationMs = item.durationMs;
+        events.push({ type: "subagent", subagent: valid });
       }
     } else if (event.type === "tool" && event.tool && typeof event.tool === "object" && !Array.isArray(event.tool)) {
       const tool = event.tool as Record<string, unknown>;
