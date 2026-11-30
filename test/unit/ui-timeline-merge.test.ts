@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { contextSegmentKey, mergeContextNotice } from "../../src/app/ui/lib/conversationTimelineMerge.js";
 
@@ -5,6 +6,17 @@ interface Segment { kind: string; key: string; text: string; count?: number }
 const make = (key: string, text: string): Segment => ({ kind: "context", key, text });
 
 describe("conversation notice merging", () => {
+  it("counts thinking as a process step and hides a zero-step label", () => {
+    const source = readFileSync(
+      new URL("../../src/app/ui/components/ConversationTimeline.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain('if (segment.kind === "thinking") {');
+    expect(source).toContain("String(summary.steps)");
+    expect(source).toContain("{summary.steps > 0 ? (");
+    expect(source).not.toContain("String(summary.tools)");
+  });
+
   it("shares one segment for all microcompact notices", () => {
     expect(contextSegmentKey("microcompact-a,b")).toBe("microcompact");
     expect(contextSegmentKey("context.compact")).toBe("context-context.compact");

@@ -50,17 +50,29 @@ function tidyAssistantText(text: string): string {
   return text.replace(/\n{3,}$/g, "\n\n").trimEnd();
 }
 
-/** 把一段过程里的工具调用压成一行可读摘要。 */
-function summarizeProcess(segments: readonly ProcessSegment[], copy: Copy): { text: string; failed: number; tools: number } {
+/**
+ * 把一段过程压成一行可读摘要。思考也是得出结果的过程之一，和工具调用一起计入步骤总数；
+ * 思考次数单独返回，作为步骤构成的细分展示。
+ */
+function summarizeProcess(
+  segments: readonly ProcessSegment[],
+  copy: Copy,
+): { text: string; failed: number; steps: number; thinking: number } {
   let edited = 0;
   let commands = 0;
   let reads = 0;
   let other = 0;
   let failed = 0;
-  let tools = 0;
+  let steps = 0;
+  let thinking = 0;
   for (const segment of segments) {
+    if (segment.kind === "thinking") {
+      steps += 1;
+      thinking += 1;
+      continue;
+    }
     if (segment.kind !== "tool") continue;
-    tools += 1;
+    steps += 1;
     const name = segment.call.name;
     if (name === "run_command") commands += 1;
     else if (editToolNames.has(name)) edited += 1;
@@ -73,7 +85,7 @@ function summarizeProcess(segments: readonly ProcessSegment[], copy: Copy): { te
   if (commands) parts.push(copy.conversationFlowCommands.replace("{count}", String(commands)));
   if (reads) parts.push(copy.conversationFlowReads.replace("{count}", String(reads)));
   if (other) parts.push(copy.conversationFlowOther.replace("{count}", String(other)));
-  return { text: parts.join(" · "), failed, tools };
+  return { text: parts.join(" · "), failed, steps, thinking };
 }
 
 /** 工具描述很长时按实际字宽均分开头与结尾，中间用省略号；完整文本留在 title。 */
@@ -330,7 +342,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({
           const summary = summarizeProcess(item.segments, copy);
           // 过程默认折叠；运行中只更新按钮上的计数，用户主动展开才看细节。
           const isOpen = expanded[item.key] ?? false;
-          const thinkingCount = item.segments.filter((segment) => segment.kind === "thinking").length;
           return (
             <div className={`conversation-process-group${isOpen ? " is-open" : ""}`} key={item.key}>
               <button
@@ -341,12 +352,14 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               >
                 <span className="conversation-tool-chevron conversation-process-chevron" aria-hidden="true">▸</span>
                 {active ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
-                <span className="conversation-process-toggle-title">
-                  {copy.conversationProcessTemplate.replace("{count}", String(summary.tools))}
-                </span>
-                {thinkingCount > 0 ? (
+                {summary.steps > 0 ? (
+                  <span className="conversation-process-toggle-title">
+                    {copy.conversationProcessTemplate.replace("{count}", String(summary.steps))}
+                  </span>
+                ) : null}
+                {summary.thinking > 0 ? (
                   <span className="conversation-process-toggle-detail">
-                    {copy.conversationFlowThinking.replace("{count}", String(thinkingCount))}
+                    {copy.conversationFlowThinking.replace("{count}", String(summary.thinking))}
                   </span>
                 ) : null}
                 {summary.text ? (
