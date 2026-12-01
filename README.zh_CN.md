@@ -18,7 +18,22 @@ Webhook 驱动的任务事件（审查、聊天、解释、修复、Issue 实现
 
 ## 快速开始
 
-需要 Node.js 26.12.1 及 pnpm 12.4.1。从源码运行：
+需要 Node.js 26.12.1。
+
+从 npm 安装（全局）：
+
+```sh
+npm install -g @axetroy/corvex
+corvex server
+```
+
+或免安装直接运行：
+
+```sh
+npx @axetroy/corvex server
+```
+
+从源码构建（pnpm 12.4.1）：
 
 ```sh
 pnpm install --frozen-lockfile
@@ -42,6 +57,10 @@ pnpm run build
 ```
 
 Corvex 的所有 GitLab API 与 Git 网络操作都使用当前登录用户的 OAuth 令牌，没有共享的读/写令牌；GitLab 写操作仍需要用户明确要求。不可信代码不会被执行。
+
+## 开源许可
+
+Corvex 采用 [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）。
 
 ## 致谢
 

@@ -18,7 +18,20 @@ See the [getting started guide](https://axetroy.github.io/Corvex/guide), [config
 
 ## Quick start
 
-Requires Node.js 26.12.1 and pnpm 12.4.1. From a source checkout:
+Install from npm (requires Node.js 26.12.1):
+
+```sh
+npm install -g @axetroy/corvex
+corvex server
+```
+
+Or run without installing:
+
+```sh
+npx @axetroy/corvex server
+```
+
+To build from a source checkout (pnpm 12.4.1):
 
 ```sh
 pnpm install --frozen-lockfile
@@ -42,6 +55,10 @@ pnpm run build
 ```
 
 Corvex performs every GitLab API and Git network operation with the signed-in user's OAuth token; it has no shared read/write PAT. GitLab write tools still require explicit user intent. No untrusted-code executor is included.
+
+## License
+
+Corvex is licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
 
 ## Acknowledgements
 
