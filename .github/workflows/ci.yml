@@ -60,6 +60,30 @@ jobs:
       - name: Build
         run: pnpm run build
 
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # 私有 registry（npmmirror）没有 audit endpoint，显式走公共 npmjs。
+      # 目前存在上游传递依赖（cross-spawn / vite 等）的 high/critical 公告，
+      # 设为非阻断的信息性审计：在 Actions 里可见，但不误伤 CI；待上游修复后再改阻断。
+      - name: Audit dependencies (public registry)
+        continue-on-error: true
+        run: pnpm audit --registry=https://registry.npmjs.org --audit-level=high
+
   docker-publish:
     name: Publish image to GHCR
     runs-on: ubuntu-latest
