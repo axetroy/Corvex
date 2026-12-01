@@ -60,6 +60,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # changesets/action 的 publish 只在本地创建 v* tag，不会推送到远端；
+      # 容器镜像与 GitHub release 以 v* tag 为触发条件，这里显式推送。
+      - name: Push release tags
+        if: steps.changesets.outputs.published == 'true'
+        run: git push --tags origin
+
   container:
     name: Publish container and source release
     runs-on: ubuntu-latest
