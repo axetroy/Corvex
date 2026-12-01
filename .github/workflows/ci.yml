@@ -114,6 +114,21 @@ jobs:
           tags: ${{ steps.metadata-exec.outputs.tags }}
           labels: ${{ steps.metadata-exec.outputs.labels }}
 
+      # GHCR 每次 push 多架构镜像都会留下一个无标签的 digest 版本，长期累积成大量 sha。
+      # 发布后删除无标签版本，只保留 main / 版本号 / latest 所在的版本。
+      - name: Prune untagged image versions
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for pkg in corvex corvex-exec; do
+            gh api --paginate "user/packages/container/$pkg/versions?package_type=container" \
+              --jq '.[] | select((.metadata.container.tags | length) == 0) | .id' 2>/dev/null \
+              | while read -r id; do
+                [ -n "$id" ] && gh api -X DELETE "user/packages/container/$pkg/versions/$id" 2>/dev/null || true
+              done
+          done
+
   docker-smoke:
     name: Docker server smoke
     runs-on: ubuntu-latest
