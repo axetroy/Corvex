@@ -47,6 +47,9 @@ function contentSecurityPolicy(nonce?: string): string {
     "script-src 'self'",
     `style-src ${styleSource}`,
     `style-src-elem ${styleSource}`,
+    // React 大量使用内联 style 属性（进度条宽度、图表定位等），CSP nonce 无法覆盖
+    // 属性样式，因此 style-src-attr 必须允许 unsafe-inline；脚本仍严格 'self' 无
+    // unsafe-inline，XSS 面主要在脚本，属性样式仅用于布局，风险可接受。
     "style-src-attr 'unsafe-inline'",
     "img-src 'self' data:",
     "connect-src 'self'",

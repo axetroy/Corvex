@@ -30,7 +30,7 @@ describe("skill source archives", () => {
   it("refuses a GitLab archive redirect that leaves the configured origin", async () => {
     const dependencies = {
       resolve: vi.fn(async () => [{ address: "93.184.216.34", family: 4 as const }]),
-      request: vi.fn(async (url: URL) => ({
+      request: vi.fn(async () => ({
         status: 302,
         location: "https://evil.example.com/steal",
         body: Buffer.alloc(0),

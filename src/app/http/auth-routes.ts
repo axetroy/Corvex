@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { currentUser } from "../auth/context.js";
 import { UserDisabledError, type GitLabOAuthService } from "../auth/service.js";
@@ -42,7 +42,9 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
       "set-cookie",
       `${oauthStateCookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${ctx.secureCookie ? "; Secure" : ""}`,
     );
-    if (!state || !expected || state !== expected) {
+    const stateOk = state && expected && state.length === expected.length &&
+      timingSafeEqual(Buffer.from(state), Buffer.from(expected));
+    if (!stateOk) {
       sendText(reply, 400, "invalid OAuth state\n");
       return;
     }

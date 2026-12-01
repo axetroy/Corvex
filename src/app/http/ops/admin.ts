@@ -176,6 +176,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: OpsContext): void
         sendBinary(reply, exported.body, "text/markdown; charset=utf-8", {
           "content-disposition": `attachment; filename="${exported.filename}"`,
           "x-corvex-export-truncated": String(exported.truncated),
+          // 导出包含完整会话原文，禁止任何缓存，避免落盘到共享缓存。
+          "cache-control": "no-store",
         });
       });
 

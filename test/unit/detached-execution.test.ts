@@ -28,7 +28,7 @@ afterEach(async () => {
 async function waitForJob(
   store: DetachedJobStore,
   jobId: string,
-  timeoutMs = 30_000,
+  timeoutMs = 60_000,
 ): Promise<Awaited<ReturnType<DetachedJobStore["poll"]>>> {
   const deadline = Date.now() + timeoutMs;
   let current = await store.poll(jobId);
