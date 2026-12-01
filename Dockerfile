@@ -11,7 +11,7 @@ RUN pnpm run build && pnpm prune --prod
 FROM node:26.12.1-alpine
 
 RUN apk add --no-cache ca-certificates git \
-    && mkdir -p /data/corvex/state \
+    && mkdir -p /data/corvex/state /app \
     && chown -R node:node /data/corvex /app
 WORKDIR /app
 COPY --from=builder --chown=node:node /app/dist ./dist
