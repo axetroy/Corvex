@@ -20,7 +20,6 @@ import {
   isConversationMode,
   isConversationTurnStatus,
   isModelTaskType,
-  normalizeConversationTitle,
   type Conversation,
   type ConversationFeedback,
   type ConversationFeedbackFilter,
@@ -62,7 +61,6 @@ import {
   type ThinkingLevel,
   type ConversationPlan,
   type PlanStepStatus,
-  type ResponseLanguage,
   type ModelProvider,
   type ModelProviderDetails,
   type ModelProviderInput,
@@ -176,15 +174,6 @@ function numberColumn(row: Record<string, unknown>, name: string): number {
     throw new Error(`SQLite column "${name}" is not a safe integer`);
   }
   return value;
-}
-
-/** 从 Base URL 推导供应商标识，用于迁移旧配置或分类时给供应商起名。 */
-function providerName(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return baseUrl;
-  }
 }
 
 /** 轨迹归属的轮次 ID；校验为空或超长时抛错。 */
@@ -539,7 +528,7 @@ export class AppStore {
     });
     db.exec("PRAGMA journal_mode = WAL");
     const store = new AppStore(path, db);
-    store.migrate();
+    store.ensureSchema();
     return store;
   }
 
@@ -655,32 +644,6 @@ export class AppStore {
       "SELECT entries FROM conversation_sessions WHERE conversation_id=?",
     ).get(conversationId) as { entries: string } | undefined;
     return row?.entries;
-  }
-
-  /** 旧库补上会话条目对应的基线 SHA 列。 */
-  private migrateConversationSessionHeadSha(): void {
-    const columns = this.db.prepare("PRAGMA table_info(conversation_sessions)").all() as Array<{ name: string }>;
-    if (!columns.some((column) => column.name === "head_sha")) {
-      this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN head_sha TEXT");
-    }
-  }
-
-  /** 旧库补上任务级续跑状态列。 */
-  private migrateConversationGoalContinuation(): void {
-    const columns = this.db.prepare("PRAGMA table_info(conversation_goals)").all() as Array<{ name: string }>;
-    const existing = new Set(columns.map((column) => column.name));
-    if (!existing.has("continuation_rounds")) {
-      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_rounds INTEGER NOT NULL DEFAULT 0");
-    }
-    if (!existing.has("continuation_tokens")) {
-      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_tokens INTEGER NOT NULL DEFAULT 0");
-    }
-    if (!existing.has("continuation_status")) {
-      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_status TEXT NOT NULL DEFAULT 'active'");
-    }
-    if (!existing.has("continuation_reason")) {
-      this.db.exec("ALTER TABLE conversation_goals ADD COLUMN continuation_reason TEXT NOT NULL DEFAULT ''");
-    }
   }
 
   /** upsert 会话的 Pi 会话条目；记录写入时的基线 SHA，供下次恢复判断陈旧。 */
@@ -3812,62 +3775,6 @@ export class AppStore {
     return provider && model ? { provider, model } : this.getActiveModel();
   }
 
-  /**
-   * 升级兼容：把旧版写在运行时设置里的模型连接参数迁移为供应商 + 模型，
-   * 避免升级后已保存的 Base URL 与 API Key 失效。Server 启动时调用，
-   * 用写事务把「检查 + 插入」锁在一起，先到者生效，后者直接跳过。
-   */
-  migrateLegacyModelSettings(
-    fallback: { contextWindow: number; maxOutputTokens: number },
-    actorId: number,
-  ): ActiveModel | undefined {
-    return this.transaction(() => {
-      const existing = this.db.prepare("SELECT COUNT(*) AS count FROM provider_models").get() as { count: number };
-      if (existing.count > 0) return undefined;
-      const rows = this.db
-        .prepare(
-          "SELECT key,value FROM runtime_settings WHERE key IN ('model','model_base_url','model_api_key','context_window','max_output_tokens')",
-        )
-        .all() as { key: string; value: string }[];
-      const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
-      const name = values.model?.trim() ?? "";
-      const baseUrl = values.model_base_url?.trim() ?? "";
-      if (!name || !baseUrl) return undefined;
-      const positive = (value: string | undefined, fallbackValue: number) => {
-        const parsed = Number(value);
-        return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallbackValue;
-      };
-      const now = new Date().toISOString();
-      const providerId = randomUUID();
-      const modelId = randomUUID();
-      this.db
-        .prepare("INSERT INTO model_providers (id,name,base_url,api_key,created_at,updated_at) VALUES (?,?,?,?,?,?)")
-        .run(providerId, providerName(baseUrl), baseUrl, values.model_api_key ?? "", now, now);
-      this.db
-        .prepare(
-          `INSERT INTO provider_models (id,provider_id,name,context_window,max_output_tokens,active,created_at,updated_at)
-           VALUES (?,?,?,?,?,1,?,?)`,
-        )
-        .run(
-          modelId,
-          providerId,
-          name,
-          positive(values.context_window, fallback.contextWindow),
-          positive(values.max_output_tokens, fallback.maxOutputTokens),
-          now,
-          now,
-        );
-      // 迁移后清掉旧键：模型目录成为唯一来源，避免两处配置互相矛盾。
-      this.db
-        .prepare(
-          "DELETE FROM runtime_settings WHERE key IN ('model','model_base_url','model_api_key','context_window','max_output_tokens')",
-        )
-        .run();
-      this.insertAudit(actorId, "model_provider", providerId, "migrated", now);
-      return this.getActiveModel();
-    }, true);
-  }
-
   /** 删除或停用模型后保证仍有一个使用中的模型；没有任何模型时保持为空。 */
   private promoteFirstProviderModel(): void {
     const active = this.db.prepare("SELECT id FROM provider_models WHERE active=1 LIMIT 1").get();
@@ -3875,59 +3782,6 @@ export class AppStore {
     this.db.prepare(
       "UPDATE provider_models SET active=1,updated_at=? WHERE id=(SELECT id FROM provider_models ORDER BY created_at,id LIMIT 1)",
     ).run(new Date().toISOString());
-  }
-
-  /** 旧版 `model_profiles` 表（供应商与模型混在一起）拆分为供应商与模型两张表。 */
-  private migrateLegacyModelProfiles(): void {
-    const tables = new Set(
-      (this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[])
-        .map((row) => row.name),
-    );
-    if (!tables.has("model_profiles")) return;
-    this.transaction(() => {
-      const total = (this.db.prepare("SELECT COUNT(*) AS count FROM provider_models").get() as { count: number }).count;
-      if (total === 0) {
-        const rows = this.db.prepare("SELECT * FROM model_profiles ORDER BY created_at,id").all() as Record<string, unknown>[];
-        const providers = new Map<string, { id: string; name: string; baseUrl: string; apiKey: string; createdAt: string; updatedAt: string }>();
-        for (const row of rows) {
-          const baseUrl = stringColumn(row, "base_url");
-          const apiKey = stringColumn(row, "api_key");
-          const key = `${baseUrl}\u0000${apiKey}`;
-          let provider = providers.get(key);
-          if (!provider) {
-            provider = {
-              id: randomUUID(),
-              name: providerName(baseUrl),
-              baseUrl,
-              apiKey,
-              createdAt: stringColumn(row, "created_at"),
-              updatedAt: stringColumn(row, "updated_at"),
-            };
-            providers.set(key, provider);
-            this.db
-              .prepare("INSERT INTO model_providers (id,name,base_url,api_key,created_at,updated_at) VALUES (?,?,?,?,?,?)")
-              .run(provider.id, provider.name, provider.baseUrl, provider.apiKey, provider.createdAt, provider.updatedAt);
-          }
-          this.db
-            .prepare(
-              `INSERT INTO provider_models (id,provider_id,name,context_window,max_output_tokens,active,created_at,updated_at)
-               VALUES (?,?,?,?,?,?,?,?)`,
-            )
-            .run(
-              randomUUID(),
-              provider.id,
-              stringColumn(row, "name"),
-              numberColumn(row, "context_window"),
-              numberColumn(row, "max_output_tokens"),
-              numberColumn(row, "active") === 1 ? 1 : 0,
-              stringColumn(row, "created_at"),
-              stringColumn(row, "updated_at"),
-            );
-        }
-        this.promoteFirstProviderModel();
-      }
-      this.db.exec("DROP TABLE model_profiles");
-    }, true);
   }
 
   private readModelProvider(row: Record<string, unknown>): ModelProvider {
@@ -4057,65 +3911,8 @@ export class AppStore {
     }
   }
 
-  /** 旧库把对话轨迹存在 `event_trace`（或更早的 `job_trace`），迁移到独立的对话轨迹表。 */
-  private migrateLegacyTraceTable(): void {
-    const legacy = (this.db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('event_trace','job_trace') LIMIT 1")
-      .get() as { name: string } | undefined)?.name;
-    if (!legacy) return;
-    const sourceColumns = new Set(
-      (this.db.prepare(`PRAGMA table_info(${legacy})`).all() as { name: string }[]).map((column) => column.name),
-    );
-    const targetColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_trace)").all() as { name: string }[]).map((column) => column.name),
-    );
-    const shared = [...sourceColumns].filter((name) => targetColumns.has(name));
-    if (shared.includes("turn_id")) {
-      const names = shared.join(",");
-      this.db.exec(
-        `INSERT INTO conversation_trace (${names}) SELECT ${names} FROM ${legacy} WHERE turn_id IS NOT NULL`,
-      );
-    }
-    this.db.exec(`DROP TABLE ${legacy}`);
-  }
-
-  /** 旧版反馈表带会话外键，无法保存不绑定会话的反馈；一次性重建为无外键表。 */
-  private migrateFeedbackTable(): void {
-    const marker = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:unbound-feedback'")
-      .get() as { value: string } | undefined;
-    if (marker) return;
-    const foreignKeys = this.db.prepare("PRAGMA foreign_key_list(conversation_feedback)").all() as Array<{
-      table: string;
-      from: string;
-    }>;
-    if (foreignKeys.some((key) => key.table === "conversations" && key.from === "conversation_id")) {
-      this.db.exec(`
-        DROP INDEX IF EXISTS conversation_feedback_order_idx;
-        DROP INDEX IF EXISTS conversation_feedback_status_idx;
-        CREATE TABLE conversation_feedback_rebuilt (
-          id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL DEFAULT '',
-          turn_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '',
-          content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT NOT NULL DEFAULT '',
-          created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-        );
-        INSERT INTO conversation_feedback_rebuilt
-          (id,conversation_id,turn_id,user_id,username,content,status,note,created_at,updated_at)
-          SELECT id,conversation_id,turn_id,user_id,username,content,status,note,created_at,updated_at FROM conversation_feedback;
-        DROP TABLE conversation_feedback;
-        ALTER TABLE conversation_feedback_rebuilt RENAME TO conversation_feedback;
-        CREATE INDEX conversation_feedback_order_idx ON conversation_feedback(created_at DESC,id DESC);
-        CREATE INDEX conversation_feedback_status_idx ON conversation_feedback(status,created_at DESC,id DESC);
-      `);
-    }
-    const now = new Date().toISOString();
-    this.db
-      .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-      .run("schema:unbound-feedback", now, now, "migration");
-  }
-
-  private migrate(): void {
-    this.migrateLegacyConversationSchema();
+  /** 建表：全新安装的唯一 schema 来源；不再包含任何旧数据迁移。 */
+  private ensureSchema(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, gitlab_user_id INTEGER NOT NULL UNIQUE,
@@ -4123,6 +3920,8 @@ export class AppStore {
         access_token TEXT NOT NULL DEFAULT '', refresh_token TEXT NOT NULL DEFAULT '',
         token_expires_at INTEGER NOT NULL DEFAULT 0, is_admin INTEGER NOT NULL DEFAULT 0,
         disabled INTEGER NOT NULL DEFAULT 0, last_login_at TEXT NOT NULL DEFAULT '',
+        locale_mode TEXT NOT NULL DEFAULT 'system', theme_mode TEXT NOT NULL DEFAULT 'system',
+        sticky_question INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS user_sessions (
@@ -4162,7 +3961,8 @@ export class AppStore {
       CREATE TABLE IF NOT EXISTS conversation_messages (
         id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
         role TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'message', content TEXT NOT NULL, status TEXT NOT NULL, turn_id TEXT,
-        head_sha TEXT NOT NULL, upload_snapshot TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        head_sha TEXT NOT NULL, upload_snapshot TEXT NOT NULL DEFAULT '[]',
+        suggestions TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS conversation_messages_order_idx ON conversation_messages(conversation_id,created_at,id);
       CREATE TABLE IF NOT EXISTS conversation_followups (
@@ -4273,8 +4073,8 @@ export class AppStore {
         attempt INTEGER NOT NULL, round INTEGER, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
         started_at TEXT NOT NULL, finished_at TEXT, duration_ms INTEGER, model TEXT,
         input_tokens INTEGER, output_tokens INTEGER, trace_input TEXT, trace_output TEXT, trace_schema TEXT,
-        raw_content TEXT, error_detail TEXT, request_started_at TEXT, response_headers_ms INTEGER,
-        sub_agent_run_id TEXT
+        raw_content TEXT, error_detail TEXT, first_token_ms INTEGER, generation_duration_ms INTEGER,
+        request_started_at TEXT, response_headers_ms INTEGER, sub_agent_run_id TEXT
       );
       CREATE TABLE IF NOT EXISTS execution_steps (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4338,437 +4138,15 @@ export class AppStore {
         head_sha TEXT
       );
     `);
-    // 旧版「模型列表」把供应商与模型混在一张表，升级时拆成供应商 + 模型。
-    this.migrateConversationSessionHeadSha();
-    this.migrateConversationGoalContinuation();
-    this.migrateLegacyModelProfiles();
-    this.migrateLegacyTraceTable();
-    this.migrateFeedbackTable();
-    const traceColumns = this.db.prepare("PRAGMA table_info(conversation_trace)").all() as { name: string }[];
-    const existingTraceColumns = new Set(traceColumns.map((column) => column.name));
-    const traceAdditions: Record<string, string> = {
-      round: "INTEGER",
-      trace_input: "TEXT",
-      trace_output: "TEXT",
-      trace_schema: "TEXT",
-      raw_content: "TEXT",
-      error_detail: "TEXT",
-      first_token_ms: "INTEGER",
-      generation_duration_ms: "INTEGER",
-      request_started_at: "TEXT",
-      response_headers_ms: "INTEGER",
-      turn_id: "TEXT",
-      sub_agent_run_id: "TEXT",
-    };
-    for (const [name, definition] of Object.entries(traceAdditions)) {
-      if (!existingTraceColumns.has(name)) this.db.exec(`ALTER TABLE conversation_trace ADD COLUMN ${name} ${definition}`);
-    }
-    this.db.exec("CREATE INDEX IF NOT EXISTS conversation_trace_subagent_idx ON conversation_trace(sub_agent_run_id)");
-    const subagentRunColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_subagent_runs)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!subagentRunColumns.has("notified")) {
-      this.db.exec("ALTER TABLE conversation_subagent_runs ADD COLUMN notified INTEGER NOT NULL DEFAULT 0");
-    }
-    const stepColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(execution_steps)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!stepColumns.has("turn_id")) this.db.exec("ALTER TABLE execution_steps ADD COLUMN turn_id TEXT");
-    // 会话记录工具集指纹，代码升级导致工具变化时触发 session 重建。
-    const sessionColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_sessions)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!sessionColumns.has("tool_fingerprint")) this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN tool_fingerprint TEXT");
-    if (!sessionColumns.has("tool_names")) this.db.exec("ALTER TABLE conversation_sessions ADD COLUMN tool_names TEXT");
-    // ACP 压缩状态绑定模型与窗口；配置变化时按指纹失效，避免复用错误的 ref 与阈值。
-    const acpStateColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_acp_state)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (acpStateColumns.size > 0) {
-      if (!acpStateColumns.has("model")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN model TEXT NOT NULL DEFAULT ''");
-      if (!acpStateColumns.has("context_window")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0");
-      if (!acpStateColumns.has("report")) this.db.exec("ALTER TABLE conversation_acp_state ADD COLUMN report TEXT NOT NULL DEFAULT ''");
-    }
-    // 运行时设置记录修改者，便于回答「谁把窗口改小了」；旧库留空。
-    const runtimeColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(runtime_settings)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!runtimeColumns.has("updated_by")) {
-      this.db.exec("ALTER TABLE runtime_settings ADD COLUMN updated_by TEXT NOT NULL DEFAULT ''");
-    }
-    const userColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!userColumns.has("is_admin")) this.db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
-    // 被禁用用户：旧库默认全部启用，禁用时同时清空令牌与会话（见 setUserDisabled）。
-    if (!userColumns.has("disabled")) this.db.exec("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0");
-    // 最近一次成功登录时间；旧库留空，界面显示“未登录过”。
-    if (!userColumns.has("last_login_at")) this.db.exec("ALTER TABLE users ADD COLUMN last_login_at TEXT NOT NULL DEFAULT ''");
-    // 用户偏好存服务端：换设备或换浏览器登录后仍沿用同样的语言与主题。
-    if (!userColumns.has("locale_mode")) this.db.exec("ALTER TABLE users ADD COLUMN locale_mode TEXT NOT NULL DEFAULT 'system'");
-    if (!userColumns.has("theme_mode")) this.db.exec("ALTER TABLE users ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'");
-    if (!userColumns.has("sticky_question")) this.db.exec("ALTER TABLE users ADD COLUMN sticky_question INTEGER NOT NULL DEFAULT 1");
-    // 供应商可属于某个用户；空 owner 表示系统级，迁移时把已有供应商都归为系统级。
-    const providerColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(model_providers)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!providerColumns.has("owner_user_id")) {
-      this.db.exec("ALTER TABLE model_providers ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT ''");
-    }
+    // 清理过期会话（日常维护，非迁移）。
+    this.db.prepare("DELETE FROM user_sessions WHERE expires_at <= ?").run(Date.now());
+    // 保证至少有一个管理员：首个用户自动成为管理员。
     const adminCount = (this.db.prepare("SELECT COUNT(*) AS count FROM users WHERE is_admin=1").get() as { count: number }).count;
     if (adminCount === 0) {
       const firstUser = this.db.prepare("SELECT id FROM users ORDER BY created_at,id LIMIT 1").get() as { id: string } | undefined;
       if (firstUser) this.db.prepare("UPDATE users SET is_admin=1 WHERE id=?").run(firstUser.id);
     }
-    // 对话轮次落库完整过程（思考、中间回复、工具调用），旧库留空由界面回退到工具摘要。
-    const turnColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_turns)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!turnColumns.has("process")) this.db.exec("ALTER TABLE conversation_turns ADD COLUMN process TEXT NOT NULL DEFAULT ''");
-    // 落库回复使用的模型名，供控制台在复制按钮旁展示；旧库补齐这一列。
-    if (!turnColumns.has("model")) this.db.exec("ALTER TABLE conversation_turns ADD COLUMN model TEXT NOT NULL DEFAULT ''");
-    // 本轮绑定的上传附件 ID（JSON 数组）；旧库留空表示没有附件。
-    if (!turnColumns.has("upload_ids")) this.db.exec("ALTER TABLE conversation_turns ADD COLUMN upload_ids TEXT NOT NULL DEFAULT '[]'");
-    if (!turnColumns.has("cache_read_tokens")) this.db.exec("ALTER TABLE conversation_turns ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0");
-    if (!turnColumns.has("cache_write_tokens")) this.db.exec("ALTER TABLE conversation_turns ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0");
-    // 回复末尾的下一步建议，作为 JSON 数组落库；旧库留空由界面隐藏。
-    const freshMessageColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_messages)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!freshMessageColumns.has("suggestions")) {
-      this.db.exec("ALTER TABLE conversation_messages ADD COLUMN suggestions TEXT NOT NULL DEFAULT '[]'");
-    }
-    // 插话与用户消息分开标记，旧库默认都是普通消息。
-    if (!freshMessageColumns.has("kind")) {
-      this.db.exec("ALTER TABLE conversation_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'");
-      // 回填历史插话：用户消息时间严格落在某个已开始轮次的起止时间之间，
-      // 而发起新轮次的用户消息与轮次 created_at 相同，不会被误判。
-      this.db.exec(`
-        UPDATE conversation_messages
-        SET kind = 'interjection',
-            turn_id = (
-              SELECT t.id FROM conversation_turns t
-              WHERE t.conversation_id = conversation_messages.conversation_id
-                AND t.role = 'assistant'
-                AND t.created_at < conversation_messages.created_at
-                AND conversation_messages.created_at <= t.updated_at
-              ORDER BY t.created_at DESC LIMIT 1
-            )
-        WHERE role = 'user' AND (turn_id IS NULL OR turn_id = '')
-          AND EXISTS (
-            SELECT 1 FROM conversation_turns t
-            WHERE t.conversation_id = conversation_messages.conversation_id
-              AND t.role = 'assistant'
-              AND t.created_at < conversation_messages.created_at
-              AND conversation_messages.created_at <= t.updated_at
-          )
-      `);
-      // 同步补一条过程条目，刷新后插话仍显示在所属轮次里，而不是顶层用户气泡。
-      const legacyInterjections = this.db.prepare(
-        "SELECT turn_id,content FROM conversation_messages WHERE kind='interjection' AND turn_id IS NOT NULL",
-      ).all() as { turn_id: string; content: string }[];
-      for (const item of legacyInterjections) {
-        const turn = this.db.prepare("SELECT process FROM conversation_turns WHERE id=?").get(item.turn_id) as
-          | { process: string }
-          | undefined;
-        let entries: ConversationProcessEntry[];
-        try {
-          entries = turn?.process ? readConversationProcess(turn.process) : [];
-        } catch {
-          entries = [];
-        }
-        if (entries.some((entry) => entry.kind === "interjection" && entry.text === item.content)) continue;
-        entries.push({ kind: "interjection", text: item.content });
-        this.db.prepare("UPDATE conversation_turns SET process=? WHERE id=?")
-          .run(JSON.stringify(sanitizeConversationProcess(entries)), item.turn_id);
-      }
-    }
-    // 对话现在只绑定仓库分支，移除旧版本按 Issue/MR 区分目标时留下的列。
-    const conversationColumns = this.db.prepare("PRAGMA table_info(conversations)").all() as { name: string }[];
-    const legacyConversationColumns = new Set(conversationColumns.map((column) => column.name));
-    for (const name of ["target_type", "target_iid", "target_title"]) {
-      if (legacyConversationColumns.has(name)) this.db.exec(`ALTER TABLE conversations DROP COLUMN ${name}`);
-    }
-    // 旧版本误把 model 列加到了 conversations；模型名记录在 conversation_turns 上。
-    if (legacyConversationColumns.has("model")) this.db.exec("ALTER TABLE conversations DROP COLUMN model");
-    // 跨轮滚动摘要：记录被裁剪历史压缩出的摘要，以及摘要覆盖到的消息边界。
-    for (const [name, definition] of Object.entries({
-      summary: "TEXT NOT NULL DEFAULT ''",
-      summary_message_id: "TEXT NOT NULL DEFAULT ''",
-      // 对话模式：统一为可读可写，旧库补齐时直接落在 gitlab 模式。
-      mode: "TEXT NOT NULL DEFAULT 'gitlab'",
-      // 同步基线：旧库由下面的回填逻辑从最近一轮的 head_sha 补齐。
-      base_sha: "TEXT NOT NULL DEFAULT ''",
-      base_branch: "TEXT NOT NULL DEFAULT ''",
-      // 模型生成的标题：旧库留空，首次生成后写入。
-      title: "TEXT NOT NULL DEFAULT ''",
-      // 归档标记：旧库默认未归档。
-      archived: "INTEGER NOT NULL DEFAULT 0",
-      // 会话归属的 GitLab 用户；空值代表旧数据，迁移时会被清理。
-      owner_user_id: "TEXT NOT NULL DEFAULT ''",
-    })) {
-      if (!legacyConversationColumns.has(name)) {
-        this.db.exec(`ALTER TABLE conversations ADD COLUMN ${name} ${definition}`);
-      }
-    }
-    // 用户级会话是全新的数据模型：旧会话没有归属用户，按约定整体丢弃一次。
-    const ownerMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:user-owned-conversations'")
-      .get() as { value: string } | undefined;
-    if (!ownerMigration) {
-      // 该迁移早于上下文快照表；即使旧库里意外存在也一并清掉，避免孤儿行。
-      this.db.exec("DELETE FROM conversation_context_snapshots");
-      this.db.exec("DELETE FROM conversations");
-      const now = new Date().toISOString();
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:user-owned-conversations", now, now, "migration");
-      // 旧的控制台 Basic 凭据不再使用。
-      this.db.exec("DELETE FROM runtime_settings WHERE key IN ('operations_username','operations_password')");
-    }
-    // 旧压缩引擎的设置键已彻底移除，清掉数据库中残留的覆盖值。
-    const legacyContextSettingsMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:drop-legacy-context-settings'")
-      .get() as { value: string } | undefined;
-    if (!legacyContextSettingsMigration) {
-      this.db.exec(
-        "DELETE FROM runtime_settings WHERE key IN ('context_engine','compaction_trigger_percent','compaction_dynamic_threshold')",
-      );
-      const now = new Date().toISOString();
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:drop-legacy-context-settings", now, now, "migration");
-    }
-    // 自适应阈值已移除，旧的增长样本表不再被读写；一次性删掉遗留数据。
-    const samplesTableMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:drop-compaction-samples'")
-      .get() as { value: string } | undefined;
-    if (!samplesTableMigration) {
-      this.db.exec("DROP TABLE IF EXISTS conversation_compaction_samples");
-      const now = new Date().toISOString();
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:drop-compaction-samples", now, now, "migration");
-    }
-    // 同步基线：旧库没有该列，按最近一轮的轮次快照回填；新建会话在首轮开始时补齐。
-    const baseShaMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:conversation-base-sha'")
-      .get() as { value: string } | undefined;
-    if (!baseShaMigration) {
-      this.db.exec(
-        "UPDATE conversations SET base_sha = COALESCE((SELECT head_sha FROM conversation_turns WHERE conversation_id=conversations.id AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1), '') WHERE base_sha='';" +
-        "UPDATE conversations SET base_branch = target_branch WHERE base_branch=''",
-      );
-      const now = new Date().toISOString();
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:conversation-base-sha", now, now, "migration");
-    }
-    // 对话不再区分只读/可写：把所有旧模式统一迁移到可读可写的 gitlab 模式。
-    const modeMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:read-write-conversations'")
-      .get() as { value: string } | undefined;
-    if (!modeMigration) {
-      this.db.exec("UPDATE conversations SET mode='gitlab' WHERE mode <> 'gitlab'");
-      const now = new Date().toISOString();
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:read-write-conversations", now, now, "migration");
-    }
-    // GitLab 读/写 PAT 已移除：清掉数据库里可能残留的长期密钥。
-    const gitlabTokenMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:no-shared-gitlab-tokens'")
-      .get() as { value: string } | undefined;
-    if (!gitlabTokenMigration) {
-      this.db.exec("DELETE FROM runtime_settings WHERE key IN ('gitlab_read_token','gitlab_token')");
-      const now = new Date().toISOString();
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:no-shared-gitlab-tokens", now, now, "migration");
-    }
-    // 旧库模型表没有视觉能力列；默认关闭，升级后由管理员在模型管理里开启。
-    const providerModelColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(provider_models)").all() as { name: string }[]).map((column) => column.name),
-    );
-    if (!providerModelColumns.has("supports_vision")) {
-      this.db.exec("ALTER TABLE provider_models ADD COLUMN supports_vision INTEGER NOT NULL DEFAULT 0");
-    }
-    // 用户消息需要记住随消息上传的附件，旧库补列为空数组。
-    const messageColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_messages)").all() as { name: string }[]).map((column) => column.name),
-    );
-    const messageSnapshotMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:message-attachment-snapshot'")
-      .get() as { value: string } | undefined;
-    if (!messageSnapshotMigration) {
-      if (!messageColumns.has("upload_snapshot")) {
-        this.db.exec("ALTER TABLE conversation_messages ADD COLUMN upload_snapshot TEXT NOT NULL DEFAULT '[]'");
-      }
-      // 旧轮次把附件 ID 存在 turn.upload_ids，按它回填消息快照，历史对话也能显示附件。
-      const turns = this.db.prepare(
-        "SELECT user_message_id,upload_ids FROM conversation_turns WHERE user_message_id<>'' AND upload_ids<>'[]'",
-      ).all() as { user_message_id: string; upload_ids: string }[];
-      const update = this.db.prepare("UPDATE conversation_messages SET upload_snapshot=? WHERE id=? AND upload_snapshot='[]'");
-      for (const turn of turns) {
-        let ids: unknown;
-        try { ids = JSON.parse(turn.upload_ids); } catch { continue; }
-        if (!Array.isArray(ids)) continue;
-        const snapshot = ids.flatMap((id) => {
-          if (typeof id !== "string") return [];
-          const upload = this.getConversationUpload(id);
-          return upload ? [{
-            id: upload.id, filename: upload.filename, mime: upload.mime, sizeBytes: upload.sizeBytes,
-          }] : [];
-        });
-        if (snapshot.length > 0) update.run(JSON.stringify(snapshot), turn.user_message_id);
-      }
-      const now = new Date().toISOString();
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:message-attachment-snapshot", now, now, "migration");
-    }
-    // 旧版本把错过的一次性任务留在 active，并用 9999 哨兵当下次触发时间；统一标为已完成。
-    const stuckOnceMigration = this.db
-      .prepare("SELECT value FROM runtime_settings WHERE key='schema:finish-stuck-once-tasks'")
-      .get() as { value: string } | undefined;
-    if (!stuckOnceMigration) {
-      const now = new Date().toISOString();
-      this.db.prepare(
-        "UPDATE scheduled_tasks SET status='done',next_run_at=?,last_status=COALESCE(NULLIF(last_status,''),'missed'),updated_at=? WHERE kind='once' AND status='active' AND next_run_at LIKE '9999%'",
-      ).run(now, now);
-      this.db
-        .prepare("INSERT INTO runtime_settings(key,value,updated_at,updated_by) VALUES(?,?,?,?)")
-        .run("schema:finish-stuck-once-tasks", now, now, "migration");
-    }
-    this.db.prepare("DELETE FROM user_sessions WHERE expires_at <= ?").run(Date.now());
-    // 早期模型可能把整段回答当作标题；按当前规则收敛已有的长标题。
-    for (const row of this.db.prepare("SELECT id,title FROM conversations WHERE title != ''").all() as {
-      id: string;
-      title: string;
-    }[]) {
-      const language: ResponseLanguage = /[一-龥]/.test(row.title) ? "zh-CN" : "en";
-      const normalized = normalizeConversationTitle(row.title, language);
-      if (normalized !== row.title) {
-        this.db.prepare("UPDATE conversations SET title=? WHERE id=?").run(normalized, row.id);
-      }
-    }
-    this.backfillConversationTurns();
-    // turn_id 可能由上面的 ALTER 补齐，索引必须等列存在后再创建。
-    this.db.exec("CREATE INDEX IF NOT EXISTS conversation_trace_turn_started_idx ON conversation_trace(turn_id,started_at,id)");
-    this.db.exec("CREATE INDEX IF NOT EXISTS execution_steps_turn_started_idx ON execution_steps(turn_id,started_at,id)");
   }
 
-  /** 技能已迁移到磁盘；旧表只在迁移成功后由 SkillStore 调用删除。 */
-  dropSkillTables(): void {
-    this.db.exec("DROP TABLE IF EXISTS skill_packs; DROP TABLE IF EXISTS conversation_skills;");
-  }
-
-  /**
-   * 迁移到磁盘前一次性导出旧技能行。兼容没有 document 列的早期 schema，
-   * 保证老库升级不会丢技能；新方法不再写这些表。
-   */
-  legacySkillsForMigration(): Array<{
-    name: string; document: string; isSystem: boolean; packId: string;
-    createdAt: string; updatedAt: string;
-  }> {
-    if (!this.hasTable("conversation_skills")) return [];
-    const columns = new Set((this.db.prepare("PRAGMA table_info(conversation_skills)").all() as { name: string }[]).map((row) => row.name));
-    return (this.db.prepare("SELECT * FROM conversation_skills").all() as Record<string, unknown>[]).map((row) => {
-      let document = typeof row.document === "string" ? row.document : "";
-      if (!document) {
-        const metadata: Record<string, string> = {};
-        if (columns.has("metadata")) {
-          const raw: unknown = typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata;
-          if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-            for (const [key, value] of Object.entries(raw as Record<string, unknown>)) metadata[key] = String(value);
-          }
-        }
-        if (columns.has("quick_action") && row.quick_action) metadata["corvex-quick-action"] = "true";
-        if (columns.has("quick_label") && row.quick_label) metadata["corvex-quick-label"] = String(row.quick_label);
-        const metadataLines = Object.entries(metadata).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`);
-        document = [
-          "---",
-          `name: ${JSON.stringify(String(row.name ?? ""))}`,
-          `description: ${JSON.stringify(columns.has("description") ? String(row.description ?? "") : "")}`,
-          ...(metadataLines.length ? ["metadata:", ...metadataLines] : []),
-          "---",
-          "",
-          columns.has("content") ? String(row.content ?? "") : "",
-          "",
-        ].join("\n");
-      }
-      return {
-        name: String(row.name ?? ""),
-        document,
-        isSystem: Number(row.is_system) === 1,
-        packId: typeof row.pack_id === "string" ? row.pack_id : "",
-        createdAt: typeof row.created_at === "string" ? row.created_at : "",
-        updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",
-      };
-    });
-  }
-
-  legacySkillPacksForMigration(): Array<{ id: string; name: string; archive: Buffer | undefined }> {
-    if (!this.hasTable("skill_packs")) return [];
-    const rows = this.db.prepare("SELECT id,name,archive FROM skill_packs").all() as Array<{ id: string; name: string; archive: Buffer | null }>;
-    return rows.map((row) => ({ id: row.id, name: row.name, archive: row.archive ? Buffer.from(row.archive) : undefined }));
-  }
-
-  private hasTable(name: string): boolean {
-    return (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)) !== undefined;
-  }
-
-
-  /**
-   * 把旧版 `chat_sessions` / `chat_session_messages` 表重命名为对话命名，并把
-   * 对话消息的 `event_id` 改为轮次列 `turn_id`。SQLite 的 RENAME 会自动改写子表
-   * 外键、索引和触发器，因此保留既有数据；重命名后再由 `migrate()` 建表语句补齐新列。
-   */
-  private migrateLegacyConversationSchema(): void {
-    const tables = new Set(
-      (this.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[])
-        .map((row) => row.name),
-    );
-    if (tables.has("chat_session_messages")) {
-      this.db.exec("ALTER TABLE chat_session_messages RENAME TO conversation_messages");
-    }
-    if (tables.has("chat_sessions")) this.db.exec("ALTER TABLE chat_sessions RENAME TO conversations");
-    const messageColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_messages)").all() as { name: string }[])
-        .map((column) => column.name),
-    );
-    if (messageColumns.has("session_id") && !messageColumns.has("conversation_id")) {
-      this.db.exec("ALTER TABLE conversation_messages RENAME COLUMN session_id TO conversation_id");
-    }
-    if (messageColumns.has("event_id") && !messageColumns.has("turn_id")) {
-      this.db.exec("ALTER TABLE conversation_messages RENAME COLUMN event_id TO turn_id");
-    }
-  }
-
-  /**
-   * 为旧库补齐对话轮次：按既有助手消息生成一轮，并把助手消息的轮次列指向该轮次。
-   */
-  private backfillConversationTurns(): void {
-    const messageColumns = new Set(
-      (this.db.prepare("PRAGMA table_info(conversation_messages)").all() as { name: string }[])
-        .map((column) => column.name),
-    );
-    if (!messageColumns.has("turn_id")) return;
-    // 旧库的 `turn_id` 存的是对话任务 ID，沿用为轮次主键，轨迹与消息才能继续关联。
-    this.db.exec(`
-      INSERT INTO conversation_turns
-        (id,conversation_id,message_id,user_message_id,role,status,request,head_sha,actor_id,attempt_count,last_error,created_at,updated_at)
-      SELECT COALESCE(NULLIF(m.turn_id,''), m.id), m.conversation_id, m.id, NULL, 'assistant',
-        CASE m.status WHEN 'queued' THEN 'queued' WHEN 'running' THEN 'running'
-             WHEN 'completed' THEN 'completed' ELSE 'failed' END,
-        m.content, m.head_sha, 0, 0, '', m.created_at, m.updated_at
-      FROM conversation_messages m
-      WHERE m.role='assistant' AND NOT EXISTS (SELECT 1 FROM conversation_turns t WHERE t.id=COALESCE(NULLIF(m.turn_id,''), m.id))
-    `);
-    this.db.exec(`
-      UPDATE conversation_messages SET turn_id = (SELECT t.id FROM conversation_turns t WHERE t.message_id = conversation_messages.id)
-      WHERE role='assistant' AND (turn_id IS NULL OR turn_id='' OR turn_id NOT IN (SELECT id FROM conversation_turns))
-    `);
-  }
 
 }

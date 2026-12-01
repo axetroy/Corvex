@@ -21,7 +21,7 @@ The full CLI is `corvex [--env path] [server|backup|storage cleanup|context-repo
 pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.md
 ```
 
-`--env <path>` loads startup overrides from a dotenv file. Defaults are storage `~/.corvex`, database `~/.corvex/state/corvex.db` and listener `0.0.0.0:8080`; `backup --database` defaults to the same database path. Data from an older `./data/corvex` + `./data/state/corvex.db` install is copied to `~/.corvex` once at startup (marker `.migrated-from-legacy`); setting `CORVEX_STORAGE_ROOT` or `CORVEX_DATABASE` skips that migration. There is no `init`, `check-config`, `--config` or `--for`, and no `events` command.
+`--env <path>` loads startup overrides from a dotenv file. Defaults are storage `~/.corvex`, database `~/.corvex/state/corvex.db` and listener `0.0.0.0:8080`; `backup --database` defaults to the same database path. There is no `init`, `check-config`, `--config` or `--for`, and no `events` command.
 
 It prints a Markdown table with each conversation's estimated tokens, ACP context usage, nudge decision, compressible token count and active block count.
 
@@ -96,7 +96,7 @@ Trajectory data is redacted and size-capped in `src/store.ts`, but it intentiona
 
 ## Upgrades and development
 
-Back up the database before upgrading. The application applies SQLite schema migrations at startup; deploy the same application version to the Server and keep its data volume. Test the upgrade and restore procedure against a backup before relying on it in production.
+Back up the database before upgrading. The application ensures the SQLite schema at startup; deploy the same application version to the Server and keep its data volume. Test the upgrade and restore procedure against a backup before relying on it in production.
 
 From a source checkout, the usual checks are:
 

@@ -39,7 +39,7 @@ pnpm run build
 pnpm start
 ```
 
-There is no configuration file: storage defaults to `~/.corvex` (database `~/.corvex/state/corvex.db`) and the listener to `0.0.0.0:8080`; optional `CORVEX_*` environment overrides can be loaded from a dotenv file with `pnpm start -- --env .env`. Complete GitLab OAuth on the `/setup` page, then sign in at `/ops` to create conversations. An older `./data/corvex` + `./data/state/corvex.db` installation is copied to `~/.corvex` once at startup (marker `.migrated-from-legacy`); setting `CORVEX_STORAGE_ROOT` or `CORVEX_DATABASE` skips that migration. For Docker Compose, backups, retention and TLS, see the [operations guide](https://axetroy.github.io/Corvex/operations).
+There is no configuration file: storage defaults to `~/.corvex` (database `~/.corvex/state/corvex.db`) and the listener to `0.0.0.0:8080`; optional `CORVEX_*` environment overrides can be loaded from a dotenv file with `pnpm start -- --env .env`. Complete GitLab OAuth on the `/setup` page, then sign in at `/ops` to create conversations. For Docker Compose, backups, retention and TLS, see the [operations guide](https://axetroy.github.io/Corvex/operations).
 
 ## Deployment
 

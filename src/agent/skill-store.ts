@@ -15,7 +15,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { AppStore } from "../store.js";
 import type { ConversationSkill, SkillStatus } from "../model.js";
 import {
   defaultSkillDocuments,
@@ -893,41 +892,6 @@ export class SkillStore {
         await this.writeLock(lock);
         await this.refresh();
       }
-    });
-  }
-
-  /**
-   * 一次性把旧 SQLite 技能表导出到磁盘，成功后清空旧表。
-   * 已有锁文件说明迁移已完成，绝不重复导出覆盖管理员的修改。
-   */
-  async migrateFromStore(store: AppStore): Promise<{ skills: number; archives: number }> {
-    return this.withLock(async () => {
-      if (await this.lockExists()) return { skills: 0, archives: 0 };
-      const legacySkills = store.legacySkillsForMigration();
-      const legacyPacks = store.legacySkillPacksForMigration();
-      const lock = emptyLock();
-      const now = new Date().toISOString();
-      for (const pack of legacyPacks) {
-        if (pack.archive) await atomicWrite(this.archivePath(pack.id), pack.archive);
-      }
-      for (const skill of legacySkills) {
-        if (!isValidSkillName(skill.name)) continue;
-        await this.writeSkillDocument(skill.name, skill.document);
-        lock.skills[skill.name] = {
-          source: skill.isSystem ? "system" : "manual",
-          sourceType: skill.isSystem ? "system" : "manual",
-          sourceUrl: "",
-          skillFile: "SKILL.md",
-          computedHash: (await this.folderHash(skill.name))!,
-          installedAt: skill.createdAt || now,
-          updatedAt: skill.updatedAt || now,
-          ...(skill.packId ? { archive: `.archives/${skill.packId}.zip` } : {}),
-        };
-      }
-      await this.writeLock(lock);
-      store.dropSkillTables();
-      await this.refresh();
-      return { skills: Object.keys(lock.skills).length, archives: legacyPacks.length };
     });
   }
 

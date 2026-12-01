@@ -1,6 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AppStore } from "../../src/store.js";
@@ -112,47 +111,18 @@ describe("AppStore", () => {
     expect(store.conversationSessionEntries(created.conversationId)).toBeUndefined();
   });
 
-  it("为旧库的 conversation_turns 补齐 model 列", async () => {
-    directory = await mkdtemp(join(tmpdir(), "corvex-store-"));
-    const databasePath = join(directory, "state.db");
-    const first = await AppStore.open(databasePath);
-    first.close();
-    // 模拟旧库：conversation_turns 已存在但没有 model 列。
-    const raw = new DatabaseSync(databasePath);
-    raw.exec("ALTER TABLE conversation_turns DROP COLUMN model");
-    raw.exec("ALTER TABLE conversations ADD COLUMN model TEXT NOT NULL DEFAULT ''");
-    raw.close();
-
-    store = await AppStore.open(databasePath);
-    expect(store.listConversations(10, 0).items).toEqual([]);
-    const inspector = new DatabaseSync(databasePath);
-    const turnColumns = (inspector.prepare("PRAGMA table_info(conversation_turns)").all() as { name: string }[])
-      .map((column) => column.name);
-    const conversationColumns = (inspector.prepare("PRAGMA table_info(conversations)").all() as { name: string }[])
-      .map((column) => column.name);
-    inspector.close();
-    expect(turnColumns).toContain("model");
-    expect(conversationColumns).not.toContain("model");
-  });
-
-  it("管理模型供应商与模型，并迁移旧的模型运行时设置", async () => {
+  it("管理模型供应商与模型", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-store-"));
     store = await AppStore.open(join(directory, "state.db"));
-    store.setRuntimeSetting("model", "legacy-model", "ops");
-    store.setRuntimeSetting("model_base_url", "https://legacy.example.com/v1", "ops");
-    store.setRuntimeSetting("model_api_key", "legacy-key", "ops");
-    store.setRuntimeSetting("context_window", "65536", "ops");
 
-    // 升级后第一次启动：旧覆盖项变成「供应商 + 模型」，旧键被清掉。
-    const migrated = store.migrateLegacyModelSettings({ contextWindow: 131_072, maxOutputTokens: 4_096 }, 0);
-    expect(migrated).toMatchObject({
-      provider: { name: "legacy.example.com", baseUrl: "https://legacy.example.com/v1", apiKey: "legacy-key" },
-      model: { name: "legacy-model", contextWindow: 65_536, maxOutputTokens: 4_096, active: true },
+    // 先建一个已激活的模型，作为后续切换与删除的基线。
+    const legacyProvider = store.createModelProvider({ name: "legacy.example.com", baseUrl: "https://legacy.example.com/v1", apiKey: "legacy-key" });
+    const migratedModel = store.createProviderModel(legacyProvider.id, {
+      name: "legacy-model", contextWindow: 65_536, maxOutputTokens: 4_096,
     });
-    expect(store.migrateLegacyModelSettings({ contextWindow: 131_072, maxOutputTokens: 4_096 }, 0)).toBeUndefined();
-    expect(store.listRuntimeSettings().some((row) => row.key === "model")).toBe(false);
+    store.activateProviderModel(legacyProvider.id, migratedModel!.id);
 
-    // 供应商下新增模型：第一个全局模型已是当前项时，新模型默认不激活，可显式切换。
+    // 供应商下新增模型：已有全局激活项时，新模型默认不激活，可显式切换。
     const provider = store.createModelProvider({ name: "example", baseUrl: "https://api.example.com/v1", apiKey: "" });
     const second = store.createProviderModel(provider.id, {
       name: "second-model",
@@ -174,8 +144,8 @@ describe("AppStore", () => {
 
     // 删除当前模型会提升剩余的第一个；删除供应商会级联删除其模型。
     expect(store.deleteProviderModel(provider.id, second!.id)).toBe(true);
-    expect(store.getActiveModel()?.model.id).toBe(migrated!.model.id);
-    expect(store.deleteModelProvider(migrated!.provider.id)).toBe(true);
+    expect(store.getActiveModel()?.model.id).toBe(migratedModel!.id);
+    expect(store.deleteModelProvider(legacyProvider.id)).toBe(true);
     expect(store.listModelProviders()).toHaveLength(1);
     expect(store.listModelProviders()[0]?.models).toEqual([]);
   });
@@ -510,35 +480,6 @@ describe("AppStore", () => {
     store.saveConversationTurnProcess(claimed.turnId, [{ kind: "scheduleCard", card }]);
     const entries = store.getConversationTurn(created.conversationId, claimed.turnId)?.process ?? [];
     expect(entries).toEqual([{ kind: "scheduleCard", card }]);
-  });
-
-  it("把旧的 model_profiles 表拆分为供应商与模型", async () => {
-    directory = await mkdtemp(join(tmpdir(), "corvex-store-"));
-    const databasePath = join(directory, "state.db");
-    store = await AppStore.open(databasePath);
-    store.close();
-    // 模拟上一版：供应商与模型混在一张表。
-    const raw = new DatabaseSync(databasePath);
-    raw.exec("DROP TABLE provider_models");
-    raw.exec("DROP TABLE model_providers");
-    raw.exec(`CREATE TABLE model_profiles (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '',
-      context_window INTEGER NOT NULL, max_output_tokens INTEGER NOT NULL,
-      active INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    )`);
-    const insert = raw.prepare(
-      "INSERT INTO model_profiles (id,name,base_url,api_key,context_window,max_output_tokens,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-    );
-    insert.run("p1", "model-a", "https://api.example.com/v1", "key", 32_768, 4_096, 0, "2025-01-01T00:00:00.000Z", "2025-01-01T00:00:00.000Z");
-    insert.run("p2", "model-b", "https://api.example.com/v1", "key", 131_072, 8_192, 1, "2025-01-02T00:00:00.000Z", "2025-01-02T00:00:00.000Z");
-    raw.close();
-
-    store = await AppStore.open(databasePath);
-    const providers = store.listModelProviders();
-    // 同一个 Base URL 与密钥合并成一个供应商，模型全部保留。
-    expect(providers).toHaveLength(1);
-    expect(providers[0]?.models.map((model) => model.name)).toEqual(["model-a", "model-b"]);
-    expect(store.getActiveModel()?.model.name).toBe("model-b");
   });
 
   it("round-trips encrypted user tokens and sessions", async () => {
@@ -1326,81 +1267,6 @@ describe("AppStore", () => {
     ]);
   });
 
-  it("migrates legacy event-trace rows into the conversation trace table", async () => {
-    directory = await mkdtemp(join(tmpdir(), "corvex-legacy-trace-"));
-    const databasePath = join(directory, "state.db");
-    const initial = await AppStore.open(databasePath);
-    const created = initial.createConversation({
-      ownerUserId: "user-1", projectId: 7, projectName: "group/project",
-      targetBranch: "main", headSha: "a".repeat(40), actorId: 11, request: "hello",
-    });
-    initial.close();
-
-    const legacy = new DatabaseSync(databasePath);
-    legacy.exec("ALTER TABLE conversation_trace RENAME TO event_trace");
-    legacy.prepare(
-      "INSERT INTO event_trace (turn_id,attempt,kind,name,status,started_at) VALUES (?,?,?,?,?,?)",
-    ).run(created.turnId, 1, "llm", "model", "succeeded", "2025-01-01T00:00:00.000Z");
-    legacy.close();
-
-    store = await AppStore.open(databasePath);
-    const inspector = new DatabaseSync(databasePath);
-    const rows = inspector.prepare("SELECT turn_id,name FROM conversation_trace").all() as { turn_id: string; name: string }[];
-    const legacyTables = inspector.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='event_trace'").all();
-    inspector.close();
-    expect(rows).toEqual([{ turn_id: created.turnId, name: "model" }]);
-    expect(legacyTables).toEqual([]);
-  });
-
-  it("renames legacy session tables and columns while keeping conversations readable", async () => {
-    directory = await mkdtemp(join(tmpdir(), "corvex-legacy-session-"));
-    const databasePath = join(directory, "state.db");
-    const legacy = new DatabaseSync(databasePath);
-    legacy.exec(`
-      CREATE TABLE events (
-        id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, webhook_event_id TEXT NOT NULL UNIQUE,
-        type TEXT NOT NULL, status TEXT NOT NULL, project_id INTEGER NOT NULL, mr_iid INTEGER NOT NULL,
-        head_sha TEXT NOT NULL DEFAULT '', actor_id INTEGER NOT NULL, request TEXT NOT NULL DEFAULT '',
-        attempt_count INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
-      CREATE TABLE chat_sessions (
-        id TEXT PRIMARY KEY, project_id INTEGER NOT NULL, project_name TEXT NOT NULL,
-        target_type TEXT NOT NULL, target_iid INTEGER NOT NULL, target_branch TEXT NOT NULL,
-        target_title TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
-      CREATE TABLE chat_session_messages (
-        id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-        role TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL, event_id TEXT,
-        head_sha TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
-      INSERT INTO chat_sessions
-        (id,project_id,project_name,target_type,target_iid,target_branch,target_title,created_at,updated_at)
-      VALUES
-        ('legacy-session',7,'group/project','merge_request',5,'feature/session','Old MR title','2025-01-01T00:00:00.000Z','2025-01-01T00:00:00.000Z');
-      INSERT INTO chat_session_messages
-        (id,session_id,role,content,status,event_id,head_sha,created_at,updated_at)
-      VALUES
-        ('legacy-message','legacy-session','user','Hello','completed',NULL,'a','2025-01-01T00:00:00.000Z','2025-01-01T00:00:00.000Z');
-    `);
-    legacy.close();
-
-    store = await AppStore.open(databasePath);
-    // 用户级会话是新模型：旧会话没有归属用户，迁移时整体丢弃。
-    expect(store.listConversations(10, 0)).toEqual({ items: [], total: 0 });
-    expect(store.getConversation("legacy-session")).toBeUndefined();
-    const inspector = new DatabaseSync(databasePath);
-    const conversationColumns = inspector.prepare("PRAGMA table_info(conversations)").all() as { name: string }[];
-    const messageColumns = inspector.prepare("PRAGMA table_info(conversation_messages)").all() as { name: string }[];
-    inspector.close();
-    expect(conversationColumns.map((column) => column.name)).not.toContain("target_type");
-    expect(conversationColumns.map((column) => column.name)).not.toContain("target_iid");
-    expect(conversationColumns.map((column) => column.name)).not.toContain("target_title");
-    expect(messageColumns.map((column) => column.name)).toContain("conversation_id");
-    expect(messageColumns.map((column) => column.name)).not.toContain("session_id");
-  });
-
-
   it("stores bounded context snapshots per request", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-context-snapshots-"));
     store = await AppStore.open(join(directory, "state.db"));
@@ -1436,23 +1302,6 @@ describe("AppStore", () => {
     expect(store.contextSnapshots(created.conversationId)).toEqual([]);
   });
 
-  it("deletes leftover shared GitLab tokens from the database on open", async () => {
-    directory = await mkdtemp(join(tmpdir(), "corvex-token-migration-"));
-    const databasePath = join(directory, "state.db");
-    store = await AppStore.open(databasePath);
-    store.setRuntimeSetting("gitlab_read_token", "old-read", "test");
-    store.setRuntimeSetting("gitlab_token", "old-write", "test");
-    // 模拟尚未执行过该迁移的旧库。
-    store.setRuntimeSetting("schema:no-shared-gitlab-tokens", null);
-    store.close();
-    store = undefined;
-
-    store = await AppStore.open(databasePath);
-    const keys = store.listRuntimeSettings().map((row) => row.key);
-    expect(keys).not.toContain("gitlab_read_token");
-    expect(keys).not.toContain("gitlab_token");
-    expect(keys).toContain("schema:no-shared-gitlab-tokens");
-  });
 });
 
 describe("restore conversation to a turn", () => {

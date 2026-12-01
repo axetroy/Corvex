@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { access, cp, mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isIP } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -366,55 +365,6 @@ export function applyEnvOverrides(config: CorvexConfig): void {
   execution.sandbox.logMaxSizeMb = envNumber(
     "CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB", execution.sandbox.logMaxSizeMb,
   );
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await access(path, constants.F_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * 把旧版 `./data` 下的数据一次性迁移到 `~/.corvex`。
- * 显式设置了存储环境变量时视为自建路径，不做迁移；目标已有数据库时也不覆盖。
- */
-export async function migrateLegacyStorage(): Promise<{ migrated: boolean; from?: string }> {
-  if (process.env.CORVEX_STORAGE_ROOT || process.env.CORVEX_DATABASE) return { migrated: false };
-  return migrateStorage(defaultStorageRoot, defaultDatabasePath, process.cwd());
-}
-
-/** 可传入目标路径与工作目录，便于在临时目录里测试迁移逻辑。 */
-export async function migrateStorage(
-  storageRoot: string,
-  databasePath: string,
-  cwd: string,
-): Promise<{ migrated: boolean; from?: string }> {
-  if (await pathExists(databasePath)) return { migrated: false };
-  const marker = join(storageRoot, ".migrated-from-legacy");
-  if (await pathExists(marker)) return { migrated: false };
-
-  const legacyRoot = resolve(cwd, "data/corvex");
-  const legacyDatabase = resolve(cwd, "data/state/corvex.db");
-  if (!await pathExists(legacyRoot) && !await pathExists(legacyDatabase)) return { migrated: false };
-
-  await mkdir(storageRoot, { recursive: true, mode: 0o700 });
-  await mkdir(dirname(databasePath), { recursive: true, mode: 0o700 });
-  if (await pathExists(legacyRoot)) {
-    await cp(legacyRoot, storageRoot, { recursive: true, force: false });
-  }
-  if (await pathExists(legacyDatabase)) {
-    for (const suffix of ["", "-wal", "-shm"]) {
-      const source = `${legacyDatabase}${suffix}`;
-      if (await pathExists(source)) await cp(source, `${databasePath}${suffix}`, { force: false });
-    }
-  }
-  await writeFile(marker, JSON.stringify({
-    fromRoot: legacyRoot, fromDatabase: legacyDatabase, at: new Date().toISOString(),
-  }), "utf8");
-  return { migrated: true, from: legacyRoot };
 }
 
 function validHttpUrl(value: string, allowCredentials = false): boolean {

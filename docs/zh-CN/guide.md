@@ -39,8 +39,6 @@ pnpm start -- --env .env
 
 其余配置——模型供应商与密钥、GitLab OAuth、预算、工具开关与保留策略——都保存在 SQLite 中，并在运维台维护。启动时不需要 GitLab PAT、OAuth 凭据或模型 API Key。不再需要共享 GitLab 读/写令牌：所有 GitLab 操作都使用当前登录用户的 OAuth 令牌。所有配置项及边界值请参阅[配置参考](./configuration)。
 
-> **升级旧版本：** `./data/corvex` 与 `./data/state/corvex.db` 中的数据会在 CLI 启动时一次性复制到 `~/.corvex`，并以 `.migrated-from-legacy` 标记。设置 `CORVEX_STORAGE_ROOT` 或 `CORVEX_DATABASE` 会跳过迁移，由你自己管理路径。
-
 ## 2. 启动 Server
 
 ```sh

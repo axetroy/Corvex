@@ -22,7 +22,7 @@ CLI 完整形式为 `corvex [--env path] [server|backup|storage cleanup|context-
 pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.md
 ```
 
-`--env <path>` 从 dotenv 文件加载启动覆盖。默认值：存储 `~/.corvex`、数据库 `~/.corvex/state/corvex.db`、监听 `0.0.0.0:8080`；`backup --database` 同样默认指向该数据库路径。旧版 `./data/corvex` 与 `./data/state/corvex.db` 的数据会在启动时一次性复制到 `~/.corvex`（标记 `.migrated-from-legacy`）；设置 `CORVEX_STORAGE_ROOT` 或 `CORVEX_DATABASE` 会跳过迁移。没有 `init`、`check-config`、`--config` 或 `--for`，也没有 `events` 命令。
+`--env <path>` 从 dotenv 文件加载启动覆盖。默认值：存储 `~/.corvex`、数据库 `~/.corvex/state/corvex.db`、监听 `0.0.0.0:8080`；`backup --database` 同样默认指向该数据库路径。没有 `init`、`check-config`、`--config` 或 `--for`，也没有 `events` 命令。
 
 报告是 Markdown 表格，逐会话列出估算 token、ACP 上下文占用、折叠提示判定、可压缩 token 数与活跃块数。Webhook 事件及其 `events` 命令已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
@@ -100,7 +100,7 @@ Server 启动时执行清理，之后约每 24 小时清理一次。已结束的
 
 ## 升级与开发
 
-升级前先备份数据库。应用会在启动时执行 SQLite Schema 迁移；Server 应部署相同版本并继续使用数据卷。在生产环境依赖升级前，应使用备份验证升级和恢复流程。
+升级前先备份数据库。应用会在启动时确保 SQLite Schema；Server 应部署相同版本并继续使用数据卷。在生产环境依赖升级前，应使用备份验证升级和恢复流程。
 
 在源码仓库中运行常用检查：
 

@@ -13,10 +13,6 @@ The CLI is `corvex [--env path] [server|backup|storage cleanup|context-report]`.
 pnpm start -- --env .env
 ```
 
-## Migrating legacy storage
-
-An older installation stored data in `./data/corvex` and `./data/state/corvex.db`. Once at CLI startup, Corvex copies these to `~/.corvex` (and writes a `.migrated-from-legacy` marker). Migration is skipped when `CORVEX_STORAGE_ROOT` or `CORVEX_DATABASE` is set, when the target database already exists, or when the marker is present. Existing target data is never overwritten. Docker Compose sets both storage variables explicitly, so the migration is skipped and data stays in the `corvex-data` volume.
-
 ## Startup environment variables
 
 These are the only file/environment-only values; everything else is a runtime setting in SQLite.
@@ -24,8 +20,8 @@ These are the only file/environment-only values; everything else is a runtime se
 | Variable | Default | Purpose |
 |---|---|---|
 | `CORVEX_LISTEN` | `0.0.0.0:8080` | TCP address for the HTTP server. |
-| `CORVEX_STORAGE_ROOT` | `~/.corvex` | Root for project mirrors, conversation worktrees, skills and uploads. Setting it skips legacy migration. |
-| `CORVEX_DATABASE` | `~/.corvex/state/corvex.db` | SQLite database path. Setting it skips legacy migration. |
+| `CORVEX_STORAGE_ROOT` | `~/.corvex` | Root for project mirrors, conversation worktrees, skills and uploads. |
+| `CORVEX_DATABASE` | `~/.corvex/state/corvex.db` | SQLite database path. |
 | `CORVEX_GITLAB_BASE_URL` | — | Startup fallback for the GitLab instance root; the value saved in the console takes precedence. |
 | `CORVEX_MODEL_BASE_URL` | `https://api.openai.com/v1` | Fallback OpenAI-compatible API root, appended with `/chat/completions`; normally managed per provider in the console. |
 | `CORVEX_MODEL_NAME` | — | Fallback model name while the model catalog is empty. |
@@ -64,7 +60,7 @@ Worktree eviction never touches a conversation with a queued or running turn; an
 
 ## Agent, model and context budgets
 
-Settings → Model manages model providers: each provider stores a name, Base URL and API key, and lists its own models with a context window and max output tokens. Exactly one model is active globally: the first model added is activated automatically, and choosing another applies it to subsequent turns without a restart. Every assistant reply records the model that produced it. The active model supplies the name, connection URL, key, window and output cap; the `CORVEX_MODEL_*` variables are fallbacks while the catalog is empty. The API key is never returned by the API or written to audit logs; leaving its password field empty keeps the saved value. Protect the SQLite file and its backups because they contain the key. Upgrading from an older version migrates stored `model` / `model_base_url` / `model_api_key` runtime overrides into a provider automatically, and splits the previous single-table model list into providers and models.
+Settings → Model manages model providers: each provider stores a name, Base URL and API key, and lists its own models with a context window and max output tokens. Exactly one model is active globally: the first model added is activated automatically, and choosing another applies it to subsequent turns without a restart. Every assistant reply records the model that produced it. The active model supplies the name, connection URL, key, window and output cap; the `CORVEX_MODEL_*` variables are fallbacks while the catalog is empty. The API key is never returned by the API or written to audit logs; leaving its password field empty keeps the saved value. Protect the SQLite file and its backups because they contain the key.
 
 Each user also has a personal **Settings** page (`#/settings`) backed by `/api/ops/me/model-providers`. Shared system providers are read-only there and carry a **System** badge; a user can create and edit only their own providers and models. Activating a personal model writes that user's selection, never the global active model. Both the admin and user model managers offer connection tests that never echo the API key.
 

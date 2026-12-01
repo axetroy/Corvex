@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,6 @@ import {
   defaultDatabasePath,
   defaultStorageRoot,
   loadConfig,
-  migrateStorage,
   validateConfig,
   type CorvexConfig,
 } from "../../src/config/config.js";
@@ -107,26 +106,6 @@ describe("configuration without a YAML file", () => {
       expect(config.agent.turnToolResultBytes).toBe(256 << 10);
       expect(config.operations).toEqual({ username: "", password: "" });
       await expect(readFile(join(root, "state", "corvex.db"))).rejects.toThrow();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it("migrates legacy ./data once into the target home directory", async () => {
-    const root = await mkdtemp(join(tmpdir(), "corvex-migrate-"));
-    const cwd = join(root, "workspace");
-    const target = join(root, "home", ".corvex");
-    try {
-      await mkdir(join(cwd, "data", "corvex", "skills"), { recursive: true });
-      await mkdir(join(cwd, "data", "state"), { recursive: true });
-      await writeFile(join(cwd, "data", "corvex", "skills", "demo.md"), "skill");
-      await writeFile(join(cwd, "data", "state", "corvex.db"), "database");
-
-      const first = await migrateStorage(target, join(target, "state", "corvex.db"), cwd);
-      expect(first.migrated).toBe(true);
-      expect(await readFile(join(target, "state", "corvex.db"), "utf8")).toBe("database");
-      expect(await readFile(join(target, "skills", "demo.md"), "utf8")).toBe("skill");
-      expect(await migrateStorage(target, join(target, "state", "corvex.db"), cwd)).toEqual({ migrated: false });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

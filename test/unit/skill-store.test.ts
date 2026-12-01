@@ -2,8 +2,6 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DatabaseSync } from "node:sqlite";
-import { AppStore } from "../../src/store.js";
 import {
   computeSkillHash,
   skillLockFileName,
@@ -259,33 +257,5 @@ describe("SkillStore", () => {
     expect(lock.skills.demo).toMatchObject({
       commit: "abc123", sourceUrl: "https://codeload.github.com/org/repo/zip/main",
     });
-  });
-
-
-  it("exports a legacy SQLite skill table once and drops the old tables", async () => {
-    skills = await openStore();
-    const databasePath = join(directory, "state.db");
-    let store = await AppStore.open(databasePath);
-    store.close();
-    const raw = new DatabaseSync(databasePath);
-    raw.exec(`CREATE TABLE conversation_skills (
-      id TEXT PRIMARY KEY, name TEXT, description TEXT, content TEXT, metadata TEXT,
-      enabled INTEGER, is_system INTEGER, created_at TEXT, updated_at TEXT
-    )`);
-    raw.exec(`INSERT INTO conversation_skills VALUES ('1','legacy','Legacy skill','Old body','{"corvex-quick-label":"Legacy"}',1,0,'2026-01-01','2026-01-02')`);
-    raw.exec(`CREATE TABLE skill_packs (id TEXT PRIMARY KEY, name TEXT, archive BLOB, size INTEGER, source TEXT, source_value TEXT, enabled INTEGER, created_at TEXT, updated_at TEXT)`);
-    raw.close();
-
-    store = await AppStore.open(databasePath);
-    const migrated = await skills.migrateFromStore(store);
-    expect(migrated.skills).toBe(1);
-    expect((await skills.get("legacy"))?.content).toBe("Old body");
-    expect(await skills.get("legacy")).toMatchObject({ isSystem: false, quickLabel: "Legacy" });
-    // 第二次调用不会覆盖磁盘内容。
-    expect((await skills.migrateFromStore(store)).skills).toBe(0);
-    await writeFile(join(directory, "skills", "legacy", "SKILL.md"), sampleDocument.replace("name: custom", "name: legacy"));
-    expect((await skills.migrateFromStore(store)).skills).toBe(0);
-    expect((await skills.get("legacy"))?.content).toBe("Do $ARGUMENTS");
-    store.close();
   });
 });

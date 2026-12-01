@@ -54,4 +54,4 @@ pnpm run build
 pnpm start              # 等同于 `pnpm start -- server`
 ```
 
-不再有配置文件：存储默认为 `~/.corvex`，数据库为 `~/.corvex/state/corvex.db`；启动覆盖通过 `CORVEX_*` 环境变量（或 `--env <path>`）提供。旧版 `./data` 数据会在首次启动时迁移到 `~/.corvex`。打开 `/ops`，完成 GitLab OAuth2 安装，添加模型供应商，然后发起对话。完整流程见[快速开始](./guide)，全部配置项见[配置参考](./configuration)。
+不再有配置文件：存储默认为 `~/.corvex`，数据库为 `~/.corvex/state/corvex.db`；启动覆盖通过 `CORVEX_*` 环境变量（或 `--env <path>`）提供。打开 `/ops`，完成 GitLab OAuth2 安装，添加模型供应商，然后发起对话。完整流程见[快速开始](./guide)，全部配置项见[配置参考](./configuration)。

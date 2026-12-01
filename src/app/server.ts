@@ -363,12 +363,8 @@ export class CorvexServer {
   async run(signal: AbortSignal): Promise<void> {
     this.settings.applyStored();
     this.executionConfig.applyStored();
-    // 技能只在启动时做一次迁移/种子刷新；必须在 listen 之前完成，保证第一个请求就能用。
-    const migrated = await this.skills.migrateFromStore(this.store);
+    // 技能只在启动时做一次种子刷新；必须在 listen 之前完成，保证第一个请求就能用。
     await this.skills.seedSystemSkills();
-    if (migrated.skills > 0 || migrated.archives > 0) {
-      console.info("migrated skills to disk", migrated);
-    }
     await callAsyncHook(this.hooks.serverBeforeListen);
     await this.app.listen({ host: this.address.host, port: this.address.port });
     console.info("Corvex server listening", {

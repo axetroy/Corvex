@@ -54,19 +54,6 @@ export class SettingsService {
    */
   applyStored(): void {
     try {
-      const migrated = this.store.migrateLegacyModelSettings(
-        {
-          contextWindow: this.config.agent.contextWindow,
-          maxOutputTokens: this.config.agent.maxOutputTokens,
-        },
-        0,
-      );
-      if (migrated) {
-        console.info("migrated legacy model settings", {
-          provider: migrated.provider.name,
-          model: migrated.model.name,
-        });
-      }
       const applied = applyRuntimeSettingRows(this.config, this.store.listRuntimeSettings());
       if (applied.length > 0) {
         console.info("applied stored runtime settings", { keys: applied });

@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import {
-  defaultDatabasePath, loadConfig, migrateLegacyStorage,
-} from "./config/config.js";
+import { defaultDatabasePath, loadConfig } from "./config/config.js";
 import { analyzeConversation, renderContextReport } from "./app/context-report.js";
 import { applyRuntimeSettingRows } from "./config/settings.js";
 import { CorvexServer } from "./app/server.js";
@@ -144,8 +142,6 @@ async function runContextReport(args: string[]): Promise<void> {
 
 async function run(): Promise<void> {
   const args = loadEnvironmentFile(process.argv.slice(2));
-  const migration = await migrateLegacyStorage();
-  if (migration.migrated) console.info("Legacy data migrated to ~/.corvex", migration);
 
   if (args[0] === "context-report") {
     await runContextReport(args.slice(1));

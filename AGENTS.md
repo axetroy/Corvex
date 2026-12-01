@@ -17,14 +17,14 @@ Corvex 是自托管的 GitLab 协作 Agent，单进程 `server` 模式：Fastify
 
 ```text
 src/cli.ts         CLI 入口（server / backup / storage cleanup / context-report；--env 加载 dotenv）
-src/config/        启动默认值、环境变量覆盖、旧数据迁移与运行时设置
+src/config/        启动默认值、环境变量覆盖与运行时设置
 src/app/           HTTP 生命周期、内联对话 Runner、运维台
 src/app/http/      Fastify 路由、鉴权、响应封装、静态资源
 src/app/ui/        React 运维台入口（App.tsx / main.tsx 与构建配置）
 src/app/ui/pages/  有路由的页面（对话、设置、安装、落地页、管理后台各页）
 src/app/ui/components/  无路由的可复用 UI 组件
 src/app/ui/lib/    纯公共库：api、i18n、routing、格式化、主题、类型等
-src/store.ts       SQLite schema/迁移、存储与轨迹
+src/store.ts       SQLite schema、存储与轨迹
 src/model.ts       共享领域类型
 src/gitlab/        GitLab REST 客户端
 src/git/           镜像、worktree、提交图谱、路径守卫、patch
@@ -50,13 +50,13 @@ test/unit/         单元测试；test/fixtures/ 为 CI 配置样本
 - 页面有 nonce CSP：禁止静态 `Modal.confirm` / `message.*` / `notification.*`，改用 `Modal.useModal()` 或 `App.useApp()` 并把 contextHolder 渲染在页面内；动态 `<style>` 由 `src/app/ui/csp.ts` 盖章。
 - 布局：`.app-shell` 左侧栏 + 主内容区；会话列表在左栏；工作区用 `react-resizable-panels`，不要手写拖拽；布局状态存 `localStorage`。
 - 设置项 key 必须与 `runtimeSettingDefinitions` 完全一致（有测试校验）。运行时设置存 SQLite，没有配置文件；启动值来自内置默认值与 `CORVEX_*` 环境变量覆盖。
-- 运行中执行中的插话属于当前轮次：带 `kind='interjection'` 的用户消息不生成顶层气泡，而是作为一段 `interjection` 过程条目插进该轮次时间线（实时 SSE 与刷新后的快照都要有）；历史插话由迁移按时间回填。
+- 运行中执行中的插话属于当前轮次：带 `kind='interjection'` 的用户消息不生成顶层气泡，而是作为一段 `interjection` 过程条目插进该轮次时间线（实时 SSE 与刷新后的快照都要有）。
 - 会话头部的「N 个变更文件」标签点击后切到「变更」标签；变更列表支持逐文件撤销，后端以会话 ref 的父提交为基线重建，只移除该文件，不留下反向 diff，且运行中轮次禁止撤销。
 - 仓库搜索：GitLab 的 `search` 对 1-2 字符短词只返回同名项目，短词改为分页拉取可见项目后本地子串过滤；分页按 4 路并发拉取而非逐页串行。候选集在服务端按「相似度（主导）+ `last_activity_at` 活跃度 + 最近会话」综合排序，归档项目降级；排序纯函数放在 `src/app/http/ops/project-ranking.ts`，路由只负责取候选、排序和按页切片。
 - 会话文件浏览只从当前 worktree 读取（`LocalFileSource`），不再回退到 GitLab 快照；worktree 被回收时返回 409 并提示先发起一轮对话。
 - 聊天框底部的上下文简讯显示窗口占用与缓存命中率，不显示压缩阈值；命中率由各轮缓存 token 和 LLM 输入 token 汇总计算。助手回复的动作行也显示单轮命中率，供应商未报告缓存读写时隐藏，不显示 0%。
 - Agent 可主动回查当前会话历史：`list_turns` / `get_turn` 由 Runner 注入固定 conversationId，只读已结束轮次，文本走脱敏与有界截断，内容按不可信历史数据处理；不支持跨会话读取或切换。
-- 技能以磁盘为唯一来源：`<storage.root>/skills/<name>/` 加 `skills-lock.json`（npx skills 风格内容哈希与来源），SKILL.md 可在子目录、按递归发现；SQLite 不存技能文档或 ZIP；写操作必须经进程内队列 + `.skills.lock` 文件锁和原子替换，启动时一次性迁移旧表。托管技能根进入 Pi 发现与 `skill://` 只读根；系统提示词自行注入 `<available_skills>` 元数据（只用虚拟 URI），模型用 `read_file` 按需读正文；`disable-model-invocation` 从模型目录隐藏，`user-invocable: false` 从斜杠菜单隐藏。技能分全局与个人两层：全局在 `<storage.root>/skills/`（管理员），个人在 `<storage.root>/user-skills/<userId>/`（仅本人，独立锁），`SkillRegistry` 按会话拥有者合并；同名全局优先，个人以 `me:<name>` 命名空间共存，任何技能查询必须绑定 userId，禁止跨用户读取。
+- 技能以磁盘为唯一来源：`<storage.root>/skills/<name>/` 加 `skills-lock.json`（npx skills 风格内容哈希与来源），SKILL.md 可在子目录、按递归发现；SQLite 不存技能文档或 ZIP；写操作必须经进程内队列 + `.skills.lock` 文件锁和原子替换。托管技能根进入 Pi 发现与 `skill://` 只读根；系统提示词自行注入 `<available_skills>` 元数据（只用虚拟 URI），模型用 `read_file` 按需读正文；`disable-model-invocation` 从模型目录隐藏，`user-invocable: false` 从斜杠菜单隐藏。技能分全局与个人两层：全局在 `<storage.root>/skills/`（管理员），个人在 `<storage.root>/user-skills/<userId>/`（仅本人，独立锁），`SkillRegistry` 按会话拥有者合并；同名全局优先，个人以 `me:<name>` 命名空间共存，任何技能查询必须绑定 userId，禁止跨用户读取。
 
 ## 架构与安全不变量（不要为省事削弱）
 

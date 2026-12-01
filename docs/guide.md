@@ -40,8 +40,6 @@ pnpm start -- --env .env
 
 Everything else — model providers and keys, GitLab OAuth, budgets, tool switches and retention — is stored in SQLite and edited in the console. No GitLab PAT, OAuth credentials or model API key are required at startup. GitLab access is always performed with the token of the user signed in to the console, so permissions are exactly that user's GitLab permissions. Refer to the [configuration reference](./configuration) for every setting and its limits.
 
-> **Migrating an older install:** data under `./data/corvex` and `./data/state/corvex.db` is copied to `~/.corvex` once at CLI startup, guarded by the `.migrated-from-legacy` marker. Setting `CORVEX_STORAGE_ROOT` or `CORVEX_DATABASE` skips the migration so you can manage paths yourself.
-
 ## 2. Start the server
 
 ```sh

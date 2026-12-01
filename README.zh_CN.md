@@ -41,7 +41,7 @@ pnpm run build
 pnpm start
 ```
 
-不再有配置文件：存储默认位于 `~/.corvex`（数据库 `~/.corvex/state/corvex.db`），监听地址为 `0.0.0.0:8080`；可选的 `CORVEX_*` 环境变量覆盖可用 `pnpm start -- --env .env` 从 dotenv 文件加载。在 `/setup` 安装页完成 GitLab OAuth 配置，然后访问 `/ops` 登录并创建对话。旧版 `./data/corvex` 与 `./data/state/corvex.db` 会在启动时一次性复制到 `~/.corvex`（标记文件 `.migrated-from-legacy`）；设置 `CORVEX_STORAGE_ROOT` 或 `CORVEX_DATABASE` 会跳过该迁移。Docker Compose、备份、保留策略与 TLS 见[运行与运维](https://axetroy.github.io/Corvex/zh-CN/operations)。
+不再有配置文件：存储默认位于 `~/.corvex`（数据库 `~/.corvex/state/corvex.db`），监听地址为 `0.0.0.0:8080`；可选的 `CORVEX_*` 环境变量覆盖可用 `pnpm start -- --env .env` 从 dotenv 文件加载。在 `/setup` 安装页完成 GitLab OAuth 配置，然后访问 `/ops` 登录并创建对话。Docker Compose、备份、保留策略与 TLS 见[运行与运维](https://axetroy.github.io/Corvex/zh-CN/operations)。
 
 ## 部署
 
