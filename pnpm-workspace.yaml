@@ -2,3 +2,9 @@ allowBuilds:
   '@google/genai': false
   esbuild: true
   protobufjs: true
+
+# 依赖安全 override：强制修补传递依赖的已知漏洞（cross-spawn 命令注入、vite/launch-editor）。
+overrides:
+  undici: 8.12.4
+  cross-spawn: ^7.1.1
+  vitepress>vite: ^6.4.4

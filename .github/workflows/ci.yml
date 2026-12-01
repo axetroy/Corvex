@@ -77,11 +77,9 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # 私有 registry（npmmirror）没有 audit endpoint，显式走公共 npmjs。
-      # 目前存在上游传递依赖（cross-spawn / vite 等）的 high/critical 公告，
-      # 设为非阻断的信息性审计：在 Actions 里可见，但不误伤 CI；待上游修复后再改阻断。
+      # 私有 registry 没有 audit endpoint，显式走公共 npmjs。
+      # high/critical 阻断合并；当前传递依赖已用 pnpm.overrides 修补到无 high/critical。
       - name: Audit dependencies (public registry)
-        continue-on-error: true
         run: pnpm audit --registry=https://registry.npmjs.org --audit-level=high
 
   docker-publish:
