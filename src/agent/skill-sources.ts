@@ -134,7 +134,7 @@ async function archiveFromGitlab(input: SkillSourceInput, options: SkillSourceOp
   const archiveUrl = new URL(`${baseUrl}/api/v4/projects/${encodeURIComponent(String(projectId))}/repository/archive.zip`);
   if (input.ref) archiveUrl.searchParams.set("sha", input.ref);
   // 用户 OAuth 令牌只发往配置的 GitLab origin：禁止重定向，逐跳校验同源，
-    // 避免被 302 诱导把 Authorization 带到第三方 host（与 submodule 同一不变量）。
+  // 避免被 302 诱导把 Authorization 带到第三方 host（与 submodule 同一不变量）。
   const dependencies = options.dependencies ?? {
     resolve: defaultDependencies.resolve,
     request: createPinnedRequest(
