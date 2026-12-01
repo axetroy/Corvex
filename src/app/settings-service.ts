@@ -182,7 +182,7 @@ export class SettingsService {
     try {
       // 按 Server 角色校验：Server 不调用模型，模型密钥与地址来自供应商目录，
       // 用全量校验会把合法配置误判为缺少密钥，导致任何保存都被拒绝。
-      validateConfig(candidate, "server");
+      validateConfig(candidate);
     } catch (error) {
       return { status: 400, body: { error: errorMessage(error) } };
     }

@@ -16,8 +16,8 @@ Corvex 是自托管的 GitLab 协作 Agent，单进程 `server` 模式：Fastify
 ## 目录
 
 ```text
-src/cli.ts         CLI 入口（init / backup / storage / server / check-config）
-src/config/        YAML 加载、按角色校验、运行时设置
+src/cli.ts         CLI 入口（server / backup / storage cleanup / context-report；--env 加载 dotenv）
+src/config/        启动默认值、环境变量覆盖、旧数据迁移与运行时设置
 src/app/           HTTP 生命周期、内联对话 Runner、运维台
 src/app/http/      Fastify 路由、鉴权、响应封装、静态资源
 src/app/ui/        React 运维台入口（App.tsx / main.tsx 与构建配置）
@@ -35,7 +35,7 @@ test/unit/         单元测试；test/fixtures/ 为 CI 配置样本
 ## 编码约定
 
 - ESM + NodeNext：相对导入即使来自 `.ts` 也带 `.js` 后缀；类型用 `import type`。
-- TypeScript `strict`：避免 `any`；YAML、HTTP body、GitLab 响应、模型输出、SQLite 行等外部数据在边界校验并用类型守卫收窄。
+- TypeScript `strict`：避免 `any`；HTTP body、GitLab 响应、模型输出、SQLite 行等外部数据在边界校验并用类型守卫收窄。
 - 优先 Node 内置模块与标准 `fetch`。HTTP 层是 Fastify，改路由时保持现有状态码、响应体、头、auth realm 与日志键不变。新增运行时依赖属于架构决策，先在 `design.md` 论证。
 - 源码注释和 JSDoc 用中文且保持真实；标识符与用户可见日志键用英文。
 - 用户可见文案跟随 `agent.response_language`（`en` / `zh-CN`）。文档双语：`docs/<page>.md` 与 `docs/zh-CN/<page>.md`、`README.md` 与 `README.zh_CN.md`；行为、配置或运维变化要同步两种语言。
@@ -49,7 +49,7 @@ test/unit/         单元测试；test/fixtures/ 为 CI 配置样本
 - 管理中心表格配色的唯一坐标是「Git 存储清理」列表（`.settings-cleanup-list li`，定义在 `SettingsPage.css`）：条目与表头背景 `--bg-subtle`、文字 `--text-secondary` / 12px、边框 `--border-soft`、hover `--bg-hover`、目录代码 `--primary`。统一在 `AdminConsole.css` 用 `.admin-console .admin-console-main .ant-table …` 实现，新增的管理中心表格自动继承；不要在存储、设置等页面另写表格配色。
 - 页面有 nonce CSP：禁止静态 `Modal.confirm` / `message.*` / `notification.*`，改用 `Modal.useModal()` 或 `App.useApp()` 并把 contextHolder 渲染在页面内；动态 `<style>` 由 `src/app/ui/csp.ts` 盖章。
 - 布局：`.app-shell` 左侧栏 + 主内容区；会话列表在左栏；工作区用 `react-resizable-panels`，不要手写拖拽；布局状态存 `localStorage`。
-- 设置项 key 必须与 `runtimeSettingDefinitions` 完全一致（有测试校验）。运行时设置存 SQLite，配置文件只提供初始值。
+- 设置项 key 必须与 `runtimeSettingDefinitions` 完全一致（有测试校验）。运行时设置存 SQLite，没有配置文件；启动值来自内置默认值与 `CORVEX_*` 环境变量覆盖。
 - 运行中执行中的插话属于当前轮次：带 `kind='interjection'` 的用户消息不生成顶层气泡，而是作为一段 `interjection` 过程条目插进该轮次时间线（实时 SSE 与刷新后的快照都要有）；历史插话由迁移按时间回填。
 - 会话头部的「N 个变更文件」标签点击后切到「变更」标签；变更列表支持逐文件撤销，后端以会话 ref 的父提交为基线重建，只移除该文件，不留下反向 diff，且运行中轮次禁止撤销。
 - 仓库搜索：GitLab 的 `search` 对 1-2 字符短词只返回同名项目，短词改为分页拉取可见项目后本地子串过滤；分页按 4 路并发拉取而非逐页串行。候选集在服务端按「相似度（主导）+ `last_activity_at` 活跃度 + 最近会话」综合排序，归档项目降级；排序纯函数放在 `src/app/http/ops/project-ranking.ts`，路由只负责取候选、排序和按页切片。

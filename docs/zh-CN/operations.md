@@ -8,26 +8,28 @@
 - SQLite 与 Git 数据必须存储在持久且可写的卷中，不能依赖容器临时文件系统。Corvex 使用 SQLite WAL 模式；应选择可靠支持 SQLite 锁定的本地文件系统/卷，不要假定任意网络文件系统都适用。
 - 保持系统时间同步。每日模型预算按 UTC 记账。
 
-SQLite 通过 Node.js 内置的 `node:sqlite` 模块运行，不需要原生扩展或额外部署 SQLite 服务。构建 TypeScript 应用后，启动单进程 Server（HTTP 与内联对话）：
+SQLite 通过 Node.js 内置的 `node:sqlite` 模块运行，不需要原生扩展或额外部署 SQLite 服务。所有配置都在 SQLite（运行时设置、模型供应商、GitLab OAuth、执行环境）或 `CORVEX_*` 环境变量中，不再有配置文件。构建 TypeScript 应用后，启动单进程 Server（HTTP 与内联对话）：
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm start -- --config configs/config.yaml server
+pnpm start
 ```
 
-默认配置路径是 `configs/config.yaml`；可通过 `--config /path/to/config.yaml` 指定其他文件。启动前可用 `check-config --config ... [--for server|storage]` 校验配置。CLI 仅有 `init`、`check-config`、`server`、`backup`、`storage cleanup` 和 `context-report`；`context-report` 对已有会话离线生成上下文治理报告，不调用模型、也不改写会话：
+CLI 完整形式为 `corvex [--env path] [server|backup|storage cleanup|context-report]`：不带子命令（或 `server`）启动 Server，`backup` 与 `storage cleanup` 是维护命令，`context-report` 对已有会话离线生成上下文治理报告，不调用模型、也不改写会话：
 
 ```sh
-pnpm start context-report --config configs/config.yaml --min-turns 10 --limit 20 --output context-report.md
+pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.md
 ```
+
+`--env <path>` 从 dotenv 文件加载启动覆盖。默认值：存储 `~/.corvex`、数据库 `~/.corvex/state/corvex.db`、监听 `0.0.0.0:8080`；`backup --database` 同样默认指向该数据库路径。旧版 `./data/corvex` 与 `./data/state/corvex.db` 的数据会在启动时一次性复制到 `~/.corvex`（标记 `.migrated-from-legacy`）；设置 `CORVEX_STORAGE_ROOT` 或 `CORVEX_DATABASE` 会跳过迁移。没有 `init`、`check-config`、`--config` 或 `--for`，也没有 `events` 命令。
 
 报告是 Markdown 表格，逐会话列出估算 token、ACP 上下文占用、折叠提示判定、可压缩 token 数与活跃块数。Webhook 事件及其 `events` 命令已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
 ## Docker Compose
 
-1. `.env` 只用于可选的启动兜底（GitLab 读/写令牌与模型 API Key）；建议把凭据保存在运维台设置页。妥善保护此文件，不要提交到版本控制。
-2. 复制 `configs/config.example.yaml` 为 `configs/config.yaml`；GitLab 地址与 OAuth 凭据在安装页填写。每个用户只能搜索到自己 GitLab 令牌可见的项目。
+1. `.env` 只用于可选的部署/启动覆盖（镜像标签、资源限制，或 `CORVEX_GITLAB_BASE_URL` 等 `CORVEX_*` 变量）；建议把凭据保存在运维台设置页。妥善保护此文件，不要提交到版本控制。
+2. 不再需要复制配置文件。Compose 设置 `CORVEX_STORAGE_ROOT=/data/corvex` 与 `CORVEX_DATABASE=/data/corvex/state/corvex.db`，数据留在命名卷中，旧数据迁移会被跳过。GitLab 地址与 OAuth 凭据在安装页填写，模型供应商在设置页维护；每个用户只能搜索到自己 GitLab 令牌可见的项目。
 3. 启动 Server：
 
    ```sh
@@ -35,11 +37,7 @@ pnpm start context-report --config configs/config.yaml --min-turns 10 --limit 20
    docker compose --env-file .env -f deploy/compose.yaml up -d
    ```
 
-4. 如需处理模型任务，在运维台配置模型及其 API Key，然后重建 Server 容器：
-
-   ```sh
-   docker compose --env-file .env -f deploy/compose.yaml up -d --force-recreate corvex
-   ```
+4. 打开 `/ops`，在 `/setup` 填写 GitLab OAuth Application 信息，登录后于「设置 → 模型」添加供应商与模型。第一个模型会自动激活，后续切换无需重建容器即可作用于下一轮。
 
 单个服务将命名卷 `corvex-data` 挂载到 `/data/corvex`；数据库和 Git 根目录都位于此卷中，并映射 8080 端口。示例 Compose 使用只读容器根文件系统、临时 `/tmp`、移除 Linux capabilities 并启用 `no-new-privileges`。
 
@@ -87,32 +85,31 @@ Server 记录 OAuth 登录、对话轮次的领取与状态变化、模型调用
 先预览旧 worktree 和项目镜像，再决定是否删除：
 
 ```sh
-pnpm start -- storage cleanup --config configs/config.yaml --older-than-days 1
-pnpm start -- storage cleanup --config configs/config.yaml --older-than-days 1 --apply
+pnpm start -- storage cleanup --older-than-days 1
+pnpm start -- storage cleanup --older-than-days 1 --apply
 ```
 
 默认只做 dry-run；清理会跳过活动 worktree、仍有排队或运行中轮次的对话，以及被对话引用的项目镜像，只处理超过设定期限的目录。执行实际清理前请停止 Server，避免与正在执行的轮次竞争。Compose 部署可从 Server 容器运行：
 
 ```sh
 docker compose --env-file .env -f deploy/compose.yaml exec corvex \
-  node /app/dist/cli.js storage cleanup --config /etc/corvex/config.yaml --apply
+  node /app/dist/cli.js storage cleanup --apply
 ```
 
 ## 备份、恢复和保留期限
 
-服务运行期间可以创建 SQLite 在线备份；输出文件必须不存在：
+服务运行期间可以创建 SQLite 在线备份；输出文件必须不存在。`--database` 可选，默认指向 `~/.corvex/state/corvex.db`：
 
 ```sh
 pnpm start -- backup \
-  --database ./data/state/corvex.db \
-  --output ./data/backups/corvex-$(date +%Y%m%d%H%M%S).db
+  --output ~/.corvex/backups/corvex-$(date +%Y%m%d%H%M%S).db
 ```
 
 容器部署时，应在可访问挂载数据库且安装了项目依赖的环境中运行备份命令。备份应采用与生产数据库相同的加密和访问控制策略。
 
 恢复前停止 Server，先保留当前数据库用于回滚，再将已验证的备份替换到配置的数据库路径，然后重启 Server。不要覆盖正在使用的数据库。
 
-Server 启动时执行清理，之后约每 24 小时清理一次。已结束的对话轮次、轨迹、执行步骤与每日 Token 用量按 `storage.retention_days`（默认 90 天）清理；审计记录按 `storage.audit_retention_days`（默认 365 天）清理。排队和运行中的轮次会保留。空闲超过保留期的对话连同消息一并删除，但仍有排队或运行中轮次的对话不会被丢弃。轨迹为在控制台完整呈现会话，会保留模型提示词与上下文、工具参数与结果及模型输出，且会脱敏并限长；其中仍可能包含仓库源码、diff、网页内容或秘密信息。请妥善保护数据库和备份，通过 HTTPS 访问控制台，并严格限制操作员权限。`storage.root` 中的 Git 镜像、worktree 与会话 ref 不受数据库清理管理；孤儿 ref 与不可达对象由单独的 ref 清理和镜像 GC 回收，请监控磁盘空间并制定相应维护策略。
+Server 启动时执行清理，之后约每 24 小时清理一次。已结束的对话轮次、轨迹、执行步骤与每日 Token 用量按运行时设置 `storage_retention_days`（默认 90 天）清理；审计记录按 `storage_audit_retention_days`（默认 365 天）清理。排队和运行中的轮次会保留。空闲超过保留期的对话连同消息一并删除，但仍有排队或运行中轮次的对话不会被丢弃。轨迹为在控制台完整呈现会话，会保留模型提示词与上下文、工具参数与结果及模型输出，且会脱敏并限长；其中仍可能包含仓库源码、diff、网页内容或秘密信息。请妥善保护数据库和备份，通过 HTTPS 访问控制台，并严格限制操作员权限。存储根目录（`~/.corvex` 或配置的 `CORVEX_STORAGE_ROOT`）中的 Git 镜像、worktree 与会话 ref 不受数据库清理管理；孤儿 ref 与不可达对象由单独的 ref 清理和镜像 GC 回收，请监控磁盘空间并制定相应维护策略。
 
 ## 升级与开发
 

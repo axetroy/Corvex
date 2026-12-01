@@ -82,17 +82,12 @@ interface ExecutionBackend {
 
 ### 4.3 后端选择
 
-- 由配置 `execution.backend` 决定，启动期解析，不随会话变化。
+- 由管理中心保存的 `execution.backend` 决定，对所有会话一致；环境变量仅在首次保存前提供启动默认值。
 - 生产环境（非开发模式）设为 `local` → `validateConfig` 直接失败。
 
 ## 5. 配置
 
-执行环境是**安全边界配置**——只有管理员能改，且保存前必须走完整 `validateConfig`（含 fail-closed），不进通用运行时设置（避免普通用户或半套配置绕过隔离）。配置有两个来源，优先级从高到低：
-
-1. **管理中心 UI**（管理员专属）：`GET/PUT /api/ops/admin/execution`，存 SQLite `execution_config` 表，保存即生效（后端在每轮 `runSession` 时从配置重建）。适用于日常调整开关、后端、镜像、限额。
-2. **YAML / 环境变量**（文件兜底）：提供初始值，作为 SQLite 无覆盖项时的回退，也是容器化部署的引导入口。改 YAML 需重启。
-
-无论从哪个入口保存，都必须通过同一套校验：生产禁 `local`、sandbox 必须有 image/socket、限额在合理区间。任何校验失败都拒绝写入。
+执行环境是**安全边界配置**——只有管理员能改，且保存前必须走完整 `validateConfig`（含 fail-closed），不进通用运行时设置（避免普通用户或半套配置绕过隔离）。配置保存在 SQLite `execution_config` 表，唯一日常入口是管理中心 UI（管理员专属）：`GET/PUT /api/ops/admin/execution`，保存即生效（后端在每轮 `runSession` 时从配置重建），适用于调整开关、后端、镜像与限额。`CORVEX_EXECUTION_*` 环境变量只在首次保存前提供启动默认值，也是容器化部署的引导入口；不再有 YAML 配置文件。无论从哪个入口设置，都必须通过同一套校验：生产禁 `local`、sandbox 必须有 image/socket、限额在合理区间。任何校验失败都拒绝写入。
 
 `tmpfs_size_mb` 必须与 `max_output_bytes` 解耦：后者只是输出捕获上限（默认 256 KiB），若用它推导 `/tmp` 容量，npm/yarn/pip 的缓存写入会立刻 ENOSPC。容器内 `HOME=/tmp`、临时文件走会话级 `/tmp`（会话删除或保留裁剪时一并清理，超过 `tmpfs_size_mb` 守卫值会清空并给模型提示）；而 `XDG_CACHE_HOME`、`npm_config_cache`、`YARN_CACHE_FOLDER`、`PIP_CACHE_DIR` 指向专用持久挂载 `/corvex-cache`（宿主 `exec-cache/<projectId>`），避免全量安装把 tmpfs 写满，也避免模型把缓存重定向到 worktree（如 `.yarn-cache`）污染改动。
 
@@ -100,45 +95,22 @@ interface ExecutionBackend {
 
 `max_output_bytes` 只控制 Corvex **捕获**多少字节返回给模型和终端；Docker 仍把命令的完整 stdout/stderr 写进宿主上的容器日志文件，一个无限打印的命令（如 `yes`）能撑爆 `/var/lib/docker/containers/*-json.log`。因此容器固定使用 `--log-driver json-file` 并加上 `--log-opt max-size=<log_max_size_mb>m` / `--log-opt max-file=<log_max_file>`，在日志写入侧做轮转硬限，与输出捕获预算相互独立。
 
-```yaml
-execution:
-  # 总开关，默认 false；关闭时模型看不到 run_command 工具
-  enabled: true
-  # 后端：sandbox（生产）| local（仅开发）
-  backend: sandbox
-  sandbox:
-    runtime: docker            # docker | podman
-    image: "corvex-exec:latest"
-    socket: "/var/run/docker.sock"
-    memory: "2g"
-    cpus: 1
-    pids_limit: 256
-    tmpfs_size_mb: 2048        # 会话级 /tmp 的大小守卫（16–4096），与 max_output_bytes 无关；包缓存另走 /corvex-cache
-    log_max_size_mb: 4         # Docker json-file 日志单文件上限（1–1024）
-    log_max_file: 2            # 保留的日志文件个数（1–100）
-    network: bridge            # bridge（默认，允许联网装依赖）| none（完全禁网）
-    read_only_mounts: []
-    timeout: 600s
-    max_output_bytes: 262144
-  local:
-    allow_unsafe: true         # 显式确认"知道不安全"
-    timeout: 600s
-    max_output_bytes: 262144
-```
-
-环境变量覆盖（与现有 `CORVEX_STORAGE_ROOT` 风格一致）：
+启动期环境变量覆盖（与 `CORVEX_STORAGE_ROOT` 等启动变量风格一致，仅作 SQLite 首次保存前的默认值）：
 
 ```
 CORVEX_EXECUTION_ENABLED=true
 CORVEX_EXECUTION_BACKEND=sandbox
+CORVEX_EXECUTION_SANDBOX_IMAGE=corvex-exec:latest
 CORVEX_EXECUTION_SANDBOX_SOCKET=/var/run/docker.sock
+CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB=2048
+CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB=4
 ```
 
 校验规则：
 
 - `enabled: false` 时其余字段忽略；
-- `backend: sandbox` 时 `sandbox.image` / `sandbox.socket` / `sandbox.runtime` 必填；
-- 非开发模式 `backend: local` → 启动失败（fail-closed）；
+- `backend: sandbox` 时 image / socket / runtime 必填；
+- 非开发模式 `backend: local` → 校验失败，拒绝写入并在启动时 fail-closed；
 - 超时、输出上限、资源限额必须为正且在合理区间。
 
 ## 6. 授权与审计

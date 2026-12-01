@@ -1,4 +1,4 @@
-.PHONY: build test lint typecheck run init config-check deploy
+.PHONY: build test lint typecheck run deploy
 
 build:
 	pnpm run build
@@ -12,14 +12,8 @@ lint:
 typecheck:
 	pnpm run typecheck
 
-run:
-	pnpm start -- --config configs/config.yaml server
-
-init: build
-	pnpm start -- init --config configs/config.yaml
-
-config-check: build
-	pnpm start -- --config configs/config.yaml check-config
+run: build
+	pnpm start server
 
 deploy:
 	docker compose --env-file .env -f deploy/compose.yaml pull corvex

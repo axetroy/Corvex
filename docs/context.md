@@ -44,7 +44,7 @@ All summaries, notices and snapshots pass through the shared redaction and size 
 `context-report` runs the ACP decision logic over existing conversations without calling a model or modifying them:
 
 ```sh
-pnpm start context-report --config configs/config.yaml --min-turns 10 --limit 20 --output context-report.md
+pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.md
 ```
 
 It reports each conversation's estimated tokens, context usage, whether the kernel would nudge, the compressible token count and active block count. Token counts come from persisted session entries when available, because those include tool results; older conversations fall back to stored message text. See [Operations](./operations.md) for other CLI commands.

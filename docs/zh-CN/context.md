@@ -44,7 +44,7 @@
 `context-report` 在已有会话上重放 ACP 判定逻辑，不调用模型、也不修改会话：
 
 ```sh
-pnpm start context-report --config configs/config.yaml --min-turns 10 --limit 20 --output context-report.md
+pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.md
 ```
 
 报告列出每个会话的估算 token、上下文占用、内核是否会提示折叠、可压缩 token 数与活跃块数。若存在持久化会话条目，token 统计会优先使用它（因为其中包含工具结果）；旧会话则回退到已存正文。其它 CLI 命令见[运行与运维](./operations.md)。

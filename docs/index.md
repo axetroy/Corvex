@@ -51,8 +51,7 @@ Corvex turns a GitLab repository into a durable collaborator. Each conversation 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm start -- init      # copy configs/config.example.yaml to configs/config.yaml
-pnpm start -- --config configs/config.yaml server
+pnpm start              # equivalent to `pnpm start -- server`
 ```
 
-Open `/ops`, complete the GitLab OAuth2 setup, add a model provider, and start a conversation. See [Getting started](./guide) for the full walkthrough and [Configuration](./configuration) for every setting.
+There is no config file: defaults are `~/.corvex` for storage and `~/.corvex/state/corvex.db` for the database, with startup overrides available through `CORVEX_*` environment variables (or `--env <path>`). Legacy `./data` data is migrated to `~/.corvex` once at startup. Open `/ops`, complete the GitLab OAuth2 setup, add a model provider, and start a conversation. See [Getting started](./guide) for the full walkthrough and [Configuration](./configuration) for every setting.

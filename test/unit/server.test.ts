@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -593,23 +593,19 @@ describe("CorvexServer", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const root = await mkdtemp(join(tmpdir(), "corvex-settings-"));
-    const configPath = join(root, "config.yaml");
-    // 模型密钥在控制台保存；保存设置时按 Server 角色校验。
-    await writeFile(configPath, JSON.stringify({
-      server: { listen: "127.0.0.1:0" },
-      gitlab: { base_url: "https://gitlab.example.com" },
-      storage: { root, database: join(root, "state.db") },
-      agent: {},
-    }), "utf8");
+    // 没有配置文件；启动路径由默认值与环境变量决定。
+    vi.stubEnv("CORVEX_STORAGE_ROOT", root);
+    vi.stubEnv("CORVEX_DATABASE", join(root, "state.db"));
+    vi.stubEnv("CORVEX_LISTEN", "127.0.0.1:0");
     const { loadConfig } = await import("../../src/config/config.js");
-    const config = await loadConfig(configPath, "server");
+    const config = await loadConfig();
     // 模拟运维台已保存的控制台凭据。
     config.operations.username = "operator";
     config.operations.password = "a secure password with 16 chars";
     const store = await AppStore.open(":memory:");
     const authHeaders = sessionHeaders(store);
     const controller = new AbortController();
-    const application = new CorvexServer(config, store, configPath);
+    const application = new CorvexServer(config, store, undefined);
     const running = application.run(controller.signal);
     try {
       for (let attempt = 0; attempt < 20; attempt++) {
@@ -635,7 +631,7 @@ describe("CorvexServer", () => {
         configPath: string | null;
       };
       expect(initialBody.editable).toBe(true);
-      expect(initialBody.configPath).toBe(configPath);
+      expect(initialBody.configPath).toBeNull();
       expect(initialBody.settings).toMatchObject({ context_window: 131_072, summary_enabled: true, response_language: "en" });
       expect(initialBody.overrides).toEqual({});
       // 0 表示自动推导，界面必须拿到生效值，否则看起来像没保存。

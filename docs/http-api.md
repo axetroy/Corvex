@@ -468,7 +468,7 @@ Each endpoint below is one line. Expand it to see the request **input** and resp
 
 **Input:** none.
 
-**Output:** the effective settings map, including `updated_at` / `updated_by` for overridden keys.
+**Output:** the effective settings map, including `updated_at` / `updated_by` for overridden keys and `configPath: null` (there is no config file).
 </details>
 
 <details>
@@ -546,7 +546,7 @@ Each endpoint below is one line. Expand it to see the request **input** and resp
 
 **Input:** execution config fields (enabled, backend, sandbox/local limits) for `PUT`.
 
-**Output:** the execution config; stored in SQLite and validated fail-closed. YAML/env is the file fallback.
+**Output:** the execution config; stored in SQLite and validated fail-closed. `CORVEX_EXECUTION_*` environment variables only seed startup defaults before the first save.
 </details>
 
 <details>

@@ -35,7 +35,7 @@ export class ExecutionConfigService {
       const parsed = JSON.parse(stored.value) as unknown;
       const candidate = structuredClone(this.baseline);
       candidate.execution = this.normalize(parsed);
-      validateConfig(candidate, "server");
+      validateConfig(candidate);
       this.config.execution = candidate.execution;
       this.onApplied?.(this.config);
       console.info("applied stored execution config", { updatedBy: stored.updatedBy });
@@ -92,7 +92,7 @@ export class ExecutionConfigService {
       const merged = this.normalize(incoming);
       const candidate = structuredClone(this.baseline);
       candidate.execution = merged;
-      validateConfig(candidate, "server");
+      validateConfig(candidate);
       this.store.saveExecutionConfig(JSON.stringify(merged), actor);
       this.config.execution = merged;
       this.onApplied?.(this.config);

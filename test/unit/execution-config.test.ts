@@ -1,33 +1,25 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadConfig } from "../../src/config/config.js";
+import { applyEnvOverrides, createDefaultConfig } from "../../src/config/config.js";
 
-describe("execution config parsing", () => {
-  let directory = "";
-  afterEach(async () => {
-    if (directory) await rm(directory, { recursive: true, force: true });
-    directory = "";
+const envNames = [
+  "CORVEX_EXECUTION_ENABLED", "CORVEX_EXECUTION_BACKEND", "CORVEX_EXECUTION_SANDBOX_IMAGE",
+  "CORVEX_EXECUTION_SANDBOX_SOCKET", "CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB",
+  "CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB",
+] as const;
+
+const originalEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+
+describe("execution config", () => {
+  afterEach(() => {
+    for (const name of envNames) {
+      const value = originalEnv[name];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
 
-  async function configWith(yaml: string) {
-    directory = await mkdtemp(join(tmpdir(), "corvex-exec-config-"));
-    const path = join(directory, "config.yaml");
-    await writeFile(path, yaml);
-    return loadConfig(path, "server");
-  }
-
-  const base = `
-server:
-  listen: "127.0.0.1:8080"
-storage:
-  root: "./data/corvex"
-  database: "./data/state.db"
-`;
-
-  it("defaults execution to disabled with sandbox backend", async () => {
-    const config = await configWith(base);
+  it("defaults execution to disabled with sandbox backend", () => {
+    const config = createDefaultConfig();
     expect(config.execution).toMatchObject({
       enabled: false,
       backend: "sandbox",
@@ -36,42 +28,31 @@ storage:
     });
   });
 
-  it("parses sandbox config and duration strings", async () => {
-    const config = await configWith(base + `
-execution:
-  enabled: true
-  backend: sandbox
-  sandbox:
-    image: "corvex-exec:latest"
-    socket: "/var/run/docker.sock"
-    runtime: podman
-    memory: "4g"
-    cpus: 2
-    pids_limit: 512
-    network: bridge
-    timeout: 2m
-    max_output_bytes: 1048576
-`);
+  it("applies execution environment overrides", () => {
+    const config = createDefaultConfig();
+    process.env.CORVEX_EXECUTION_ENABLED = "true";
+    process.env.CORVEX_EXECUTION_BACKEND = "local";
+    process.env.CORVEX_EXECUTION_SANDBOX_IMAGE = "corvex-exec:latest";
+    process.env.CORVEX_EXECUTION_SANDBOX_SOCKET = "/var/run/docker.sock";
+    process.env.CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB = "4096";
+    process.env.CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB = "8";
+    applyEnvOverrides(config);
     expect(config.execution).toMatchObject({
       enabled: true,
-      backend: "sandbox",
+      backend: "local",
       sandbox: {
         image: "corvex-exec:latest",
         socket: "/var/run/docker.sock",
-        runtime: "podman",
-        cpus: 2,
-        pidsLimit: 512, tmpfsSizeMb: 2048, logMaxSizeMb: 4, logMaxFile: 2,
-        network: "bridge",
-        timeoutMs: 120_000,
-        maxOutputBytes: 1_048_576,
+        tmpfsSizeMb: 4_096,
+        logMaxSizeMb: 8,
       },
     });
   });
 
-  it("rejects an invalid backend value", async () => {
-    await expect(configWith(base + `
-execution:
-  backend: vm
-`)).rejects.toThrow(/execution.backend must be one of/);
+  it("ignores an invalid backend value and keeps the default", () => {
+    const config = createDefaultConfig();
+    process.env.CORVEX_EXECUTION_BACKEND = "vm";
+    applyEnvOverrides(config);
+    expect(config.execution.backend).toBe("sandbox");
   });
 });

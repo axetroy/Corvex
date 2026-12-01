@@ -17,33 +17,38 @@ Persistent conversations are the only execution path. Once the service is runnin
 - Persistent writable storage for the SQLite database, Git mirrors and conversation worktrees. Keep it across restarts.
 - No inbound webhook URL is needed.
 
-## 1. Prepare configuration and secrets
+## 1. Prepare storage and secrets
 
-Build the CLI and initialize a configuration template:
+Build the application:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm start -- init
 ```
 
-Copy `configs/config.example.yaml` to `configs/config.yaml`. The template is intentionally small: it contains only the listener and storage paths. The GitLab base URL, OAuth application, model providers, budgets, tool switches and retention values are managed in the console and stored in SQLite; the config file supplies their initial values only.
+Corvex has no configuration file and no `init` step. Storage defaults to `~/.corvex`, the SQLite database to `~/.corvex/state/corvex.db`, and the listener to `0.0.0.0:8080`. A small set of `CORVEX_*` environment variables can override these startup values; `--env <path>` loads them from a dotenv file (relative paths resolve from the working directory, and variables already in the process environment win):
 
 ```sh
-# Optional startup fallback; the effective value comes from console Settings.
+# Optional startup overrides; effective values saved in the console take precedence.
+# CORVEX_LISTEN=0.0.0.0:8080
+# CORVEX_STORAGE_ROOT=/var/lib/corvex
+# CORVEX_DATABASE=/var/lib/corvex/state/corvex.db
 # CORVEX_GITLAB_BASE_URL=https://gitlab.example.com
+
+pnpm start -- --env .env
 ```
 
-No GitLab PAT, OAuth credentials or model API key are required at startup. GitLab access is always performed with the token of the user signed in to the console, so permissions are exactly that user's GitLab permissions. Refer to the [configuration reference](./configuration) for every setting and its limits.
+Everything else — model providers and keys, GitLab OAuth, budgets, tool switches and retention — is stored in SQLite and edited in the console. No GitLab PAT, OAuth credentials or model API key are required at startup. GitLab access is always performed with the token of the user signed in to the console, so permissions are exactly that user's GitLab permissions. Refer to the [configuration reference](./configuration) for every setting and its limits.
+
+> **Migrating an older install:** data under `./data/corvex` and `./data/state/corvex.db` is copied to `~/.corvex` once at CLI startup, guarded by the `.migrated-from-legacy` marker. Setting `CORVEX_STORAGE_ROOT` or `CORVEX_DATABASE` skips the migration so you can manage paths yourself.
 
 ## 2. Start the server
 
 ```sh
-pnpm start -- --config configs/config.yaml check-config
-pnpm start -- --config configs/config.yaml server
+pnpm start
 ```
 
-`server` is the only runtime mode: it serves HTTP and runs conversations inline in the same process. The default listener is `0.0.0.0:8080`. Put it behind HTTPS when exposing it to users; do not expose the service directly to an untrusted network without appropriate network controls.
+With no subcommand the CLI starts the single Server process (`pnpm start -- server` is equivalent). It serves HTTP and runs conversations inline in the same process. The default listener is `0.0.0.0:8080`. Put it behind HTTPS when exposing it to users; do not expose the service directly to an untrusted network without appropriate network controls.
 
 ## 3. Sign in and configure GitLab OAuth
 

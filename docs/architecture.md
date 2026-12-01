@@ -54,7 +54,7 @@ Within a turn, tool results are truncated deterministically before they enter se
 
 If the provider still reports an overflow (`context length exceeded` and similar), `isContextOverflowError` recognizes it and one more aggressive retry drops the history entirely. With `agent.auto_context_tune` enabled, a recognized overflow lowers the effective context window only for that session's retry; the stored model configuration is unchanged.
 
-These keys, the active model and the response language are editable at runtime from the console Settings page. The Server validates them against the same definitions it uses for the config file, stores the overridden keys with the operator and timestamp, records an `update_settings` audit entry, and reapplies them at startup. The page returns an `effective` map computed with the same resolve functions as the runtime, so an entered value overridden by a safe floor is shown as such instead of looking ignored.
+These keys, the active model and the response language are editable at runtime from the console Settings page. The Server validates them against the same runtime setting definitions, stores the overridden keys with the operator and timestamp, records an `update_settings` audit entry, and reapplies them at startup. The page returns an `effective` map computed with the same resolve functions as the runtime, so an entered value overridden by a safe floor is shown as such instead of looking ignored.
 
 ## Persistence and retention
 

@@ -7,26 +7,28 @@
 - SQLite and Git data need persistent, writable storage. Avoid ephemeral container filesystems. Since Corvex uses SQLite WAL mode, use a local filesystem/volume with reliable SQLite locking rather than assuming arbitrary network filesystems are suitable.
 - Keep system time synchronized. Daily model budget accounting uses UTC.
 
-SQLite is embedded through Node's built-in `node:sqlite` module; the application does not require a native addon or separate SQLite service. Build the TypeScript application and start the single Server process (HTTP and inline conversation turns):
+SQLite is embedded through Node's built-in `node:sqlite` module; the application does not require a native addon or separate SQLite service. All configuration lives in SQLite (runtime settings, model providers, GitLab OAuth and execution config) or in `CORVEX_*` environment variables; there is no config file. Build the TypeScript application and start the single Server process (HTTP and inline conversation turns):
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm start -- --config configs/config.yaml server
+pnpm start
 ```
 
-The default config path is `configs/config.yaml`; pass `--config /path/to/config.yaml` to use another file. `check-config` validates the file, `init` writes a template, and `backup` and `storage cleanup` are maintenance commands. `context-report` is an offline context-governance report over existing conversations; it does not call a model or modify conversations:
+The full CLI is `corvex [--env path] [server|backup|storage cleanup|context-report]`: no subcommand (or `server`) starts the Server, `backup` and `storage cleanup` are maintenance commands, and `context-report` is an offline context-governance report over existing conversations; it does not call a model or modify conversations:
 
 ```sh
-pnpm start context-report --config configs/config.yaml --min-turns 10 --limit 20 --output context-report.md
+pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.md
 ```
 
-It prints a Markdown table with each conversation's estimated tokens, ACP context usage, nudge decision, compressible token count and active block count. There is no `events` command.
+`--env <path>` loads startup overrides from a dotenv file. Defaults are storage `~/.corvex`, database `~/.corvex/state/corvex.db` and listener `0.0.0.0:8080`; `backup --database` defaults to the same database path. Data from an older `./data/corvex` + `./data/state/corvex.db` install is copied to `~/.corvex` once at startup (marker `.migrated-from-legacy`); setting `CORVEX_STORAGE_ROOT` or `CORVEX_DATABASE` skips that migration. There is no `init`, `check-config`, `--config` or `--for`, and no `events` command.
+
+It prints a Markdown table with each conversation's estimated tokens, ACP context usage, nudge decision, compressible token count and active block count.
 
 ## Docker Compose
 
-1. Copy `.env.example` to `.env` only for optional bootstrap values (listener, storage, GitLab base URL). Keep this file private and do not commit it. There are no shared GitLab tokens: OAuth credentials and model API keys are configured in the console, and every GitLab call uses the signed-in user's token.
-2. Copy `configs/config.example.yaml` to `configs/config.yaml`. The template only contains the listener and storage paths; set the GitLab base URL, tokens, model providers and OAuth application in the console. The console searches every project visible to the signed-in user's GitLab token.
+1. Copy `.env.example` to `.env` only for optional deployment/bootstrap values (image tag, resource limits, or `CORVEX_*` overrides such as `CORVEX_GITLAB_BASE_URL`). Keep this file private and do not commit it. There are no shared GitLab tokens: OAuth credentials and model API keys are configured in the console, and every GitLab call uses the signed-in user's token.
+2. There is no config file to copy. Compose sets `CORVEX_STORAGE_ROOT=/data/corvex` and `CORVEX_DATABASE=/data/corvex/state/corvex.db`, so storage stays in the named volume and the legacy-data migration is skipped. Set the GitLab base URL, model providers and OAuth application in the console. The console searches every project visible to the signed-in user's GitLab token.
 3. Start the Server:
 
    ```sh
@@ -77,34 +79,33 @@ The Server logs OAuth sign-ins, conversation creation, turn start and completion
 Preview old workspaces and project mirrors before removing them:
 
 ```sh
-pnpm start -- storage cleanup --config configs/config.yaml --older-than-days 1
-pnpm start -- storage cleanup --config configs/config.yaml --older-than-days 1 --apply
+pnpm start -- storage cleanup --older-than-days 1
+pnpm start -- storage cleanup --older-than-days 1 --apply
 ```
 
 Cleanup is dry-run by default, excludes active workspaces, conversations with queued or running turns, and projects referenced by conversations, and removes only directories older than the selected age. Stop the Server before applying a cleanup to avoid races with a newly queued turn. For Compose, run the command in the Server container:
 
 ```sh
 docker compose --env-file .env -f deploy/compose.yaml exec corvex \
-  node /app/dist/cli.js storage cleanup --config /etc/corvex/config.yaml --apply
+  node /app/dist/cli.js storage cleanup --apply
 ```
 
 ## Backup, restore, and retention
 
-Create an online SQLite backup while the service is running. The destination must not already exist:
+Create an online SQLite backup while the service is running. The destination must not already exist. `--database` is optional and defaults to `~/.corvex/state/corvex.db`:
 
 ```sh
 pnpm start -- backup \
-  --database ./data/state/corvex.db \
-  --output ./data/backups/corvex-$(date +%Y%m%d%H%M%S).db
+  --output ~/.corvex/backups/corvex-$(date +%Y%m%d%H%M%S).db
 ```
 
 For a container deployment, run the backup command in an environment that can access the mounted database and has the Corvex executable. Protect backups with the same encryption and access controls as the live database; they contain provider API keys and encrypted user tokens.
 
 To restore, stop the Server, preserve the current database for rollback, replace it with a verified backup at the configured database path, and restart the Server. Do not overwrite a live database.
 
-The Server runs retention cleanup at startup and then approximately every 24 hours. Terminal conversation turns, their trace and execution records, cleanup logs and daily token usage use `storage.retention_days` (90 days by default). Audit events use `storage.audit_retention_days` (365 days by default). Queued and running turns are retained. Conversations idle for longer than the retention window are deleted with their messages and turns; a conversation with a queued or running turn is kept so an active conversation is never dropped. Deleting a conversation also removes its Git worktree and saved-changes ref, and startup prunes orphan refs and garbage-collects unreachable mirror objects.
+The Server runs retention cleanup at startup and then approximately every 24 hours. Terminal conversation turns, their trace and execution records, cleanup logs and daily token usage use the runtime setting `storage_retention_days` (90 days by default). Audit events use `storage_audit_retention_days` (365 days by default). Queued and running turns are retained. Conversations idle for longer than the retention window are deleted with their messages and turns; a conversation with a queued or running turn is kept so an active conversation is never dropped. Deleting a conversation also removes its Git worktree and saved-changes ref, and startup prunes orphan refs and garbage-collects unreachable mirror objects.
 
-Trajectory data is redacted and size-capped in `src/store.ts`, but it intentionally retains model prompts, tool arguments and results, and model outputs so the console can render the complete session; it may contain repository source, diffs, webpage content or other sensitive text. Protect the database, backups and agent console accordingly, use HTTPS, and restrict operator access. Git mirrors under `storage.root` are not covered by this database cleanup; monitor disk use and define a separate mirror maintenance policy.
+Trajectory data is redacted and size-capped in `src/store.ts`, but it intentionally retains model prompts, tool arguments and results, and model outputs so the console can render the complete session; it may contain repository source, diffs, webpage content or other sensitive text. Protect the database, backups and agent console accordingly, use HTTPS, and restrict operator access. Git mirrors under the storage root (`~/.corvex` by default, or `CORVEX_STORAGE_ROOT`) are not covered by this database cleanup; monitor disk use and define a separate mirror maintenance policy.
 
 ## Upgrades and development
 

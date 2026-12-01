@@ -468,7 +468,7 @@ Corvex 只暴露一组 HTTP 服务：健康与指标探测、GitLab OAuth2 安�
 
 **输入：** 无。
 
-**输出：** 生效设置映射，含被覆盖键的 `updated_at` / `updated_by`。
+**输出：** 生效设置映射，含被覆盖键的 `updated_at` / `updated_by`，以及 `configPath: null`（不再读取配置文件）。
 </details>
 
 <details>
@@ -546,7 +546,7 @@ Corvex 只暴露一组 HTTP 服务：健康与指标探测、GitLab OAuth2 安�
 
 **输入：** `PUT` 时为执行环境字段（开关、后端、沙箱/本地限额）。
 
-**输出：** 执行环境配置；存 SQLite 并做 fail-closed 校验，YAML/环境变量作为文件兜底。
+**输出：** 执行环境配置；存 SQLite 并做 fail-closed 校验，`CORVEX_EXECUTION_*` 环境变量只在首次保存前提供启动默认值。
 </details>
 
 <details>

@@ -1,9 +1,8 @@
 import { constants } from "node:fs";
+import { access, cp, mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isIP } from "node:net";
-import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
 import type { ResponseLanguage, ThinkingLevel } from "../model.js";
 import { normalizeAllowedOrigin, parseSubmoduleHostTokens } from "../git/submodules.js";
 
@@ -211,9 +210,9 @@ export interface ExecutionConfig {
   };
 }
 
-export type ConfigRole = "server" | "storage";
-
-type JsonObject = Record<string, unknown>;
+/** 无配置文件时的默认数据目录：当前用户家目录下的 `.corvex`。 */
+export const defaultStorageRoot = join(homedir(), ".corvex");
+export const defaultDatabasePath = join(defaultStorageRoot, "state", "corvex.db");
 
 const defaults: CorvexConfig = {
   server: { listen: "0.0.0.0:8080", readTimeout: 5_000, shutdownTimeout: 30_000 },
@@ -328,284 +327,94 @@ const defaults: CorvexConfig = {
   },
 };
 
-function object(value: unknown, label: string): JsonObject {
-  if (value === undefined) return {};
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${label} must be a mapping`);
+/** 构造只含默认值的配置；存储路径固定落在用户家目录。 */
+export function createDefaultConfig(): CorvexConfig {
+  const config = structuredClone(defaults);
+  config.storage.root = defaultStorageRoot;
+  config.storage.database = defaultDatabasePath;
+  return config;
+}
+
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+/** 环境变量是唯一的启动覆盖来源；没有配置文件可读。 */
+export function applyEnvOverrides(config: CorvexConfig): void {
+  if (process.env.CORVEX_LISTEN) config.server.listen = process.env.CORVEX_LISTEN;
+  if (process.env.CORVEX_GITLAB_BASE_URL) config.gitlab.baseUrl = process.env.CORVEX_GITLAB_BASE_URL;
+  if (process.env.CORVEX_STORAGE_ROOT) config.storage.root = resolve(process.env.CORVEX_STORAGE_ROOT);
+  if (process.env.CORVEX_DATABASE) config.storage.database = resolve(process.env.CORVEX_DATABASE);
+  if (process.env.CORVEX_MODEL_BASE_URL) config.agent.baseUrl = process.env.CORVEX_MODEL_BASE_URL;
+  if (process.env.CORVEX_MODEL_NAME) config.agent.model = process.env.CORVEX_MODEL_NAME;
+
+  const execution = config.execution;
+  if (process.env.CORVEX_EXECUTION_ENABLED !== undefined) {
+    execution.enabled = process.env.CORVEX_EXECUTION_ENABLED === "true";
   }
-  return value as JsonObject;
-}
-
-function string(value: unknown, fallback: string): string {
-  if (value === undefined) return fallback;
-  if (typeof value !== "string") throw new Error("configuration value must be a string");
-  return value;
-}
-
-function responseLanguage(value: unknown, fallback: ResponseLanguage): ResponseLanguage {
-  const language = string(value, fallback);
-  if (language !== "en" && language !== "zh-CN") {
-    throw new Error('agent.response_language must be "en" or "zh-CN"');
+  if (process.env.CORVEX_EXECUTION_BACKEND === "local" || process.env.CORVEX_EXECUTION_BACKEND === "sandbox") {
+    execution.backend = process.env.CORVEX_EXECUTION_BACKEND;
   }
-  return language;
+  if (process.env.CORVEX_EXECUTION_SANDBOX_IMAGE) execution.sandbox.image = process.env.CORVEX_EXECUTION_SANDBOX_IMAGE;
+  if (process.env.CORVEX_EXECUTION_SANDBOX_SOCKET) execution.sandbox.socket = process.env.CORVEX_EXECUTION_SANDBOX_SOCKET;
+  execution.sandbox.tmpfsSizeMb = envNumber(
+    "CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB", execution.sandbox.tmpfsSizeMb,
+  );
+  execution.sandbox.logMaxSizeMb = envNumber(
+    "CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB", execution.sandbox.logMaxSizeMb,
+  );
 }
 
-function number(value: unknown, fallback: number): number {
-  if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error("configuration value must be a finite number");
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path, constants.F_OK);
+    return true;
+  } catch {
+    return false;
   }
-  return value;
 }
 
-function boolean(value: unknown, fallback: boolean): boolean {
-  if (value === undefined) return fallback;
-  if (typeof value !== "boolean") throw new Error("configuration value must be a boolean");
-  return value;
+/**
+ * 把旧版 `./data` 下的数据一次性迁移到 `~/.corvex`。
+ * 显式设置了存储环境变量时视为自建路径，不做迁移；目标已有数据库时也不覆盖。
+ */
+export async function migrateLegacyStorage(): Promise<{ migrated: boolean; from?: string }> {
+  if (process.env.CORVEX_STORAGE_ROOT || process.env.CORVEX_DATABASE) return { migrated: false };
+  return migrateStorage(defaultStorageRoot, defaultDatabasePath, process.cwd());
 }
 
-function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
-  if (value === undefined) return undefined;
-  if (
-    typeof value === "string" &&
-    ["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(value)
-  ) {
-    return value as ThinkingLevel;
+/** 可传入目标路径与工作目录，便于在临时目录里测试迁移逻辑。 */
+export async function migrateStorage(
+  storageRoot: string,
+  databasePath: string,
+  cwd: string,
+): Promise<{ migrated: boolean; from?: string }> {
+  if (await pathExists(databasePath)) return { migrated: false };
+  const marker = join(storageRoot, ".migrated-from-legacy");
+  if (await pathExists(marker)) return { migrated: false };
+
+  const legacyRoot = resolve(cwd, "data/corvex");
+  const legacyDatabase = resolve(cwd, "data/state/corvex.db");
+  if (!await pathExists(legacyRoot) && !await pathExists(legacyDatabase)) return { migrated: false };
+
+  await mkdir(storageRoot, { recursive: true, mode: 0o700 });
+  await mkdir(dirname(databasePath), { recursive: true, mode: 0o700 });
+  if (await pathExists(legacyRoot)) {
+    await cp(legacyRoot, storageRoot, { recursive: true, force: false });
   }
-  throw new Error("configuration value must be a valid thinking level");
-}
-
-function stringArray(value: unknown, fallback: string[]): string[] {
-  if (value === undefined) return fallback;
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
-    throw new Error("configuration value must be an array of strings");
+  if (await pathExists(legacyDatabase)) {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const source = `${legacyDatabase}${suffix}`;
+      if (await pathExists(source)) await cp(source, `${databasePath}${suffix}`, { force: false });
+    }
   }
-  return value;
-}
-
-function duration(value: unknown, fallback: number, label: string): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (value === undefined) return fallback;
-  if (typeof value !== "string") throw new Error(`${label} must be a duration string`);
-  const match = /^([0-9]+(?:\.[0-9]+)?)(ns|us|µs|ms|s|m|h)$/.exec(value);
-  if (!match) throw new Error(`invalid duration "${value}" for ${label}`);
-  const amount = Number(match[1]);
-  const multipliers: Record<string, number> = {
-    ns: 1e-6,
-    us: 1e-3,
-    "µs": 1e-3,
-    ms: 1,
-    s: 1000,
-    m: 60_000,
-    h: 3_600_000,
-  };
-  return amount * multipliers[match[2]!];
-}
-
-function enumValue<T extends string>(value: unknown, allowed: readonly T[], fallback: T, label: string): T {
-  if (value === undefined) return fallback;
-  if (typeof value === "string" && (allowed as readonly string[]).includes(value)) return value as T;
-  throw new Error(`${label} must be one of ${allowed.join(", ")}`);
-}
-
-function parseExecution(raw: unknown): ExecutionConfig {
-  const execution = object(raw, "execution");
-  const sandbox = object(execution.sandbox, "execution.sandbox");
-  const local = object(execution.local, "execution.local");
-  return {
-    enabled: boolean(
-      process.env.CORVEX_EXECUTION_ENABLED === undefined
-        ? execution.enabled
-        : process.env.CORVEX_EXECUTION_ENABLED === "true",
-      defaults.execution.enabled,
-    ),
-    backend: enumValue(
-      process.env.CORVEX_EXECUTION_BACKEND ?? execution.backend,
-      ["local", "sandbox"] as const,
-      defaults.execution.backend,
-      "execution.backend",
-    ),
-    sandbox: {
-      runtime: enumValue(sandbox.runtime, ["docker", "podman"] as const, defaults.execution.sandbox.runtime, "execution.sandbox.runtime"),
-      image: string(
-        process.env.CORVEX_EXECUTION_SANDBOX_IMAGE ?? sandbox.image,
-        defaults.execution.sandbox.image,
-      ),
-      socket: string(
-        process.env.CORVEX_EXECUTION_SANDBOX_SOCKET ?? sandbox.socket,
-        defaults.execution.sandbox.socket,
-      ),
-      memory: string(sandbox.memory, defaults.execution.sandbox.memory),
-      cpus: number(sandbox.cpus, defaults.execution.sandbox.cpus),
-      pidsLimit: number(sandbox.pids_limit, defaults.execution.sandbox.pidsLimit),
-      tmpfsSizeMb: number(
-        process.env.CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB ?? sandbox.tmpfs_size_mb,
-        defaults.execution.sandbox.tmpfsSizeMb,
-      ),
-      logMaxSizeMb: number(
-        process.env.CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB ?? sandbox.log_max_size_mb,
-        defaults.execution.sandbox.logMaxSizeMb,
-      ),
-      logMaxFile: number(sandbox.log_max_file, defaults.execution.sandbox.logMaxFile),
-      network: enumValue(sandbox.network, ["none", "bridge"] as const, defaults.execution.sandbox.network, "execution.sandbox.network"),
-      readOnlyMounts: stringArray(sandbox.read_only_mounts, defaults.execution.sandbox.readOnlyMounts),
-      timeoutMs: duration(sandbox.timeout, defaults.execution.sandbox.timeoutMs, "execution.sandbox.timeout"),
-      maxOutputBytes: number(sandbox.max_output_bytes, defaults.execution.sandbox.maxOutputBytes),
-    },
-    local: {
-      allowUnsafe: boolean(local.allow_unsafe, defaults.execution.local.allowUnsafe),
-      timeoutMs: duration(local.timeout, defaults.execution.local.timeoutMs, "execution.local.timeout"),
-      maxOutputBytes: number(local.max_output_bytes, defaults.execution.local.maxOutputBytes),
-    },
-  };
-}
-
-function parseConfig(raw: unknown): CorvexConfig {
-  const root = object(raw, "configuration");
-  const server = object(root.server, "server");
-  const gitlab = object(root.gitlab, "gitlab");
-  const storage = object(root.storage, "storage");
-  const scheduler = object(root.scheduler, "scheduler");
-  const agent = object(root.agent, "agent");
-  return {
-    server: {
-      listen: process.env.CORVEX_LISTEN ?? string(server.listen, defaults.server.listen),
-      readTimeout: duration(server.read_timeout, defaults.server.readTimeout, "server.read_timeout"),
-      shutdownTimeout: duration(
-        server.shutdown_timeout,
-        defaults.server.shutdownTimeout,
-        "server.shutdown_timeout",
-      ),
-    },
-    // 控制台凭据由运维台设置写入 SQLite；启动时默认无凭据，即不启用认证。
-    operations: { username: "", password: "" },
-    gitlab: {
-      baseUrl:
-        process.env.CORVEX_GITLAB_BASE_URL ?? string(gitlab.base_url, defaults.gitlab.baseUrl),
-      // GitLab 访问只使用当前登录用户的 OAuth token，不再读取运维台/环境变量中的 PAT。
-      oauthClientId: "",
-      oauthClientSecret: "",
-      oauthRedirectUri: "",
-    },
-    storage: {
-      root: process.env.CORVEX_STORAGE_ROOT ?? string(storage.root, defaults.storage.root),
-      database:
-        process.env.CORVEX_DATABASE ?? string(storage.database, defaults.storage.database),
-      retentionDays: number(storage.retention_days, defaults.storage.retentionDays),
-      auditRetentionDays: number(
-        storage.audit_retention_days,
-        defaults.storage.auditRetentionDays,
-      ),
-      conversationWorkspaceTtlMinutes: number(
-        storage.conversation_workspace_ttl_minutes,
-        defaults.storage.conversationWorkspaceTtlMinutes,
-      ),
-      conversationWorkspaceMax: number(
-        storage.conversation_workspace_max,
-        defaults.storage.conversationWorkspaceMax,
-      ),
-      conversationWorkspaceMaxMb: number(
-        storage.conversation_workspace_max_mb,
-        defaults.storage.conversationWorkspaceMaxMb,
-      ),
-    },
-    scheduler: {
-      replayMissed: boolean(scheduler.replay_missed, defaults.scheduler.replayMissed),
-    },
-    agent: {
-      responseLanguage: responseLanguage(agent.response_language, defaults.agent.responseLanguage),
-      baseUrl:
-        process.env.CORVEX_MODEL_BASE_URL ?? string(agent.base_url, defaults.agent.baseUrl),
-      model: process.env.CORVEX_MODEL_NAME ?? string(agent.model, defaults.agent.model),
-      // 视觉能力来自模型目录，不由 YAML 提供；启动时由 applyActiveModel 同步。
-      visionEnabled: false,
-      autoContextTune: boolean(agent.auto_context_tune, defaults.agent.autoContextTune ?? true),
-      overflowRetryAttempts: number(agent.overflow_retry_attempts, defaults.agent.overflowRetryAttempts ?? 2),
-      llmRetryMaxAttempts: number(agent.llm_retry_max_attempts, defaults.agent.llmRetryMaxAttempts ?? 3),
-      llmRetryBaseDelayMs: number(agent.llm_retry_base_delay_ms, defaults.agent.llmRetryBaseDelayMs ?? 1_000),
-      llmRetryMaxDelayMs: number(agent.llm_retry_max_delay_ms, defaults.agent.llmRetryMaxDelayMs ?? 30_000),
-      apiKey: "",
-      requestTimeout: duration(
-        agent.request_timeout,
-        defaults.agent.requestTimeout,
-        "agent.request_timeout",
-      ),
-      sessionTimeout: duration(
-        agent.session_timeout,
-        defaults.agent.sessionTimeout,
-        "agent.session_timeout",
-      ),
-      sessionMaxWallTime: duration(
-        agent.session_max_wall_time,
-        defaults.agent.sessionMaxWallTime ?? 0,
-        "agent.session_max_wall_time",
-      ),
-      responseStallTimeout: duration(
-        agent.response_stall_timeout,
-        defaults.agent.responseStallTimeout,
-        "agent.response_stall_timeout",
-      ),
-      maxOutputTokens: number(agent.max_output_tokens, defaults.agent.maxOutputTokens),
-      dailyTokenBudget: number(agent.daily_token_budget, defaults.agent.dailyTokenBudget),
-      webEnabled: boolean(agent.web_enabled, defaults.agent.webEnabled),
-      webBlockedHosts: stringArray(agent.web_blocked_hosts, defaults.agent.webBlockedHosts),
-      webSearchEnabled: boolean(agent.web_search_enabled, defaults.agent.webSearchEnabled),
-      webSearchMaxQueries: number(agent.web_search_max_queries, defaults.agent.webSearchMaxQueries),
-      webSearchBackends: stringArray(agent.web_search_backends, defaults.agent.webSearchBackends),
-      searxngBaseUrl: string(agent.searxng_base_url, defaults.agent.searxngBaseUrl),
-      tavilyApiKey: string(agent.tavily_api_key, defaults.agent.tavilyApiKey),
-      exaApiKey: string(agent.exa_api_key, defaults.agent.exaApiKey),
-      youApiKey: string(agent.you_api_key, defaults.agent.youApiKey),
-      tinyfishApiKey: string(agent.tinyfish_api_key, defaults.agent.tinyfishApiKey),
-      gitToolCallLimit: number(agent.git_tool_call_limit, defaults.agent.gitToolCallLimit),
-      thinkingLevel: parseThinkingLevel(agent.thinking_level) ?? defaults.agent.thinkingLevel,
-      taskMaxRounds: number(agent.task_max_rounds, defaults.agent.taskMaxRounds),
-      taskMaxOutputTokens: number(agent.task_max_output_tokens, defaults.agent.taskMaxOutputTokens),
-      taskContinuationEnabled: boolean(agent.task_continuation_enabled, defaults.agent.taskContinuationEnabled),
-      taskContinuationMaxRounds: number(agent.task_continuation_max_rounds, defaults.agent.taskContinuationMaxRounds),
-      taskContinuationMaxOutputTokens: number(agent.task_continuation_max_output_tokens, defaults.agent.taskContinuationMaxOutputTokens),
-      maxCostUsd: number(agent.max_cost_usd, defaults.agent.maxCostUsd),
-      costPerMillionInputUsd: number(agent.cost_per_million_input_usd, defaults.agent.costPerMillionInputUsd),
-      costPerMillionOutputUsd: number(agent.cost_per_million_output_usd, defaults.agent.costPerMillionOutputUsd),
-      maxConcurrentTurns: number(agent.max_concurrent_turns, defaults.agent.maxConcurrentTurns),
-      subagentMaxConcurrent: number(agent.subagent_max_concurrent, defaults.agent.subagentMaxConcurrent),
-      subagentMaxDepth: number(agent.subagent_max_depth, defaults.agent.subagentMaxDepth),
-      subagentOutputChars: number(agent.subagent_output_chars, defaults.agent.subagentOutputChars),
-      subagentResultChars: number(agent.subagent_result_chars, defaults.agent.subagentResultChars),
-      subagentPatchChars: number(agent.subagent_patch_chars, defaults.agent.subagentPatchChars),
-      subagentMaxSteps: number(agent.subagent_max_steps, defaults.agent.subagentMaxSteps),
-      taskMaxRoundsHard: number(agent.task_max_rounds_hard, defaults.agent.taskMaxRoundsHard ?? 0),
-      taskMaxOutputTokensHard: number(agent.task_max_output_tokens_hard, defaults.agent.taskMaxOutputTokensHard ?? 0),
-      maxToolCallsHard: number(agent.max_tool_calls_hard, defaults.agent.maxToolCallsHard ?? 0),
-      reasoningEnabled: boolean(agent.reasoning_enabled, defaults.agent.reasoningEnabled),
-      skillPaths: stringArray(agent.skill_paths, defaults.agent.skillPaths),
-      uploadMaxBytes: number(agent.upload_max_bytes, defaults.agent.uploadMaxBytes),
-      uploadMaxPerMessage: number(agent.upload_max_per_message, defaults.agent.uploadMaxPerMessage),
-      uploadMaxPerConversation: number(agent.upload_max_per_conversation, defaults.agent.uploadMaxPerConversation),
-      commitTrailer: string(agent.commit_trailer, defaults.agent.commitTrailer),
-      fallbackCommitAuthorName: string(agent.fallback_commit_author_name, defaults.agent.fallbackCommitAuthorName),
-      fallbackCommitAuthorEmail: string(agent.fallback_commit_author_email, defaults.agent.fallbackCommitAuthorEmail),
-      contextWindow: number(agent.context_window, defaults.agent.contextWindow),
-      maxInputTokens: number(agent.max_input_tokens, defaults.agent.maxInputTokens),
-      historyTokenBudget: number(agent.history_token_budget, defaults.agent.historyTokenBudget),
-      turnToolResultBytes: number(agent.turn_tool_result_bytes, defaults.agent.turnToolResultBytes),
-      compactionReserveTokens: number(agent.compaction_reserve_tokens, defaults.agent.compactionReserveTokens),
-      compactionKeepRecentTokens: number(agent.compaction_keep_recent_tokens, defaults.agent.compactionKeepRecentTokens),
-      summaryEnabled: boolean(agent.summary_enabled, defaults.agent.summaryEnabled),
-      followupsEnabled: boolean(agent.followups_enabled, defaults.agent.followupsEnabled),
-      followupsCount: number(agent.followups_count, defaults.agent.followupsCount),
-      projectAgentsMd: boolean(agent.project_agents_md, defaults.agent.projectAgentsMd),
-      projectAgentsMdMaxBytes: number(agent.project_agents_md_max_bytes, defaults.agent.projectAgentsMdMaxBytes),
-      contextInspectEnabled: boolean(agent.context_inspect_enabled, defaults.agent.contextInspectEnabled),
-      contextInspectMaxItems: number(agent.context_inspect_max_items, defaults.agent.contextInspectMaxItems),
-      contextInspectMaxPreviewChars: number(agent.context_inspect_max_preview_chars, defaults.agent.contextInspectMaxPreviewChars),
-      submoduleAllowedHosts: stringArray(agent.submodule_allowed_hosts, defaults.agent.submoduleAllowedHosts ?? []),
-      submoduleHostTokens: typeof agent.submodule_host_tokens === "string"
-        ? agent.submodule_host_tokens
-        : defaults.agent.submoduleHostTokens,
-    },
-    execution: parseExecution(root.execution),
-  };
+  await writeFile(marker, JSON.stringify({
+    fromRoot: legacyRoot, fromDatabase: legacyDatabase, at: new Date().toISOString(),
+  }), "utf8");
+  return { migrated: true, from: legacyRoot };
 }
 
 function validHttpUrl(value: string, allowCredentials = false): boolean {
@@ -644,7 +453,7 @@ function validBlockedWebHost(value: string): boolean {
   }
 }
 
-export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
+export function validateConfig(config: CorvexConfig): void {
   const problems: string[] = [];
   if (!config.server.listen.trim()) problems.push("server.listen is required");
   if (config.server.readTimeout <= 0 || config.server.shutdownTimeout <= 0) {
@@ -754,149 +563,113 @@ export function validateConfig(config: CorvexConfig, role?: ConfigRole): void {
       problems.push(`execution.${execution.backend}.max_output_bytes must be between 1 and 64 MiB`);
     }
   }
-  if (role !== "storage") {
-    // 模型名、Base URL 与 API Key 可以在运维台运行时配置（或由环境变量提供），
-    // 因此配置文件不再强制要求它们；但一旦配置就必须合法。
-    if (config.agent.baseUrl && !validHttpUrl(config.agent.baseUrl)) {
-      problems.push("agent.base_url must be a valid HTTP(S) URL without credentials");
-    }
-    if (config.agent.requestTimeout <= 0 || config.agent.requestTimeout > 3_600_000) {
-      problems.push("agent.request_timeout must be between 1ms and 1h");
-    }
-    if (config.agent.overflowRetryAttempts !== undefined &&
-      (config.agent.overflowRetryAttempts < 0 || config.agent.overflowRetryAttempts > 3)) {
-      problems.push("agent.overflow_retry_attempts must be between 0 and 3");
-    }
-    if (config.agent.llmRetryMaxAttempts !== undefined &&
-      (config.agent.llmRetryMaxAttempts < 0 || config.agent.llmRetryMaxAttempts > 10)) {
-      problems.push("agent.llm_retry_max_attempts must be between 0 and 10");
-    }
-    if (config.agent.llmRetryBaseDelayMs !== undefined &&
-      (config.agent.llmRetryBaseDelayMs < 0 || config.agent.llmRetryBaseDelayMs > 600_000)) {
-      problems.push("agent.llm_retry_base_delay_ms must be between 0 and 600000");
-    }
-    if (config.agent.llmRetryMaxDelayMs !== undefined &&
-      (config.agent.llmRetryMaxDelayMs < 0 || config.agent.llmRetryMaxDelayMs > 600_000)) {
-      problems.push("agent.llm_retry_max_delay_ms must be between 0 and 600000");
-    }
-    if (config.agent.sessionTimeout <= 0 || config.agent.sessionTimeout > 86_400_000) {
-      problems.push("agent.session_timeout must be between 1ms and 1 day");
-    }
-    if (config.agent.sessionMaxWallTime !== undefined &&
-      (config.agent.sessionMaxWallTime < 0 || config.agent.sessionMaxWallTime > 7 * 86_400_000)) {
-      problems.push("agent.session_max_wall_time must be between 0 and 7 days");
-    }
-    // 输出上限没有固定天花板；只要求为正且小于上下文窗口，否则输入预算会被挤空。
-    if (config.agent.maxOutputTokens <= 0 || config.agent.maxOutputTokens >= config.agent.contextWindow) {
-      problems.push("agent.max_output_tokens must be positive and less than context_window");
-    }
-    if (config.agent.taskMaxRounds < 0 || config.agent.taskMaxRounds > 10_000) {
-      problems.push("agent.task_max_rounds must be between 0 and 10000");
-    }
-    if (config.agent.taskMaxOutputTokens < 0 || config.agent.taskMaxOutputTokens > 100_000_000) {
-      problems.push("agent.task_max_output_tokens must be between 0 and 100000000");
-    }
-    if (config.agent.taskContinuationMaxRounds < 0 || config.agent.taskContinuationMaxRounds > 1_000) {
-      problems.push("agent.task_continuation_max_rounds must be between 0 and 1000");
-    }
-    if (config.agent.taskContinuationMaxOutputTokens < 0 ||
-      config.agent.taskContinuationMaxOutputTokens > 1_000_000_000) {
-      problems.push("agent.task_continuation_max_output_tokens must be between 0 and 1000000000");
-    }
-    if (config.agent.taskMaxRoundsHard !== undefined &&
-      (config.agent.taskMaxRoundsHard < 0 || config.agent.taskMaxRoundsHard > 10_000)) {
-      problems.push("agent.task_max_rounds_hard must be between 0 and 10000");
-    }
-    if (config.agent.taskMaxOutputTokensHard !== undefined &&
-      (config.agent.taskMaxOutputTokensHard < 0 || config.agent.taskMaxOutputTokensHard > 100_000_000)) {
-      problems.push("agent.task_max_output_tokens_hard must be between 0 and 100000000");
-    }
-    if (config.agent.maxToolCallsHard !== undefined &&
-      (config.agent.maxToolCallsHard < 0 || config.agent.maxToolCallsHard > 10_000)) {
-      problems.push("agent.max_tool_calls_hard must be between 0 and 10000");
-    }
-    if (config.agent.dailyTokenBudget < 0 || config.agent.dailyTokenBudget > 1_000_000_000) {
-      problems.push("agent.daily_token_budget must be between 0 and 1000000000");
-    }
-    if (config.agent.followupsCount < 1 || config.agent.followupsCount > 5) {
-      problems.push("agent.followups_count must be between 1 and 5");
-    }
-    if (config.agent.contextWindow < 1_024 || config.agent.contextWindow > 10_000_000) {
-      problems.push("agent.context_window must be between 1024 and 10000000");
-    }
-    if (config.agent.maxInputTokens < 0 || config.agent.maxInputTokens >= config.agent.contextWindow) {
-      problems.push("agent.max_input_tokens must be 0 or less than agent.context_window");
-    }
-    if (config.agent.historyTokenBudget < 0 || config.agent.historyTokenBudget > config.agent.contextWindow) {
-      problems.push("agent.history_token_budget must be between 0 and agent.context_window");
-    }
-    if (config.agent.turnToolResultBytes < 0 || config.agent.turnToolResultBytes > 64 << 20) {
-      problems.push("agent.turn_tool_result_bytes must be between 0 and 64 MiB");
-    }
-    if (
-      config.agent.compactionReserveTokens < 0 ||
-      config.agent.compactionReserveTokens >= config.agent.contextWindow
-    ) {
-      problems.push("agent.compaction_reserve_tokens must be 0 or less than agent.context_window");
-    }
-    if (
-      config.agent.compactionKeepRecentTokens < 0 ||
-      config.agent.compactionKeepRecentTokens > config.agent.contextWindow
-    ) {
-      problems.push("agent.compaction_keep_recent_tokens must be between 0 and agent.context_window");
-    }
-    if (config.agent.contextInspectMaxItems < 1 || config.agent.contextInspectMaxItems > 500) {
-      problems.push("agent.context_inspect_max_items must be between 1 and 500");
-    }
-    if (config.agent.contextInspectMaxPreviewChars < 128 || config.agent.contextInspectMaxPreviewChars > 16_384) {
-      problems.push("agent.context_inspect_max_preview_chars must be between 128 and 16384");
-    }
+  // 模型名、Base URL 与 API Key 可以在运维台运行时配置（或由环境变量提供），
+  // 因此配置文件不再强制要求它们；但一旦配置就必须合法。
+  if (config.agent.baseUrl && !validHttpUrl(config.agent.baseUrl)) {
+    problems.push("agent.base_url must be a valid HTTP(S) URL without credentials");
+  }
+  if (config.agent.requestTimeout <= 0 || config.agent.requestTimeout > 3_600_000) {
+    problems.push("agent.request_timeout must be between 1ms and 1h");
+  }
+  if (config.agent.overflowRetryAttempts !== undefined &&
+    (config.agent.overflowRetryAttempts < 0 || config.agent.overflowRetryAttempts > 3)) {
+    problems.push("agent.overflow_retry_attempts must be between 0 and 3");
+  }
+  if (config.agent.llmRetryMaxAttempts !== undefined &&
+    (config.agent.llmRetryMaxAttempts < 0 || config.agent.llmRetryMaxAttempts > 10)) {
+    problems.push("agent.llm_retry_max_attempts must be between 0 and 10");
+  }
+  if (config.agent.llmRetryBaseDelayMs !== undefined &&
+    (config.agent.llmRetryBaseDelayMs < 0 || config.agent.llmRetryBaseDelayMs > 600_000)) {
+    problems.push("agent.llm_retry_base_delay_ms must be between 0 and 600000");
+  }
+  if (config.agent.llmRetryMaxDelayMs !== undefined &&
+    (config.agent.llmRetryMaxDelayMs < 0 || config.agent.llmRetryMaxDelayMs > 600_000)) {
+    problems.push("agent.llm_retry_max_delay_ms must be between 0 and 600000");
+  }
+  if (config.agent.sessionTimeout <= 0 || config.agent.sessionTimeout > 86_400_000) {
+    problems.push("agent.session_timeout must be between 1ms and 1 day");
+  }
+  if (config.agent.sessionMaxWallTime !== undefined &&
+    (config.agent.sessionMaxWallTime < 0 || config.agent.sessionMaxWallTime > 7 * 86_400_000)) {
+    problems.push("agent.session_max_wall_time must be between 0 and 7 days");
+  }
+  // 输出上限没有固定天花板；只要求为正且小于上下文窗口，否则输入预算会被挤空。
+  if (config.agent.maxOutputTokens <= 0 || config.agent.maxOutputTokens >= config.agent.contextWindow) {
+    problems.push("agent.max_output_tokens must be positive and less than context_window");
+  }
+  if (config.agent.taskMaxRounds < 0 || config.agent.taskMaxRounds > 10_000) {
+    problems.push("agent.task_max_rounds must be between 0 and 10000");
+  }
+  if (config.agent.taskMaxOutputTokens < 0 || config.agent.taskMaxOutputTokens > 100_000_000) {
+    problems.push("agent.task_max_output_tokens must be between 0 and 100000000");
+  }
+  if (config.agent.taskContinuationMaxRounds < 0 || config.agent.taskContinuationMaxRounds > 1_000) {
+    problems.push("agent.task_continuation_max_rounds must be between 0 and 1000");
+  }
+  if (config.agent.taskContinuationMaxOutputTokens < 0 ||
+    config.agent.taskContinuationMaxOutputTokens > 1_000_000_000) {
+    problems.push("agent.task_continuation_max_output_tokens must be between 0 and 1000000000");
+  }
+  if (config.agent.taskMaxRoundsHard !== undefined &&
+    (config.agent.taskMaxRoundsHard < 0 || config.agent.taskMaxRoundsHard > 10_000)) {
+    problems.push("agent.task_max_rounds_hard must be between 0 and 10000");
+  }
+  if (config.agent.taskMaxOutputTokensHard !== undefined &&
+    (config.agent.taskMaxOutputTokensHard < 0 || config.agent.taskMaxOutputTokensHard > 100_000_000)) {
+    problems.push("agent.task_max_output_tokens_hard must be between 0 and 100000000");
+  }
+  if (config.agent.maxToolCallsHard !== undefined &&
+    (config.agent.maxToolCallsHard < 0 || config.agent.maxToolCallsHard > 10_000)) {
+    problems.push("agent.max_tool_calls_hard must be between 0 and 10000");
+  }
+  if (config.agent.dailyTokenBudget < 0 || config.agent.dailyTokenBudget > 1_000_000_000) {
+    problems.push("agent.daily_token_budget must be between 0 and 1000000000");
+  }
+  if (config.agent.followupsCount < 1 || config.agent.followupsCount > 5) {
+    problems.push("agent.followups_count must be between 1 and 5");
+  }
+  if (config.agent.contextWindow < 1_024 || config.agent.contextWindow > 10_000_000) {
+    problems.push("agent.context_window must be between 1024 and 10000000");
+  }
+  if (config.agent.maxInputTokens < 0 || config.agent.maxInputTokens >= config.agent.contextWindow) {
+    problems.push("agent.max_input_tokens must be 0 or less than agent.context_window");
+  }
+  if (config.agent.historyTokenBudget < 0 || config.agent.historyTokenBudget > config.agent.contextWindow) {
+    problems.push("agent.history_token_budget must be between 0 and agent.context_window");
+  }
+  if (config.agent.turnToolResultBytes < 0 || config.agent.turnToolResultBytes > 64 << 20) {
+    problems.push("agent.turn_tool_result_bytes must be between 0 and 64 MiB");
+  }
+  if (
+    config.agent.compactionReserveTokens < 0 ||
+    config.agent.compactionReserveTokens >= config.agent.contextWindow
+  ) {
+    problems.push("agent.compaction_reserve_tokens must be 0 or less than agent.context_window");
+  }
+  if (
+    config.agent.compactionKeepRecentTokens < 0 ||
+    config.agent.compactionKeepRecentTokens > config.agent.contextWindow
+  ) {
+    problems.push("agent.compaction_keep_recent_tokens must be between 0 and agent.context_window");
+  }
+  if (config.agent.contextInspectMaxItems < 1 || config.agent.contextInspectMaxItems > 500) {
+    problems.push("agent.context_inspect_max_items must be between 1 and 500");
+  }
+  if (config.agent.contextInspectMaxPreviewChars < 128 || config.agent.contextInspectMaxPreviewChars > 16_384) {
+    problems.push("agent.context_inspect_max_preview_chars must be between 128 and 16384");
   }
   if (problems.length > 0) throw new Error(problems.join("; "));
 }
 
-export async function loadConfig(path: string, role?: ConfigRole): Promise<CorvexConfig> {
-  let contents: string;
-  try {
-    contents = await readFile(path, "utf8");
-  } catch (error) {
-    throw new Error(`read config "${path}": ${String(error)}`, { cause: error });
-  }
-  let config: CorvexConfig;
-  try {
-    config = parseConfig(parse(contents));
-  } catch (error) {
-    throw new Error(`parse config "${path}": ${String(error)}`, { cause: error });
-  }
-  validateConfig(config, role);
-  await mkdir(dirname(config.storage.database), { recursive: true });
-  await mkdir(join(config.storage.root, "mirrors"), { recursive: true });
-  await mkdir(join(config.storage.root, "workspaces"), { recursive: true });
+/** 构造运行时配置：默认值 + 环境变量覆盖，永远不会读取配置文件。 */
+export async function loadConfig(): Promise<CorvexConfig> {
+  const config = createDefaultConfig();
+  applyEnvOverrides(config);
+  validateConfig(config);
+  await mkdir(config.storage.root, { recursive: true, mode: 0o700 });
+  await mkdir(dirname(config.storage.database), { recursive: true, mode: 0o700 });
+  await mkdir(join(config.storage.root, "mirrors"), { recursive: true, mode: 0o700 });
+  await mkdir(join(config.storage.root, "workspaces"), { recursive: true, mode: 0o700 });
   return config;
-}
-
-/**
- * 读取配置文件但不做角色校验，用于Agent 控制台在运行时重新加载设置。
- * 调用方负责在应用前校验；解析失败时抛出错误，调用方保留旧配置。
- */
-export async function reloadConfig(path: string): Promise<CorvexConfig> {
-  let contents: string;
-  try {
-    contents = await readFile(path, "utf8");
-  } catch (error) {
-    throw new Error(`read config "${path}": ${String(error)}`, { cause: error });
-  }
-  try {
-    return parseConfig(parse(contents));
-  } catch (error) {
-    throw new Error(`parse config "${path}": ${String(error)}`, { cause: error });
-  }
-}
-
-export async function initializeConfig(path: string): Promise<void> {
-  if (!path.trim()) throw new Error("config path is required");
-  const template = fileURLToPath(new URL("../../configs/config.example.yaml", import.meta.url));
-  const output = resolve(path);
-  await mkdir(dirname(output), { recursive: true });
-  await copyFile(template, output, constants.COPYFILE_EXCL);
 }
