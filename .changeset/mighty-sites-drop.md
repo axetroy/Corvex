@@ -1,6 +1,0 @@
----
-"@axetroy/corvex": patch
-
----
-
-bump

@@ -1,6 +1,6 @@
 {
   "name": "@axetroy/corvex",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "packageManager": "pnpm@12.4.1",
   "license": "PolyForm-Noncommercial-1.0.0",
