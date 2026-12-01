@@ -1,6 +1,0 @@
----
-"@axetroy/corvex": major
-
----
-
-release
