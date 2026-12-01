@@ -19,9 +19,15 @@ Pick the bump type (patch / minor / major) and write a short summary. The change
 - Merging that "Version Packages" PR triggers `changeset publish`, which publishes to npm and creates the git tag.
 - The same workflow keeps the existing container publish (GHCR) and GitHub release behavior for `v*` tags.
 
-## Required secret
+## Publishing (npm trusted publishing / OIDC)
 
-- `NPM_TOKEN` — an npm automation token with publish access to the `@axetroy` scope. Add it in the repository's Actions secrets. Publishing uses npm trusted publishing / token auth via `changesets/action`.
+No `NPM_TOKEN` is used. Publishing authenticates via npm trusted publishing (OIDC):
+
+- The `Release` workflow has `id-token: write`; npm ≥ 11.5.1 is installed in CI.
+- On npmjs.com, add a trusted publisher for `@axetroy/corvex`: organization/user `axetroy`, repository `Corvex`, workflow filename `release.yml` (no extension). Optionally restrict to `npm publish` only and disallow tokens.
+- `changesets/action` publishes with `pnpm run release` (`changeset publish`) using the OIDC identity; provenance is emitted automatically.
+
+Keep the workflow filename `release.yml` — changing it breaks the trusted-publisher binding.
 
 ## Manual publish (maintainers)
 

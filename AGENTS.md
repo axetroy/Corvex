@@ -82,4 +82,4 @@ Vitest 限定 `test/**`，避免扫描 `data/` 下的第三方文件；单测放
 
 ## 版本与发布
 
-包名 `@axetroy/corvex`，用 Changesets 管理版本与 npm 发布。改动影响已发布行为时先 `pnpm changeset` 写变更集；合并到 `main` 后 `Release` 工作流会开/更新「Version Packages」PR，合并该 PR 触发 `changeset publish` 发布到 npm 并打 tag。发布需要仓库 Actions secret `NPM_TOKEN`（`@axetroy` scope 的发布令牌）。容器镜像与 GitHub release 仍由 `v*` tag 触发。
+包名 `@axetroy/corvex`，用 Changesets 管理版本与 npm 发布。改动影响已发布行为时先 `pnpm changeset` 写变更集；合并到 `main` 后 `Release` 工作流会开/更新「Version Packages」PR，合并该 PR 触发 `changeset publish` 发布到 npm 并打 tag。发布走 npm 可信发布（OIDC），不使用 `NPM_TOKEN`：工作流需 `id-token: write` 且 CI 里 npm ≥ 11.5.1，并在 npmjs.com 为该包配置可信发布者（owner `axetroy`、repo `Corvex`、workflow 文件名 `release.yml`）。容器镜像与 GitHub release 仍由 `v*` tag 触发。
