@@ -55,6 +55,8 @@ function sanitizeEnv(): NodeJS.ProcessEnv {
 
 export class DetachedJobStore {
   private readonly children = new Map<string, ChildProcess>();
+  /** 已被用户停止的 job，避免 close/error 竞争把 stopped 覆盖成 completed。 */
+  private readonly stopped = new Set<string>();
 
   constructor(private readonly root: string) {}
 
@@ -100,11 +102,13 @@ export class DetachedJobStore {
       }
     };
     child.on("error", (error) => {
+      if (this.stopped.has(jobId) || meta.status === "stopped") return;
       void persist({ status: "stopped", reason: errorMessage(error) });
     });
     child.on("close", (code) => {
-      void persist({ status: "completed", exitCode: code });
       this.children.delete(jobId);
+      if (this.stopped.has(jobId) || meta.status === "stopped") return;
+      void persist({ status: "completed", exitCode: code });
     });
     child.unref();
     return this.snapshot(jobId, meta);
@@ -185,6 +189,7 @@ export class DetachedJobStore {
     }
     meta.status = "stopped";
     meta.reason = "stopped by user";
+    this.stopped.add(jobId);
     await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
     this.children.delete(jobId);
     return true;
