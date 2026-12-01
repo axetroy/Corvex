@@ -78,8 +78,24 @@ Vitest 限定 `test/**`，避免扫描 `data/` 下的第三方文件；单测放
 
 ## 提交与 PR
 
-使用 Conventional Commit（`feat:` / `fix:` / `docs:` / `chore:` 及 scoped 形式），标题中英文均可；一个逻辑改动一个提交，只 stage 相关文件，不要提交 `.env`、本地数据库或 `data/`。CI 跑 lint、typecheck、test、build 和 Docker smoke；tag 推送会触发发版，不要在功能分支打 tag 或创建 release。
+使用 Conventional Commit（`feat:` / `fix:` / `docs:` / `chore:` 及 scoped 形式），标题中英文均可；一个逻辑改动一个提交，只 stage 相关文件，不要提交 `.env`、本地数据库或 `data/`。提交前跑 lint、typecheck、test。CI 跑 lint、typecheck、test、build 和 Docker smoke；推送 `main` 或合并 PR 后由 `Release` 工作流处理发版，不要在功能分支打 tag 或创建 release（手动 `v*` tag 会绕过版本流程直接发版）。
 
 ## 版本与发布
 
-包名 `@axetroy/corvex`，用 Changesets 管理版本与 npm 发布。改动影响已发布行为时先 `pnpm changeset` 写变更集；合并到 `main` 后 `Release` 工作流会开/更新「Version Packages」PR，合并该 PR 触发 `changeset publish` 发布到 npm 并打 tag。发布走 npm 可信发布（OIDC），不使用 `NPM_TOKEN`：工作流需 `id-token: write` 且 CI 里 npm ≥ 11.5.1，并在 npmjs.com 为该包配置可信发布者（owner `axetroy`、repo `Corvex`、workflow 文件名 `release.yml`）。容器镜像与 GitHub release 仍由 `v*` tag 触发。
+包名 `@axetroy/corvex`，用 Changesets 管理版本与 npm 发布。
+
+**变更集按「一批改动」写，不是每个 commit 一个**：影响已发布行为的一批 commit（可能几十个）只写一份变更集，说明这批变化用户能看到什么；纯 CI/测试/重构/文档拼写等不影响已发布行为的改动不必写。bump 类型按整批里最重的变更选：修 bug → `patch`，新增向后兼容能力 → `minor`，破坏性变更 → `major`。同类改动若已有未消费的变更集，不要重复添加。
+
+**Agent 必须非交互式地写变更集**：不要运行 `pnpm changeset`（它会等待终端交互，在无 TTY 环境会卡住或报错）。直接用文件工具在 `.changeset/` 下创建一个描述性的 Markdown 文件，例如 `.changeset/subagent-ui.md`，内容格式固定为：
+
+```md
+---
+"@axetroy/corvex": patch
+---
+
+一句话说明这批改动对使用者的可见影响（中文或英文均可，与 CHANGELOG 风格一致）。
+```
+
+frontmatter 的包名必须精确为 `"@axetroy/corvex"`，版本值只能是 `patch` / `minor` / `major`；`---` 后空一行再写说明。文件名随意但需唯一、用小写连字符。写入后把该文件随相关改动一起 stage/commit。
+
+**发布链路**：合并到 `main`（直接 push 或合并 PR 均可，工作流监听 `push`）后，`Release` 工作流检测到变更集会开/更新「Version Packages」PR（bump 版本 + 写 `CHANGELOG.md` + 删除变更集）；合并该 PR 触发 `changeset publish` 发布到 npm 并打 `v*` tag，tag 再触发 GHCR 镜像与 GitHub release。发布走 npm 可信发布（OIDC），不使用 `NPM_TOKEN`：工作流需 `id-token: write` 且 CI 里 npm ≥ 11.5.1，并在 npmjs.com 为该包配置可信发布者（owner `axetroy`、repo `Corvex`、workflow 文件名 `release.yml`）。容器镜像与 GitHub release 仍由 `v*` tag 触发。
