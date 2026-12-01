@@ -15,7 +15,8 @@
     "dist",
     "README.md",
     "README.zh_CN.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "publishConfig": {
     "access": "public"
