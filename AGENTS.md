@@ -78,13 +78,13 @@ Vitest 限定 `test/**`，避免扫描 `data/` 下的第三方文件；单测放
 
 ## 提交与 PR
 
-使用 Conventional Commit（`feat:` / `fix:` / `docs:` / `chore:` 及 scoped 形式），标题中英文均可；一个逻辑改动一个提交，只 stage 相关文件，不要提交 `.env`、本地数据库或 `data/`。提交前跑 lint、typecheck、test。CI 跑 lint、typecheck、test、build 和 Docker smoke；推送 `main` 或合并 PR 后由 `Release` 工作流处理发版，不要在功能分支打 tag 或创建 release（手动 `v*` tag 会绕过版本流程直接发版）。
+使用 Conventional Commit（`feat:` / `fix:` / `docs:` / `chore:` 及 scoped 形式），标题中英文均可；一个逻辑改动一个提交，只 stage 相关文件，不要提交 `.env`、本地数据库或 `data/`。**每个提交都必须附带一份 `.changeset/*.md` 变更集文件**（见下节）。提交前跑 lint、typecheck、test。CI 跑 lint、typecheck、test、build 和 Docker smoke；推送 `main` 后由 `Release` 工作流处理发版，不要在功能分支打 tag。
 
 ## 版本与发布
 
 包名 `@axetroy/corvex`，用 Changesets 管理版本与 npm 发布。
 
-**每次改代码都要写变更集，并与代码放进同一个提交**：只要提交改动了会被发布出去的代码（`src/**`，含 UI、Agent、CLI、Git/GitLab 逻辑与执行环境），就必须在同一提交里新增一份 `.changeset/*.md`；没有变更集的代码提交是不完整的，Release/CHANGELOG 会漏掉它。纯 CI 配置、测试辅助或文档拼写且完全不影响发布产物的提交可以不写。一个逻辑改动一个提交、一份变更集；不要把多笔改动攒到最后一并补写。bump 类型按这笔改动选：修 bug → `patch`，新增向后兼容能力 → `minor`，破坏性变更 → `major`。
+**每次提交都必须带一份变更集**：不允许有无变更集的提交。每个 commit 都在 `.changeset/` 下新增一份描述该次改动的 Markdown 文件，随代码一起 stage/commit。bump 类型按本次改动选：修 bug → `patch`，新增向后兼容能力 → `minor`，破坏性变更 → `major`。文件名必须唯一（用改动主题命名，小写连字符），不要复用或覆盖已有变更集文件。
 
 **Agent 必须非交互式地写变更集**：不要运行 `pnpm changeset`（它会等待终端交互，在无 TTY 环境会卡住或报错）。直接用文件工具在 `.changeset/` 下创建一个描述性的 Markdown 文件，例如 `.changeset/subagent-ui.md`，内容格式固定为：
 
