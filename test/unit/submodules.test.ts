@@ -18,14 +18,14 @@ describe("submodule URL policy", () => {
 
   it("allows same-origin URLs with the user token and explicit third-party origins without it", () => {
     const policy = {
-      gitlabOrigin: "https://xafg.qdzk3000.com:8092",
+      gitlabOrigin: "https://gitlab.example.com:8092",
       allowedOrigins: new Set(["http://192.168.0.10:8080"]),
       hostTokens: new Map([["http://192.168.0.10:8080", "readonly-token"]]),
     };
     expect(classifySubmoduleUrl("http://192.168.0.10:8080/root/lib.git", policy.gitlabOrigin, policy)).toMatchObject({
       item: { sameOrigin: false, url: "http://192.168.0.10:8080/root/lib.git", token: "readonly-token" },
     });
-    expect(classifySubmoduleUrl("https://xafg.qdzk3000.com:8092/group/lib.git", policy.gitlabOrigin, policy)).toMatchObject({
+    expect(classifySubmoduleUrl("https://gitlab.example.com:8092/group/lib.git", policy.gitlabOrigin, policy)).toMatchObject({
       item: { sameOrigin: true },
     });
     expect(classifySubmoduleUrl("http://127.0.0.1:8080/a/b.git", policy.gitlabOrigin, policy)).toMatchObject({ reason: "private" });
@@ -47,9 +47,9 @@ describe("submodule URL policy", () => {
     const plan = buildSubmodulePlan(
       [{ path: "brand", sha: "a".repeat(40) }],
       modules,
-      "https://xafg.qdzk3000.com:8092",
+      "https://gitlab.example.com:8092",
       {
-        gitlabOrigin: "https://xafg.qdzk3000.com:8092",
+        gitlabOrigin: "https://gitlab.example.com:8092",
         allowedOrigins: new Set(["http://192.168.0.10:8080"]),
         hostTokens: new Map(),
       },

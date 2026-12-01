@@ -122,10 +122,10 @@ describe("GitLab write receipts", () => {
       response.writeHead(200, { "content-type": "application/json" });
       // 模拟 GitLab：带 search=im 只返回同名项目，不带 search 才能看到完整列表。
       const projects = (request.url ?? "").includes("search=im")
-        ? [{ id: 1, name: "im", path_with_namespace: "dhweicheng/im", http_url_to_repo: "https://gitlab.example.com/dhweicheng/im.git" }]
+        ? [{ id: 1, name: "im", path_with_namespace: "group/im", http_url_to_repo: "https://gitlab.example.com/group/im.git" }]
         : [
-            { id: 1, name: "im", path_with_namespace: "dhweicheng/im", http_url_to_repo: "https://gitlab.example.com/dhweicheng/im.git" },
-            { id: 2, name: "cloudoc_im_pc", path_with_namespace: "digimaple/cloudoc_im_pc", http_url_to_repo: "https://gitlab.example.com/digimaple/cloudoc_im_pc.git" },
+            { id: 1, name: "im", path_with_namespace: "group/im", http_url_to_repo: "https://gitlab.example.com/group/im.git" },
+            { id: 2, name: "cloudoc_im_pc", path_with_namespace: "group/cloudoc_im_pc", http_url_to_repo: "https://gitlab.example.com/group/cloudoc_im_pc.git" },
             { id: 3, name: "unrelated", path_with_namespace: "other/unrelated", http_url_to_repo: "https://gitlab.example.com/other/unrelated.git" },
           ];
       response.end(JSON.stringify(projects));
@@ -152,7 +152,7 @@ describe("GitLab write receipts", () => {
       // 第 4 页返回空，短词搜索在第一批 4 页后就结束。
       const page = Number(new URL(request.url ?? "http://localhost", "http://localhost").searchParams.get("page") ?? "1");
       const projects = page < 4
-        ? [{ id: page, name: `cloudoc_im_${page}`, path_with_namespace: `digimaple/cloudoc_im_${page}`, http_url_to_repo: `https://gitlab.example.com/digimaple/cloudoc_im_${page}.git` }]
+        ? [{ id: page, name: `cloudoc_im_${page}`, path_with_namespace: `group/cloudoc_im_${page}`, http_url_to_repo: `https://gitlab.example.com/group/cloudoc_im_${page}.git` }]
         : [];
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(projects));
@@ -587,16 +587,16 @@ describe("GitLab read retries", () => {
 describe("repository URLs from configured base URL", () => {
   const project = {
     id: 254,
-    path_with_namespace: "digimaple/cloudoc_sync_drive",
+    path_with_namespace: "group/project",
     // GitLab 自己报告的地址故意放旧地址，派生函数必须忽略它。
-    http_url_to_repo: "http://192.168.0.69:8092/digimaple/cloudoc_sync_drive.git",
+    http_url_to_repo: "http://192.168.0.10:8080/group/project.git",
   };
 
   it("derives clone and web URLs from gitlab.base_url", () => {
-    expect(repositoryCloneUrl("https://xafg.qdzk3000.com:8092", project))
-      .toBe("https://xafg.qdzk3000.com:8092/digimaple/cloudoc_sync_drive.git");
-    expect(repositoryWebUrl("https://xafg.qdzk3000.com:8092/", project))
-      .toBe("https://xafg.qdzk3000.com:8092/digimaple/cloudoc_sync_drive");
+    expect(repositoryCloneUrl("https://gitlab.example.com:8092", project))
+      .toBe("https://gitlab.example.com:8092/group/project.git");
+    expect(repositoryWebUrl("https://gitlab.example.com:8092/", project))
+      .toBe("https://gitlab.example.com:8092/group/project");
   });
 
   it("rejects missing or unsafe project paths", () => {

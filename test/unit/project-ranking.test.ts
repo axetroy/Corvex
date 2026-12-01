@@ -20,8 +20,8 @@ describe("project search ranking", () => {
   it("ranks exact and word-boundary matches above plain substrings", () => {
     const projects = [
       project(1, "timer", "team/timer"),
-      project(2, "im", "dhweicheng/im"),
-      project(3, "im_pc", "digimaple/cloudoc_im_pc"),
+      project(2, "im", "group/im"),
+      project(3, "im_pc", "group/cloudoc_im_pc"),
     ];
     const ranked = rankProjects(projects, "im", new Map(), now);
     expect(ranked.map((item) => item.id)).toEqual([2, 3, 1]);
@@ -33,16 +33,16 @@ describe("project search ranking", () => {
       [2, { lastConversationAt: daysAgo(2), conversationCount: 12 }],
     ]);
     const ranked = rankProjects([
-      project(1, "cloudoc_im_h5", "digimaple/cloudoc_im_h5", { last_activity_at: daysAgo(90) }),
-      project(2, "cloudoc_im_pc", "digimaple/cloudoc_im_pc", { last_activity_at: daysAgo(90) }),
+      project(1, "cloudoc_im_h5", "group/cloudoc_im_h5", { last_activity_at: daysAgo(90) }),
+      project(2, "cloudoc_im_pc", "group/cloudoc_im_pc", { last_activity_at: daysAgo(90) }),
     ], "im", activity, now);
     expect(ranked[0].id).toBe(2);
   });
 
   it("moves archived projects to the end despite high similarity", () => {
     const ranked = rankProjects([
-      project(1, "im", "dhweicheng/im", { archived: true }),
-      project(2, "cloudoc_im_pc", "digimaple/cloudoc_im_pc"),
+      project(1, "im", "group/im", { archived: true }),
+      project(2, "cloudoc_im_pc", "group/cloudoc_im_pc"),
     ], "im", new Map(), now);
     expect(ranked[0].id).toBe(2);
     expect(ranked[1].archived).toBe(true);

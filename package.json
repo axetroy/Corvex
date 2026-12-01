@@ -9,9 +9,7 @@
   "files": [
     "dist",
     "README.md",
-    "README.zh_CN.md",
-    "LICENSE",
-    "docs"
+    "README.zh_CN.md"
   ],
   "publishConfig": {
     "access": "public"
