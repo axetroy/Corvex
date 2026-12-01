@@ -1,5 +1,11 @@
 # @axetroy/corvex
 
+## 1.0.1
+
+### Patch Changes
+
+- [`3e90f58`](https://github.com/axetroy/Corvex/commit/3e90f588b9f096484077ade380822c6b3096bba8) Thanks [@axetroy](https://github.com/axetroy)! - bump
+
 ## 1.0.0
 
 ### Major Changes
