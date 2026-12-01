@@ -1,6 +1,10 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExecutionConfig } from "../../src/config/config.js";
 import { buildContainerArgs, SandboxExecutionBackend } from "../../src/agent/execution/sandbox.js";
+
+const execFileAsync = promisify(execFile);
 
 const sandboxConfig: ExecutionConfig["sandbox"] = {
   runtime: "docker",
@@ -92,9 +96,19 @@ describe("sandbox execution backend (requires docker)", () => {
   const integrationImage = process.env.CORVEX_TEST_SANDBOX_IMAGE;
   const canRunIntegration = Boolean(integrationImage) && process.platform !== "win32";
 
+  /** 镜像只有在 ubuntu docker-smoke job 里构建；其它平台/本地没有时跳过，避免偶发失败。 */
+  async function imageAvailable(image: string): Promise<boolean> {
+    try {
+      await execFileAsync("docker", ["image", "inspect", image]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   it("runs a command in a container when an image is provided", async () => {
-    // 集成测试需要真实容器镜像，默认跳过；CI 的 docker-smoke job 设置 CORVEX_TEST_SANDBOX_IMAGE。
-    if (!canRunIntegration) return;
+    // 集成测试需要真实容器镜像；镜像不存在时跳过（CI 仅 ubuntu 构建）。
+    if (!canRunIntegration || !(await imageAvailable(integrationImage!))) return;
     backend = new SandboxExecutionBackend({ ...sandboxConfig, image: integrationImage! });
     const result = await backend.run({ ...request, timeoutMs: 30_000 });
     expect(result.backend).toBe("sandbox");
