@@ -3,13 +3,19 @@
   "version": "0.1.0",
   "type": "module",
   "packageManager": "pnpm@12.4.1",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/axetroy/Corvex.git"
+  },
   "bin": {
     "corvex": "./dist/cli.js"
   },
   "files": [
     "dist",
     "README.md",
-    "README.zh_CN.md"
+    "README.zh_CN.md",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public"
