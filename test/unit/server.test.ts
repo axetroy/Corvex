@@ -21,6 +21,19 @@ async function listen(server: ReturnType<typeof createServer>): Promise<number> 
   return address.port;
 }
 
+/** 等待 CorvexServer 完成监听；慢速 Windows CI 上 200ms 不够，改用墙钟截止。 */
+async function waitForListen(application: CorvexServer): Promise<{ port: number }> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return application.getListeningAddress();
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
 /** 测试里的已登录用户：创建本地用户与会话，返回可直接用于 fetch 的 Cookie 头。 */
 function sessionHeaders(store: AppStore): Record<string, string> {
   const cipher = createTokenCipher(store.getOrCreateSessionSecret());
@@ -169,15 +182,7 @@ describe("CorvexServer", () => {
     const application = new CorvexServer(config, store, undefined, hooks);
     const running = application.run(controller.signal);
     try {
-      for (let attempt = 0; attempt < 20; attempt++) {
-        try {
-          application.getListeningAddress();
-          break;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-      }
-      const address = application.getListeningAddress();
+      const address = await waitForListen(application);
       expect(tapped).toEqual(["beforeListen", "afterListen"]);
       await cleanupCalled;
       expect(cleanupHook).toHaveBeenCalled();
@@ -608,14 +613,7 @@ describe("CorvexServer", () => {
     const application = new CorvexServer(config, store, undefined);
     const running = application.run(controller.signal);
     try {
-      for (let attempt = 0; attempt < 20; attempt++) {
-        try {
-          application.getListeningAddress();
-          break;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-      }
+      await waitForListen(application);
       const address = application.getListeningAddress();
       const base = `http://127.0.0.1:${address.port}`;
 
@@ -878,15 +876,7 @@ describe("CorvexServer", () => {
     const application = new CorvexServer(config, store);
     const running = application.run(controller.signal);
     try {
-      for (let attempt = 0; attempt < 20; attempt++) {
-        try {
-          application.getListeningAddress();
-          break;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-      }
-      const address = application.getListeningAddress();
+      const address = await waitForListen(application);
       const base = `http://127.0.0.1:${address.port}`;
       const response = await fetch(`${base}/api/ops/settings`, { headers: authHeaders });
       expect(response.status).toBe(200);
