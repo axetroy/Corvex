@@ -86,7 +86,6 @@ jobs:
           images: ghcr.io/axetroy/corvex
           tags: |
             type=raw,value=main
-            type=sha,format=short
 
       - name: Build and publish image
         uses: docker/build-push-action@v6
