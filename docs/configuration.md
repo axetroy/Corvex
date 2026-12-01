@@ -36,7 +36,7 @@ These are the only file/environment-only values; everything else is a runtime se
 | `CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB` | `2048` | Session-scoped `/tmp` size guard (16–4096 MiB). |
 | `CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB` | `4` | Docker json-file log rotation size (1–1024 MiB). |
 
-Compose also reads deployment-only variables such as `CORVEX_IMAGE_TAG`, `CORVEX_MEM_LIMIT`, `CORVEX_CPUS`, and `CORVEX_PIDS_LIMIT`; see [Runtime and operations](./operations). HTTP header-read and graceful-shutdown timeouts use built-in defaults (5s and 30s); they have no override.
+Compose also reads deployment-only variables such as `CORVEX_IMAGE_TAG`, `CORVEX_MEM_LIMIT`, `CORVEX_CPUS`, and `CORVEX_PIDS_LIMIT`; see [Deployment](./deployment). HTTP header-read and graceful-shutdown timeouts use built-in defaults (5s and 30s); they have no override.
 
 ## GitLab and authentication
 

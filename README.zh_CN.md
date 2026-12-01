@@ -45,7 +45,7 @@ pnpm start
 
 ## 部署
 
-Corvex 提供预构建的 `ghcr.io/axetroy/corvex` 镜像和仅包含单个 Server 服务的 Compose 部署。部署、存储与资源配置请参阅[运行与运维](https://axetroy.github.io/Corvex/zh-CN/operations)。
+Corvex 是单一的自托管进程，支持三种部署方式：已发布的 npm 包（`@axetroy/corvex`）、预构建的 `ghcr.io/axetroy/corvex` Docker 镜像（可配合 Docker Compose 使用），或源码构建。源码检出时，仓库根目录的 `compose.yaml` 复用了 `deploy/compose.yaml`，因此 `docker compose up -d` 可直接使用（加 `--build` 从本地构建）。三种方式、该用哪个 Compose 文件、需要挂载哪些目录，见[部署指南](https://axetroy.github.io/Corvex/zh-CN/deployment)。
 
 ## 开发
 

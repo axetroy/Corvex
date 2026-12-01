@@ -36,7 +36,7 @@ pnpm start -- --env .env
 | `CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB` | `2048` | 会话级 `/tmp` 的大小守卫（16–4096 MiB）。 |
 | `CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB` | `4` | Docker json-file 日志轮转大小（1–1024 MiB）。 |
 
-Compose 还读取 `CORVEX_IMAGE_TAG`、`CORVEX_MEM_LIMIT`、`CORVEX_CPUS`、`CORVEX_PIDS_LIMIT` 等仅用于部署的变量，详见[运行环境与运维](./operations)。HTTP 请求头读取超时与优雅关闭超时使用内置默认值（分别为 5 秒和 30 秒），没有覆盖入口。
+Compose 还读取 `CORVEX_IMAGE_TAG`、`CORVEX_MEM_LIMIT`、`CORVEX_CPUS`、`CORVEX_PIDS_LIMIT` 等仅用于部署的变量，详见[部署指南](./deployment)。HTTP 请求头读取超时与优雅关闭超时使用内置默认值（分别为 5 秒和 30 秒），没有覆盖入口。
 
 ## GitLab 与登录
 

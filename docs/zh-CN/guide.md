@@ -74,4 +74,4 @@ Webhook 驱动的事件（审查 / 聊天 / 解释 / 修复 / Issue 实现）已
 - 阅读[使用运维台](./console)了解工作区与日常交互。
 - 阅读 [Agent 能力](./capabilities)了解工具与写入边界。
 - 查阅[配置参考](./configuration)中的全部配置项。
-- 按照[运行环境与运维](./operations)配置 Docker Compose、健康检查、备份、保留策略和故障排查。
+- 按照[部署指南](./deployment)用 npm、Docker/Compose 或源码安装，并用[运行环境与运维](./operations)处理健康检查、备份、保留策略和故障排查。

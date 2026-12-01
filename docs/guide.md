@@ -75,4 +75,4 @@ Webhook-driven task events (`review`, `chat`, `explain`, `fix`, `implement`) hav
 - Read [Using the console](./console) for the workspace tour and daily interactions.
 - Read [What the agent can do](./capabilities) for tools and write boundaries.
 - Review every option in the [Configuration reference](./configuration).
-- Follow [Runtime and operations](./operations) for Docker Compose, health checks, backups, retention and troubleshooting.
+- Follow the [Deployment guide](./deployment) to install with npm, Docker/Compose or source, and [Runtime and operations](./operations) for health checks, backups, retention and troubleshooting.

@@ -1,0 +1,15 @@
+# 仓库根目录的快捷入口：让 `docker compose up` 在代码检出根目录直接可用，
+# 无需每次带上 `--env-file .env -f deploy/compose.yaml` 这一长串参数。
+#
+# 真正的服务定义只有一份，放在 deploy/compose.yaml（构建上下文相对该文件解析，
+# 即仓库根目录）。这里用 include 复用它，避免重复维护。
+#
+# 用法（在仓库根目录）：
+#   docker compose pull && docker compose up -d
+#   从本地源码构建：docker compose up -d --build
+#   查看日志：    docker compose logs -f corvex
+#
+# 变量（CORVEX_IMAGE_TAG / CORVEX_MEM_LIMIT / CORVEX_CPUS / CORVEX_PIDS_LIMIT
+# 以及可选的 CORVEX_* 启动覆盖）从同目录的 .env 读取，见 .env.example。
+include:
+  - deploy/compose.yaml

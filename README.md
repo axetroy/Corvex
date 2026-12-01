@@ -43,7 +43,7 @@ There is no configuration file: storage defaults to `~/.corvex` (database `~/.co
 
 ## Deployment
 
-Corvex provides a prebuilt `ghcr.io/axetroy/corvex` image and a Compose deployment with a single Server service. See the [operations guide](https://axetroy.github.io/Corvex/operations) for deployment, storage and resource settings.
+Corvex is a single self-hosted process. Deploy it three ways: the published npm package (`@axetroy/corvex`), the prebuilt `ghcr.io/axetroy/corvex` Docker image (with or without Docker Compose), or a source build. From a source checkout, the repository-root `compose.yaml` reuses `deploy/compose.yaml`, so `docker compose up -d` works directly (add `--build` to build locally). See the [deployment guide](https://axetroy.github.io/Corvex/deployment) for all three methods, which Compose file to use, and what to mount.
 
 ## Development
 

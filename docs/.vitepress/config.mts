@@ -29,6 +29,7 @@ export default defineConfig({
             ],
           },
           { text: 'Architecture', link: '/architecture' },
+          { text: 'Deployment', link: '/deployment' },
           { text: 'Operations', link: '/operations' },
         ],
         sidebar: [
@@ -57,6 +58,7 @@ export default defineConfig({
           {
             text: 'Operations',
             items: [
+              { text: 'Deployment', link: '/deployment' },
               { text: 'Runtime and operations', link: '/operations' },
             ],
           },
@@ -88,6 +90,7 @@ export default defineConfig({
             ],
           },
           { text: '架构', link: '/zh-CN/architecture' },
+          { text: '部署', link: '/zh-CN/deployment' },
           { text: '运维', link: '/zh-CN/operations' },
         ],
         sidebar: [
@@ -116,6 +119,7 @@ export default defineConfig({
           {
             text: '运维',
             items: [
+              { text: '部署', link: '/zh-CN/deployment' },
               { text: '运行环境与运维', link: '/zh-CN/operations' },
             ],
           },

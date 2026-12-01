@@ -25,26 +25,13 @@ pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.m
 
 It prints a Markdown table with each conversation's estimated tokens, ACP context usage, nudge decision, compressible token count and active block count.
 
-## Docker Compose
+## Deployment
 
-1. Copy `.env.example` to `.env` only for optional deployment/bootstrap values (image tag, resource limits, or `CORVEX_*` overrides such as `CORVEX_GITLAB_BASE_URL`). Keep this file private and do not commit it. There are no shared GitLab tokens: OAuth credentials and model API keys are configured in the console, and every GitLab call uses the signed-in user's token.
-2. There is no config file to copy. Compose sets `CORVEX_STORAGE_ROOT=/data/corvex` and `CORVEX_DATABASE=/data/corvex/state/corvex.db`, so storage stays in the named volume and the legacy-data migration is skipped. Set the GitLab base URL, model providers and OAuth application in the console. The console searches every project visible to the signed-in user's GitLab token.
-3. Start the Server:
+Corvex runs as a single self-hosted process and can be deployed three ways: the published **npm** package (`@axetroy/corvex`), the **Docker image** (`ghcr.io/axetroy/corvex`, with or without Docker Compose), or a **source build**. All three keep data under one storage root (`/data/corvex` in the container; `~/.corvex` by default) and run the same single `server` process.
 
-   ```sh
-   docker compose --env-file .env -f deploy/compose.yaml pull corvex
-   docker compose --env-file .env -f deploy/compose.yaml up -d
-   ```
+For the full walkthrough of each method, which Compose file to use (`compose.yaml` at the repo root vs `deploy/compose.yaml`), a self-contained Compose file for image-only users, and what to mount, see the [Deployment guide](./deployment).
 
-4. Open `/ops`, complete the first-run `/setup` page with the GitLab OAuth application details, sign in, and add a model provider and model under **Settings → Model**. The first model added is activated automatically; later selections apply to subsequent turns without recreating the container.
-
-The single service mounts the named `corvex-data` volume at `/data/corvex`; Compose points both the database and Git root into that volume, and the service publishes port 8080. The sample Compose setup uses a read-only container root filesystem, a temporary `/tmp`, drops Linux capabilities, and enables `no-new-privileges`.
-
-The Compose file uses the `ghcr.io/axetroy/corvex` image by default. To build from a local checkout instead, add `--build` to `docker compose up`. GHCR package visibility controls anonymous pulls; make the package public after its first publish if deployments should not require `docker login`.
-
-Compose resource defaults are 1 CPU/1 GiB and 256 PIDs for the Server. Override them with `CORVEX_MEM_LIMIT`, `CORVEX_CPUS`, and `CORVEX_PIDS_LIMIT`. JSON logs rotate at 10 MiB with three files retained.
-
-Expose the console through HTTPS and keep the GitLab API, database volume, and metrics endpoint restricted to trusted networks. The compose port mapping is plain HTTP; terminate TLS at a trusted reverse proxy or load balancer. On a fresh installation `/ops` redirects to `/setup`; after setup, the OAuth callback URL must point back to the console.
+The rest of this page covers day-2 operations for an already-running Server.
 
 ## HTTP endpoints
 
@@ -59,7 +46,7 @@ Conversations can be archived, unarchived and deleted from the sidebar (right-cl
 Corvex writes structured JSON logs to stdout. In Compose, inspect logs with:
 
 ```sh
-docker compose --env-file .env -f deploy/compose.yaml logs -f corvex
+docker compose logs -f corvex
 ```
 
 The Server logs OAuth sign-ins, conversation creation, turn start and completion, status transitions, model calls, storage cleanup and the HTTP response status. These logs do not include API keys or user tokens.
@@ -86,7 +73,7 @@ pnpm start -- storage cleanup --older-than-days 1 --apply
 Cleanup is dry-run by default, excludes active workspaces, conversations with queued or running turns, and projects referenced by conversations, and removes only directories older than the selected age. Stop the Server before applying a cleanup to avoid races with a newly queued turn. For Compose, run the command in the Server container:
 
 ```sh
-docker compose --env-file .env -f deploy/compose.yaml exec corvex \
+docker compose exec corvex \
   node /app/dist/cli.js storage cleanup --apply
 ```
 

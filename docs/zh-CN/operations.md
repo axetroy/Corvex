@@ -26,26 +26,13 @@ pnpm start -- context-report --min-turns 10 --limit 20 --output context-report.m
 
 报告是 Markdown 表格，逐会话列出估算 token、ACP 上下文占用、折叠提示判定、可压缩 token 数与活跃块数。Webhook 事件及其 `events` 命令已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
-## Docker Compose
+## 部署
 
-1. `.env` 只用于可选的部署/启动覆盖（镜像标签、资源限制，或 `CORVEX_GITLAB_BASE_URL` 等 `CORVEX_*` 变量）；建议把凭据保存在运维台设置页。妥善保护此文件，不要提交到版本控制。
-2. 不再需要复制配置文件。Compose 设置 `CORVEX_STORAGE_ROOT=/data/corvex` 与 `CORVEX_DATABASE=/data/corvex/state/corvex.db`，数据留在命名卷中，旧数据迁移会被跳过。GitLab 地址与 OAuth 凭据在安装页填写，模型供应商在设置页维护；每个用户只能搜索到自己 GitLab 令牌可见的项目。
-3. 启动 Server：
+Corvex 是单一的自托管进程，支持三种部署方式：已发布的 **npm** 包（`@axetroy/corvex`）、**Docker 镜像**（`ghcr.io/axetroy/corvex`，可配合 Docker Compose 使用），或**源码构建**。三种方式都把数据放在同一个存储根目录下（容器内为 `/data/corvex`，默认 `~/.corvex`），运行的都是同一个 `server` 单进程。
 
-   ```sh
-   docker compose --env-file .env -f deploy/compose.yaml pull corvex
-   docker compose --env-file .env -f deploy/compose.yaml up -d
-   ```
+每种方式的完整步骤、到底该用哪个 Compose 文件（仓库根目录的 `compose.yaml` 还是 `deploy/compose.yaml`）、给「只有镜像」用户的自包含 Compose 文件，以及需要挂载哪些目录，见[部署指南](./deployment)。
 
-4. 打开 `/ops`，在 `/setup` 填写 GitLab OAuth Application 信息，登录后于「设置 → 模型」添加供应商与模型。第一个模型会自动激活，后续切换无需重建容器即可作用于下一轮。
-
-单个服务将命名卷 `corvex-data` 挂载到 `/data/corvex`；数据库和 Git 根目录都位于此卷中，并映射 8080 端口。示例 Compose 使用只读容器根文件系统、临时 `/tmp`、移除 Linux capabilities 并启用 `no-new-privileges`。
-
-Compose 默认使用 `ghcr.io/axetroy/corvex` 镜像。从本地代码构建时，可在 `docker compose up` 命令中添加 `--build`。GHCR 的包可见性决定是否允许匿名拉取；如部署不应要求 `docker login`，首次发布后请将镜像包设为公开。
-
-Compose 默认资源限制为 1 CPU/1 GiB、256 个 PID。可通过 `CORVEX_MEM_LIMIT`、`CORVEX_CPUS`、`CORVEX_PIDS_LIMIT` 覆盖。JSON 日志单个最大 10 MiB，保留 3 个文件。
-
-Compose 端口映射使用普通 HTTP；请在可信反向代理或负载均衡器处终止 TLS。把 GitLab API、数据库卷和指标端点限制在可信网络内。运维台地址为 `/ops`，首次安装会跳转到 `/setup` 填写 GitLab OAuth Application 凭据；回调地址必须使用 HTTPS，并与 GitLab 应用登记一致。
+本页其余部分介绍 Server 已运行后的日常运维。
 
 ## HTTP 接口
 
@@ -60,7 +47,7 @@ Compose 端口映射使用普通 HTTP；请在可信反向代理或负载均衡�
 Corvex 将结构化 JSON 日志写到 stdout。在 Compose 中查看日志：
 
 ```sh
-docker compose --env-file .env -f deploy/compose.yaml logs -f corvex
+docker compose logs -f corvex
 ```
 
 Server 记录 OAuth 登录、对话轮次的领取与状态变化、模型调用与 GitLab 客户端错误，但不记录评论正文或令牌值。
@@ -92,7 +79,7 @@ pnpm start -- storage cleanup --older-than-days 1 --apply
 默认只做 dry-run；清理会跳过活动 worktree、仍有排队或运行中轮次的对话，以及被对话引用的项目镜像，只处理超过设定期限的目录。执行实际清理前请停止 Server，避免与正在执行的轮次竞争。Compose 部署可从 Server 容器运行：
 
 ```sh
-docker compose --env-file .env -f deploy/compose.yaml exec corvex \
+docker compose exec corvex \
   node /app/dist/cli.js storage cleanup --apply
 ```
 
