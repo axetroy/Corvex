@@ -9,6 +9,14 @@ import type { Workspace } from "../../src/git/types.js";
 
 const execFile = promisify(execFileCallback);
 
+// Windows 上默认 autocrlf 会把 checkout 的文件转成 CRLF，导致「保存后工作区干净」判定失败。
+// 用环境级 git 配置统一关闭换行/权限位归一化，让本文件所有 git 调用（含 GitManager）一致。
+process.env.GIT_CONFIG_COUNT = "2";
+process.env.GIT_CONFIG_KEY_0 = "core.autocrlf";
+process.env.GIT_CONFIG_VALUE_0 = "false";
+process.env.GIT_CONFIG_KEY_1 = "core.filemode";
+process.env.GIT_CONFIG_VALUE_1 = "false";
+
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const result = await execFile("git", args, { cwd, encoding: "utf8" });
   return result.stdout.trim();

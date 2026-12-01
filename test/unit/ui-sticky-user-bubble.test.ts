@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 describe("sticky user bubble", () => {
   it("sticks the user bubble instead of rendering a separate pinned bar", () => {
-    const css = readFileSync("src/app/ui/pages/ConversationsPage.css", "utf8");
+    const css = readFileSync("src/app/ui/pages/ConversationsPage.css", "utf8").replace(/\r\n/g, "\n");
     const start = css.indexOf(".conversation-transcript .ant-bubble.conversation-sticky-user-bubble");
     const block = css.slice(start, css.indexOf("}\n", start));
     expect(block).toContain("position: sticky");

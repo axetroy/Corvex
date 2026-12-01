@@ -161,6 +161,10 @@ export function gitConfigEntries(authToken: string, gitlabUrl: URL): [string, st
   const entries: [string, string][] = [
     ["core.hooksPath", process.platform === "win32" ? "NUL" : "/dev/null"],
     ["credential.helper", ""],
+    // 关闭换行与权限位归一化：否则 Windows 上 checkout 后 git status 会把文件标成已改动，
+    // 让「保存后工作区干净」的断言与 rebase/merge 的干净检查失败。
+    ["core.autocrlf", "false"],
+    ["core.filemode", "false"],
   ];
   if (process.platform === "win32") entries.push(["core.longpaths", "true"]);
   if (authToken) {
