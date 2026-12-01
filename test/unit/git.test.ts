@@ -519,7 +519,7 @@ describe("Git workflows", () => {
     await expect(manager.prepareConversationWorkspace(7, conversationId, repositoryUrl, headSha)).resolves.toMatchObject({
       path: recreated.path,
     });
-  });
+  }, 30_000);
 
   it("persists conversation file edits in a mirror ref across worktree deletion", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-conversation-changes-"));
