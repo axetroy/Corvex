@@ -183,7 +183,16 @@ pnpm start              # 等价于 `pnpm start -- server`
 
 ## 执行沙箱（在容器中运行 run_command）
 
-启用执行后，Agent 可以通过 `run_command` 工具运行自由命令（`pnpm test`、`tsc --noEmit` 等）。**sandbox** 后端会在一次性容器中执行每条命令（默认镜像 `corvex-exec:latest`，由 [`Dockerfile.exec`](https://github.com/axetroy/Corvex/blob/main/Dockerfile.exec) 构建），使用非 root 用户、只读 rootfs、移除 capabilities、CPU/内存/PID 限额与 json-file 日志上限。沙箱只是**缩小**影响面，不是绝对边界 —— 见 [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md)。
+启用执行后，Agent 可以通过 `run_command` 工具运行自由命令（`pnpm test`、`tsc --noEmit` 等）。**sandbox** 后端会在一次性容器中执行每条命令（默认镜像 `corvex-exec:latest`），使用非 root 用户、只读 rootfs、移除 capabilities、CPU/内存/PID 限额与 json-file 日志上限。沙箱只是**缩小**影响面，不是绝对边界 —— 见 [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md)。
+
+沙箱镜像已发布到 GHCR：`ghcr.io/axetroy/corvex-exec`（标签 `main`）。可直接拉取，无需本地构建：
+
+```sh
+docker pull ghcr.io/axetroy/corvex-exec:main
+docker tag ghcr.io/axetroy/corvex-exec:main corvex-exec:latest
+```
+
+也可自行用 [`Dockerfile.exec`](https://github.com/axetroy/Corvex/blob/main/Dockerfile.exec) 构建。
 
 sandbox 后端通过 socket 与容器运行时通信，并在**宿主**守护进程上 spawn 兄弟容器。对 Corvex 的 Docker 部署，这意味着两点：
 
