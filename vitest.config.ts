@@ -10,5 +10,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["test/**/*.test.{ts,js}"],
+    // CI 三平台并行、Windows 上 git/文件操作明显更慢，默认 5s 会让重用例偶发超时。
+    // 统一放宽到 30s；个别更重的用例仍在调用处显式覆盖。
+    testTimeout: 30_000,
   },
 });
