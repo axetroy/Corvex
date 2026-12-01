@@ -58,7 +58,14 @@ Corvex performs every GitLab API and Git network operation with the signed-in us
 
 ## License
 
-Corvex is licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).
+Corvex is **source-available**, not open-source software. It is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`).
+
+Core terms:
+- **Noncommercial use only.** Any noncommercial purpose is permitted — personal study, research, hobby projects, and use by charitable, educational, public-research, public-safety/health, environmental, or government organizations.
+- **Commercial use is not permitted** without a separate license from the licensor.
+- You may **use, change, and distribute** copies for permitted (noncommercial) purposes, and must pass along these terms (and any `Required Notice:` lines) to anyone who receives a copy.
+- The software is provided **as is**, without warranty; the licensor is not liable for damages.
+- No sublicense/transfer of the licenses; patent license is granted but ends if you claim the software infringes a patent.
 
 ## Acknowledgements
 

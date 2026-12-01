@@ -60,7 +60,14 @@ Corvex 的所有 GitLab API 与 Git 网络操作都使用当前登录用户的 O
 
 ## 开源许可
 
-Corvex 采用 [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）。
+Corvex 是**源码可见（source-available）**软件，**不是开源软件**。采用 [PolyForm Noncommercial License 1.0.0](LICENSE)（`PolyForm-Noncommercial-1.0.0`）。
+
+核心条款：
+- **仅限非商业用途。** 任何非商业目的均获许可——个人学习、研究、业余项目，以及慈善、教育、公共研究、公共安全/卫生、环境保护或政府机构的使用。
+- **未经授权不得商业使用**，商业使用需另行取得许可。
+- 可为许可的（非商业）目的**使用、修改和分发**副本，并须向任何接收者转交本条款及 `Required Notice:` 行。
+- 软件按**现状**提供，不附带任何担保；许可方不对损害承担责任。
+- 不得转授权或转让许可；授予专利许可，但若你主张本软件侵犯专利，专利许可立即终止。
 
 ## 致谢
 
