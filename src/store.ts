@@ -2906,8 +2906,10 @@ export class AppStore {
     this.db.prepare("DELETE FROM user_sessions WHERE id=?").run(sessionId);
   }
 
-  /** 读取或生成本地加密主密钥；密钥保存在 SQLite，不依赖环境变量。 */
+  /** 读取或生成本地加密主密钥；优先环境变量，缺失时回退到 SQLite（并告警）。 */
   getOrCreateSessionSecret(): string {
+    const fromEnv = process.env.CORVEX_TOKEN_SECRET?.trim();
+    if (fromEnv) return fromEnv;
     const existing = this.getRuntimeSetting("system_session_secret");
     if (existing) return existing;
     return this.transaction(() => {

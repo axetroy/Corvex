@@ -48,9 +48,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
     }
     try {
       const { sessionId } = await ctx.oauth.complete(code);
+      const cookieName = sessionCookieName(ctx.secureCookie);
       reply.header(
         "set-cookie",
-        `${sessionCookieName}=${encodeURIComponent(sessionId)}; Path=/; Max-Age=${sessionMaxAgeSeconds}; HttpOnly; SameSite=Lax${ctx.secureCookie ? "; Secure" : ""}`,
+        `${cookieName}=${encodeURIComponent(sessionId)}; Path=/; Max-Age=${sessionMaxAgeSeconds}; HttpOnly; SameSite=Lax${ctx.secureCookie ? "; Secure" : ""}`,
       );
       reply.code(302).header("location", "/ops#/conversations");
     } catch (error) {
@@ -64,11 +65,12 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
   });
 
   app.post("/auth/logout", async (request, reply) => {
-    const sessionId = readCookie(request.headers.cookie, sessionCookieName);
+    const cookieName = sessionCookieName(ctx.secureCookie);
+    const sessionId = readCookie(request.headers.cookie, cookieName);
     if (sessionId) ctx.store.deleteUserSession(sessionId);
     reply.header(
       "set-cookie",
-      `${sessionCookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${ctx.secureCookie ? "; Secure" : ""}`,
+      `${cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${ctx.secureCookie ? "; Secure" : ""}`,
     );
     sendJson(reply, 200, { loggedOut: true });
   });

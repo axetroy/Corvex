@@ -1,4 +1,10 @@
-import { fetchWebResponse, createPinnedRequest, defaultDependencies, validateWebUrl } from "./extensions/web-read/index.js";
+import {
+  createPinnedRequest,
+  defaultDependencies,
+  fetchWebResponse,
+  validateWebUrl,
+} from "./extensions/web-read/index.js";
+import { timeoutAfter } from "./timeout.js";
 import { discoverSkillsFromZip, skillImportLimits, type SkillImportResult } from "./skill-import.js";
 import type { GitLabClient } from "../gitlab/client.js";
 import type { WebFetchDependencies } from "./extensions/web-read/index.js";
@@ -26,6 +32,8 @@ export interface SkillSourceOptions {
 const zipAccept = "application/zip,application/octet-stream;q=0.9,text/plain;q=0.8";
 /** 技能压缩包可达数 MiB，网页抓取默认的 10 秒对下载太短。 */
 const skillDownloadTimeoutMs = 120_000;
+/** 与 web-read 一致的重定向上限；技能归档只允许同源跳转。 */
+const maxArchiveRedirects = 3;
 
 function isZip(body: Buffer): boolean {
   return body.length >= 4 && body[0] === 0x50 && body[1] === 0x4b &&
@@ -108,6 +116,7 @@ async function archiveFromGitlab(input: SkillSourceInput, options: SkillSourceOp
   if (!client?.authToken) throw new Error("GitLab source requires a signed-in user");
   const baseUrl = options.gitlabBaseUrl?.replace(/\/+$/, "") ?? "";
   if (!baseUrl) throw new Error("GitLab base URL is not configured");
+  const baseOrigin = new URL(baseUrl).origin;
 
   let project = input.value.trim();
   let projectId: number | string | undefined;
@@ -124,22 +133,55 @@ async function archiveFromGitlab(input: SkillSourceInput, options: SkillSourceOp
 
   const archiveUrl = new URL(`${baseUrl}/api/v4/projects/${encodeURIComponent(String(projectId))}/repository/archive.zip`);
   if (input.ref) archiveUrl.searchParams.set("sha", input.ref);
-  const response = await fetch(archiveUrl, {
-    headers: { authorization: `Bearer ${client.authToken}` },
-    signal: options.signal,
-  });
-  if (!response.ok) throw new Error(`GitLab archive request failed with HTTP ${response.status}`);
-  const body = Buffer.from(await response.arrayBuffer());
-  if (body.byteLength > skillImportLimits.maxArchiveBytes) {
-    throw new Error("GitLab archive exceeds the download limit");
-  }
-  if (!isZip(body)) throw new Error("GitLab did not return a ZIP archive");
-  return {
-    archive: body,
-    sourceUrl: archiveUrl.toString(),
-    ...(input.ref ? { commit: input.ref } : {}),
-    path: input.path,
+  // 用户 OAuth 令牌只发往配置的 GitLab origin：禁止重定向，逐跳校验同源，
+    // 避免被 302 诱导把 Authorization 带到第三方 host（与 submodule 同一不变量）。
+  const dependencies = options.dependencies ?? {
+    resolve: defaultDependencies.resolve,
+    request: createPinnedRequest(
+      skillImportLimits.maxArchiveBytes,
+      zipAccept,
+      { header: "authorization", value: `Bearer ${client.authToken}` },
+      options.timeoutMs ?? skillDownloadTimeoutMs,
+    ),
   };
+  const timeoutMs = options.timeoutMs ?? skillDownloadTimeoutMs;
+  const timeout = timeoutAfter(timeoutMs, "skill archive");
+  const requestSignal = options.signal ? AbortSignal.any([options.signal, timeout.signal]) : timeout.signal;
+  try {
+    let current = archiveUrl;
+    for (let redirect = 0; redirect <= maxArchiveRedirects; redirect += 1) {
+      if (requestSignal.aborted) throw requestSignal.reason;
+      if (current.origin !== baseOrigin) {
+        throw new Error("GitLab archive redirect left the configured GitLab origin");
+      }
+      const hostname = current.hostname.replace(/^\[|\]$/g, "");
+      const addresses = await dependencies.resolve(hostname);
+      const address = addresses[0];
+      if (!address) throw new Error("GitLab archive host did not resolve");
+      const response = await dependencies.request(current, address, requestSignal);
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        if (!response.location) throw new Error("GitLab archive redirect did not include a location");
+        if (redirect === maxArchiveRedirects) throw new Error("GitLab archive exceeded the redirect limit");
+        current = new URL(response.location, current);
+        continue;
+      }
+      if (response.status !== 200) throw new Error(`GitLab archive request failed with HTTP ${response.status}`);
+      const body = response.body;
+      if (body.byteLength > skillImportLimits.maxArchiveBytes) {
+        throw new Error("GitLab archive exceeds the download limit");
+      }
+      if (!isZip(body)) throw new Error("GitLab did not return a ZIP archive");
+      return {
+        archive: body,
+        sourceUrl: archiveUrl.toString(),
+        ...(input.ref ? { commit: input.ref } : {}),
+        path: input.path,
+      };
+    }
+    throw new Error("GitLab archive exceeded the redirect limit");
+  } finally {
+    timeout.dispose();
+  }
 }
 
 /** 只负责下载 ZIP 与解析来源信息；不缓存、不常驻内存。 */

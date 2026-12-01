@@ -26,4 +26,23 @@ describe("skill source archives", () => {
       { timeoutMs: 30, dependencies },
     )).rejects.toThrow("web request timed out after 30ms");
   });
+
+  it("refuses a GitLab archive redirect that leaves the configured origin", async () => {
+    const dependencies = {
+      resolve: vi.fn(async () => [{ address: "93.184.216.34", family: 4 as const }]),
+      request: vi.fn(async (url: URL) => ({
+        status: 302,
+        location: "https://evil.example.com/steal",
+        body: Buffer.alloc(0),
+      })),
+    };
+    await expect(fetchSourceArchive(
+      { channel: "gitlab", value: "group/project" },
+      {
+        gitlab: { authToken: "user-token", listProjects: async () => [{ id: 1, path_with_namespace: "group/project" }] } as never,
+        gitlabBaseUrl: "https://gitlab.example.com",
+        dependencies,
+      },
+    )).rejects.toThrow("left the configured GitLab origin");
+  });
 });

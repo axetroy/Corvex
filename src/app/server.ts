@@ -81,6 +81,9 @@ export class CorvexServer {
     this.hooks = hooks;
     this.address = parseListenAddress(config.server.listen);
     this.cipher = createTokenCipher(store.getOrCreateSessionSecret());
+    if (!process.env.CORVEX_TOKEN_SECRET?.trim()) {
+      console.warn("token encryption secret is stored in SQLite; set CORVEX_TOKEN_SECRET to keep tokens decryptable if the database leaks");
+    }
     this.oauth = new GitLabOAuthService(config, store, this.cipher);
     this.skillRegistry = new SkillRegistry(resolve(config.storage.root));
     this.skills = this.skillRegistry.global;
@@ -93,7 +96,8 @@ export class CorvexServer {
     this.conversations.setShutdownSignal(this.conversationAbort.signal);
     // 默认行为也走钩子：认证会话解析与设置热更新都可被插件扩展或替换。
     this.hooks.authResolveUser.tapPromise("session", async (request) => {
-      const sessionId = readCookie(request.headers.cookie, sessionCookieName);
+      const secure = (config.gitlab.oauthRedirectUri ?? "").startsWith("https:");
+      const sessionId = readCookie(request.headers.cookie, sessionCookieName(secure));
       const session = sessionId ? store.readUserSession(sessionId) : undefined;
       const user = session ? store.readUser(session.userId, this.cipher) : undefined;
       if (!user) return undefined;
