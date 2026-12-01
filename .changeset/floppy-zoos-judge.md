@@ -1,6 +1,0 @@
----
-"@axetroy/corvex": minor
-
----
-
-bump
