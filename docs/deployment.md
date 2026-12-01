@@ -56,8 +56,8 @@ The package ships only the built `dist` (including the compiled console), so no 
 
 Each release publishes a multi-arch (`linux/amd64`, `linux/arm64`) image to GHCR:
 
-- `ghcr.io/axetroy/corvex:latest` — the latest release
-- `ghcr.io/axetroy/corvex:<tag>` — a pinned release tag (for example `v1.2.3`)
+- `ghcr.io/axetroy/corvex:latest` — the latest stable release
+- `ghcr.io/axetroy/corvex:1.2.3` (also `1.2` and `1`) — a pinned semantic version
 - `ghcr.io/axetroy/corvex:main` — the most recent build of the `main` branch
 
 GHCR package visibility controls anonymous pulls; make the package public after its first publish if a deployment should not require `docker login`.
@@ -125,7 +125,7 @@ docker compose pull      # uses the published image
 docker compose up -d
 ```
 
-Add `--build` to `docker compose up` to build from local source instead of pulling. To pin a release, set `CORVEX_IMAGE_TAG=v1.2.3` in `.env`.
+Add `--build` to `docker compose up` to build from local source instead of pulling. To pin a release, set `CORVEX_IMAGE_TAG=1.2.3` in `.env`.
 
 **If you only have the image and no checkout**, write your own `compose.yaml` — this self-contained file is all you need:
 

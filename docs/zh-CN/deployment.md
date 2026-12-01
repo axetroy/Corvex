@@ -56,8 +56,8 @@ npm uninstall -g @axetroy/corvex
 
 每次发版都会向 GHCR 推送多架构（`linux/amd64`、`linux/arm64`）镜像：
 
-- `ghcr.io/axetroy/corvex:latest` —— 最新发布版本
-- `ghcr.io/axetroy/corvex:<tag>` —— 固定的发布标签（例如 `v1.2.3`）
+- `ghcr.io/axetroy/corvex:latest` —— 最新稳定发布版本
+- `ghcr.io/axetroy/corvex:1.2.3`（同时有 `1.2` 和 `1`）—— 固定的语义化版本
 - `ghcr.io/axetroy/corvex:main` —— `main` 分支最近一次构建
 
 GHCR 的包可见性决定是否允许匿名拉取；如部署不应要求 `docker login`，首次发布后请将镜像包设为公开。
@@ -125,7 +125,7 @@ docker compose pull      # 使用已发布镜像
 docker compose up -d
 ```
 
-在 `docker compose up` 加 `--build` 可改为从本地源码构建而非拉取。要固定到某个发布版本，在 `.env` 中设置 `CORVEX_IMAGE_TAG=v1.2.3`。
+在 `docker compose up` 加 `--build` 可改为从本地源码构建而非拉取。要固定到某个发布版本，在 `.env` 中设置 `CORVEX_IMAGE_TAG=1.2.3`。
 
 **如果你只有镜像、没有源码检出**，自己写一个 `compose.yaml` 即可 —— 下面这份自包含文件就是全部所需：
 
