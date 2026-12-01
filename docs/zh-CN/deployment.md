@@ -73,7 +73,7 @@ Corvex 把**所有**持久化状态都放在同一个存储根目录下，因此
 
 把 `CORVEX_STORAGE_ROOT` 指向该挂载点，并通过 `CORVEX_DATABASE` 让数据库留在其中（默认 `/data/corvex/state/corvex.db`）。只有当把 `CORVEX_DATABASE` 设到存储根目录**之外**的路径时，才需要为它额外挂载。
 
-默认部署不挂载容器运行时 socket。只有启用执行 **sandbox** 后端时，Server 才还需要访问该 socket（例如 `/var/run/docker.sock`）；参见 [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md)。
+默认部署不挂载容器运行时 socket。只有启用执行 **sandbox** 后端时，Server 才还需要访问该 socket（例如 `/var/run/docker.sock`）；参见 [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md)。对 Docker 部署，存储根目录还必须在宿主与容器内使用同一绝对路径挂载，见下文[执行沙箱](#执行沙箱-在容器中运行-run-command)。
 
 ### docker run（命名卷）
 
@@ -180,6 +180,76 @@ pnpm start              # 等价于 `pnpm start -- server`
 `pnpm start -- --env .env` 从 dotenv 文件加载启动覆盖。这是开发与贡献使用的方式；完整开发流程见 [README](https://github.com/axetroy/Corvex)。
 
 ---
+
+## 执行沙箱（在容器中运行 run_command）
+
+启用执行后，Agent 可以通过 `run_command` 工具运行自由命令（`pnpm test`、`tsc --noEmit` 等）。**sandbox** 后端会在一次性容器中执行每条命令（默认镜像 `corvex-exec:latest`，由 [`Dockerfile.exec`](https://github.com/axetroy/Corvex/blob/main/Dockerfile.exec) 构建），使用非 root 用户、只读 rootfs、移除 capabilities、CPU/内存/PID 限额与 json-file 日志上限。沙箱只是**缩小**影响面，不是绝对边界 —— 见 [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md)。
+
+sandbox 后端通过 socket 与容器运行时通信，并在**宿主**守护进程上 spawn 兄弟容器。对 Corvex 的 Docker 部署，这意味着两点：
+
+1. **在宿主与 Corvex 容器内用同一绝对路径 bind mount 存储根目录。** 兄弟沙箱容器按 Corvex 看到的路径 bind mount 会话 worktree（以及镜像/缓存/临时目录，都在存储根下）。若使用命名卷，该路径在宿主上不存在，沙箱就无法挂载 worktree。请使用路径一致的宿主 bind mount，例如 `/data/corvex:/data/corvex`。
+2. **把 Docker socket 挂载进 Corvex，并在宿主守护进程上构建一次沙箱镜像：**
+
+   ```sh
+   docker build -f Dockerfile.exec -t corvex-exec:latest .
+   ```
+
+### docker compose（沙箱）
+
+```yaml
+services:
+  corvex:
+    image: ghcr.io/axetroy/corvex:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      CORVEX_STORAGE_ROOT: /data/corvex
+      CORVEX_DATABASE: /data/corvex/state/corvex.db
+      CORVEX_EXECUTION_ENABLED: "true"
+      CORVEX_EXECUTION_BACKEND: sandbox
+      CORVEX_EXECUTION_SANDBOX_IMAGE: corvex-exec:latest
+      CORVEX_EXECUTION_SANDBOX_SOCKET: /var/run/docker.sock
+    volumes:
+      # 同一绝对路径：沙箱兄弟容器按此路径 bind mount worktree
+      - /data/corvex:/data/corvex
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+```
+
+### docker run（沙箱）
+
+```sh
+docker run -d \
+  --name corvex \
+  --restart unless-stopped \
+  -p 8080:8080 \
+  -v /data/corvex:/data/corvex \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -e CORVEX_STORAGE_ROOT=/data/corvex \
+  -e CORVEX_DATABASE=/data/corvex/state/corvex.db \
+  -e CORVEX_EXECUTION_ENABLED=true \
+  -e CORVEX_EXECUTION_BACKEND=sandbox \
+  -e CORVEX_EXECUTION_SANDBOX_IMAGE=corvex-exec:latest \
+  -e CORVEX_EXECUTION_SANDBOX_SOCKET=/var/run/docker.sock \
+  --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges \
+  ghcr.io/axetroy/corvex:latest
+```
+
+### 配置说明
+
+- `CORVEX_EXECUTION_*` 变量只在**首次保存前**提供启动默认值。一旦管理员在管理中心的「设置 → 执行环境」保存，SQLite（`execution_config`）中的值立即生效，环境变量不再覆盖。
+- 非开发环境会拒绝 `backend: local`（需要 `CORVEX_DEV=1` 且 `local.allow_unsafe`）；生产必须使用 `sandbox`。
+- `sandbox` 必须同时有 image 与 socket。`tmpfs_size_mb`（16–4096，默认 2048）决定容器内 `/tmp` 大小；`log_max_size_mb`（1–1024，默认 4）与 `log_max_file`（1–100，默认 2）限制 Docker json-file 日志，避免无限输出的命令撑爆宿主磁盘。
+- 默认网络为 `bridge`（以便安装依赖）。在管理后台设为 `none` 可完全禁止出站 —— 但随后无法安装依赖。
+- 挂载 Docker socket 等同于宿主 root 权限。只在可信的主机与部署上启用沙箱。
 
 ## 安全地暴露运维台
 
