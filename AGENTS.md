@@ -79,3 +79,7 @@ Vitest 限定 `test/**`，避免扫描 `data/` 下的第三方文件；单测放
 ## 提交与 PR
 
 使用 Conventional Commit（`feat:` / `fix:` / `docs:` / `chore:` 及 scoped 形式），标题中英文均可；一个逻辑改动一个提交，只 stage 相关文件，不要提交 `.env`、本地数据库或 `data/`。CI 跑 lint、typecheck、test、build 和 Docker smoke；tag 推送会触发发版，不要在功能分支打 tag 或创建 release。
+
+## 版本与发布
+
+包名 `@axetroy/corvex`，用 Changesets 管理版本与 npm 发布。改动影响已发布行为时先 `pnpm changeset` 写变更集；合并到 `main` 后 `Release` 工作流会开/更新「Version Packages」PR，合并该 PR 触发 `changeset publish` 发布到 npm 并打 tag。发布需要仓库 Actions secret `NPM_TOKEN`（`@axetroy` scope 的发布令牌）。容器镜像与 GitHub release 仍由 `v*` tag 触发。
