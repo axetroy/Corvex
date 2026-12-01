@@ -14,7 +14,7 @@ The agent runtime is `@earendil-works/pi-coding-agent` (Pi SDK). Pi runs the mod
 
 Clone and web URLs are derived from the configured `gitlab.base_url` plus the project's `path_with_namespace`; GitLab's own `http_url_to_repo`/`web_url` values are ignored because they follow the instance `external_url` and may point at an address Corvex cannot reach. The Git manager still requires the resulting URL to match the configured scheme and host.
 
-GitLab GET requests retry transient network failures and HTTP 408, 425, 429, 500, 502, 503, or 504 responses up to three attempts with bounded backoff. POST writes are never automatically retried because their remote outcome may be uncertain.
+GitLab GET requests retry transient network failures and HTTP 408, 425, 429, 500, 502, 503, or 504 responses up to three attempts with bounded backoff. POST writes are never automatically retried because their remote outcome may be uncertain. Transient model errors are retried by the Pi SDK's built-in retry policy, configured from the `llm_retry_*` settings; Corvex only supplies the policy, renders `auto_retry_start` notices and disables auto-retry for a turn once a tool has run so external writes are never replayed.
 
 Commands are accepted and executed in the same process. There is no separate worker, queue service or split deployment.
 

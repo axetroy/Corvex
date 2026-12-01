@@ -12,7 +12,7 @@ Corvex 是单进程应用：一个 Server 同时提供 HTTP 服务和内联对�
 
 克隆地址与网页地址由配置的 `gitlab.base_url` 加上项目的 `path_with_namespace` 派生，不使用 GitLab 返回的 `http_url_to_repo` / `web_url`：它们由实例的 `external_url` 决定，可能指向 Corvex 无法访问的地址。Git 管理器仍会校验派生地址的协议与主机和配置一致。
 
-GitLab GET 请求遇到瞬时网络错误或 HTTP 408、425、429、500、502、503、504 时，最多尝试三次并使用有界退避；POST 写请求不会自动重试，因为远端副作用可能无法确认。Webhook 事件及其入队/租约/重试机制已延期，详见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
+GitLab GET 请求遇到瞬时网络错误或 HTTP 408、425、429、500、502、503、504 时，最多尝试三次并使用有界退避；POST 写请求不会自动重试，因为远端副作用可能无法确认。模型的瞬时错误由 Pi SDK 内置重试处理，策略来自 `llm_retry_*` 设置：Corvex 只提供参数、展示 `auto_retry_start` 提示，并在本轮执行过工具后关闭自动重试，避免重放外部写入。Webhook 事件及其入队/租约/重试机制已延期，详见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
 ## 对话轮次流程
 
@@ -53,7 +53,7 @@ Pi 会话不开放内建 shell、edit 或 write 工具；命令执行仅在开�
 
 ## 轮次状态与取消
 
-主要状态流程为 `queued -> running -> completed`，此外还有 `failed`、`timed_out`、`budget_exhausted`、`stale` 和 `cancelled`。会话超时在模型有活动时续期，另有可选的墙钟硬顶；硬预算或工具循环熔断时以 `budget_exhausted` 结束，而不是继续空转。会话条目在成功、失败与取消时都会落盘，进程重启会把在途轮次重置为排队并重放，复用保留的 worktree 与已保存的工具证据。同一对话的轮次串行执行；运行或排队期间，输入框的发送按钮变为 **Stop**，通过[取消接口](./http-api.md)请求取消，本地挂起状态随即清除。删除对话在轮次运行时会被拒绝。模型请求失败、超窗或工具越界会记录错误；失败不会自动重试，因为 GitLab 写入结果可能不确定——需要重做时重新发送消息，创建一个新轮次。Webhook 事件的状态机、租约与重试已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
+主要状态流程为 `queued -> running -> completed`，此外还有 `failed`、`timed_out`、`budget_exhausted`、`stale` 和 `cancelled`。会话超时在模型有活动时续期，另有可选的墙钟硬顶；硬预算或工具循环熔断时以 `budget_exhausted` 结束，而不是继续空转。会话条目在成功、失败与取消时都会落盘，进程重启会把在途轮次重置为排队并重放，复用保留的 worktree 与已保存的工具证据。同一对话的轮次串行执行；运行或排队期间，输入框的发送按钮变为 **Stop**，通过[取消接口](./http-api.md)请求取消，本地挂起状态随即清除。删除对话在轮次运行时会被拒绝。模型请求失败、超窗或工具越界会记录错误；瞬时模型错误由 SDK 按配置自动重试，但 GitLab 写入等外部副作用失败不会自动重试，因为远端结果可能不确定——需要重做时重新发送消息，创建一个新轮次。Webhook 事件的状态机、租约与重试已延期，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
 
 ## 持久化和数据保留
 

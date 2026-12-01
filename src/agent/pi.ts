@@ -38,12 +38,7 @@ import { createContinuationExtension } from "./extensions/continuation/index.js"
 import { createIncrementalCheckpointExtension } from "./extensions/checkpoint/index.js";
 import { createTaskStateExtension } from "./extensions/task-state/index.js";
 import { createBackgroundNotifyExtension } from "./extensions/background-notify/index.js";
-import {
-  abortableDelay,
-  buildLlmRetryNotice,
-  resolveLlmRetryConfig,
-  resolveLlmRetryDecision,
-} from "./extensions/llm-retry/index.js";
+import { buildLlmRetryNotice, resolveSdkRetrySettings } from "./llm-retry.js";
 import { createConversationTitleExtension } from "./extensions/conversation-title/index.js";
 import { redactModelFacingText, redactSensitiveText } from "../redact.js";
 import { createProjectGuidanceExtension } from "./extensions/project-guidance/index.js";
@@ -376,13 +371,6 @@ export class PiAgent {
     const refreshSessionTimer = () => sessionTimer.refresh();
     const maxOverflowRetries = Math.max(0, Math.min(3, this.config.agent.overflowRetryAttempts ?? 2));
     let overflowAttempt = 0;
-    // 瞬时错误（超时/限流/5xx/网络）重试策略；用户取消与已执行工具的轮次不重试。
-    const llmRetryPolicy = resolveLlmRetryConfig({
-      maxAttempts: this.config.agent.llmRetryMaxAttempts,
-      baseDelayMs: this.config.agent.llmRetryBaseDelayMs,
-      maxDelayMs: this.config.agent.llmRetryMaxDelayMs,
-    });
-    let transientAttempt = 0;
     let effectiveWindow = this.config.agent.contextWindow;
     let retryRequest = request;
     let retryConfig = this.config;
@@ -477,37 +465,7 @@ export class PiAgent {
             });
             continue;
           }
-          // 瞬时错误（超时/限流/5xx/网络）：仅在本轮尚未执行工具、且用户未取消时重试。
-          // 已执行工具时会话内存状态会随 runSession 抛出而丢失，重跑可能重复外部写入，故不重试。
-          if (!signal?.aborted && !toolsExecuted) {
-            const decision = resolveLlmRetryDecision(error, transientAttempt, llmRetryPolicy);
-            if (decision.retry) {
-              transientAttempt += 1;
-              try {
-                request.onContextDelta?.({
-                  id: `context-llm-retry-${transientAttempt}`,
-                  text: buildLlmRetryNotice(
-                    request.responseLanguage ?? this.config.agent.responseLanguage,
-                    decision.reason,
-                    transientAttempt,
-                    llmRetryPolicy.maxAttempts,
-                    decision.delayMs,
-                  ),
-                });
-              } catch (noticeError) {
-                console.warn("llm retry notice failed", { error: errorMessage(noticeError) });
-              }
-              console.warn("transient model error; retrying", {
-                taskType: request.taskType,
-                attempt: transientAttempt,
-                reason: decision.reason,
-                delayMs: decision.delayMs,
-              });
-              const slept = await abortableDelay(decision.delayMs, signal);
-              if (!slept) throw error;
-              continue;
-            }
-          }
+          // 瞬时模型错误由 Pi SDK 的 retry 设置在 agent run 内统一处理，这里不再另起循环。
           throw error;
         }
       }
@@ -1275,6 +1233,12 @@ export class PiAgent {
         },
         // 显式压低各级思考预算（SDK 默认 medium 就 8192，容易吃光整个输出预算）。
         thinkingBudgets: resolveThinkingBudgets(config.agent.maxOutputTokens),
+        // 瞬时模型错误交给 SDK 在 agent run 内重试；Corvex 只提供策略参数与提示。
+        retry: resolveSdkRetrySettings({
+          maxAttempts: config.agent.llmRetryMaxAttempts,
+          baseDelayMs: config.agent.llmRetryBaseDelayMs,
+          maxDelayMs: config.agent.llmRetryMaxDelayMs,
+        }),
       }),
       sessionManager: restoredEntries
         ? SessionManager.inMemory(agentDir, undefined, restoredEntries)
@@ -1380,8 +1344,31 @@ export class PiAgent {
            event.message.content.some((part) => part.type === "toolCall"))) {
         onToolExecuted?.();
       }
+      // SDK 自动重试：只展示提示，不把它当成模型输出（看门狗不续期）。
+      if (event.type === "auto_retry_start") {
+        try {
+          request.onContextDelta?.({
+            id: `context-llm-retry-${event.attempt}`,
+            text: buildLlmRetryNotice(
+              noticeLanguage, event.errorMessage, event.attempt, event.maxAttempts, event.delayMs,
+            ),
+          });
+        } catch (noticeError) {
+          console.warn("llm retry notice failed", { error: errorMessage(noticeError) });
+        }
+        console.warn("SDK auto retry scheduled", {
+          taskType: request.taskType,
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+          delayMs: event.delayMs,
+        });
+      }
       // 只在真正产出内容时重置看门狗：失败响应与 SDK 重试不算「模型有输出」。
-      if (event.type === "tool_execution_start") runningToolCount += 1;
+      if (event.type === "tool_execution_start") {
+        runningToolCount += 1;
+        // 本轮一旦执行过工具，SDK 的整轮重试会重放工具调用，可能重复外部写入；关闭自动重试。
+        session.setAutoRetryEnabled(false);
+      }
       if (event.type === "tool_execution_end") runningToolCount = Math.max(0, runningToolCount - 1);
       // 插话进入模型上下文：SDK 把它从 steering 队列移除时会再次发 queue_update。
       if (event.type === "queue_update" && request.steer) {
