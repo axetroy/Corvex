@@ -55,6 +55,8 @@ function sanitizeEnv(): NodeJS.ProcessEnv {
 
 export class DetachedJobStore {
   private readonly children = new Map<string, ChildProcess>();
+  /** 被跟踪的子进程结束并写回状态后 resolve，供 poll 等待真实的 exitCode。 */
+  private readonly settled = new Map<string, Promise<void>>();
   /** 已被用户停止的 job，避免 close/error 竞争把 stopped 覆盖成 completed。 */
   private readonly stopped = new Set<string>();
 
@@ -101,14 +103,17 @@ export class DetachedJobStore {
         console.warn("detached job state could not be persisted", { jobId, error: errorMessage(error) });
       }
     };
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => { settle = resolve; });
+    this.settled.set(jobId, settled);
     child.on("error", (error) => {
       if (this.stopped.has(jobId) || meta.status === "stopped") return;
-      void persist({ status: "stopped", reason: errorMessage(error) });
+      void persist({ status: "stopped", reason: errorMessage(error) }).finally(settle);
     });
     child.on("close", (code) => {
       this.children.delete(jobId);
       if (this.stopped.has(jobId) || meta.status === "stopped") return;
-      void persist({ status: "completed", exitCode: code });
+      void persist({ status: "completed", exitCode: code }).finally(settle);
     });
     child.unref();
     return this.snapshot(jobId, meta);
@@ -122,6 +127,19 @@ export class DetachedJobStore {
       meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
     } catch {
       return undefined;
+    }
+    // 本进程跟踪的子进程刚退出时，close 处理器可能还在写 exitCode；
+    // 等它写完再读，避免把真实退出码误判成 null。进程重启后没有 settled，直接按 PID 推断。
+    if (meta.status === "running" && !this.isAlive(meta) && this.children.has(jobId)) {
+      await Promise.race([
+        this.settled.get(jobId),
+        new Promise<void>((resolve) => setTimeout(resolve, 500)),
+      ]);
+      try {
+        meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
+      } catch {
+        // 读回失败时沿用原状态。
+      }
     }
     if (meta.status === "running" && !this.isAlive(meta)) {
       meta.status = "completed";
@@ -192,6 +210,7 @@ export class DetachedJobStore {
     this.stopped.add(jobId);
     await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
     this.children.delete(jobId);
+    this.settled.delete(jobId);
     return true;
   }
 
