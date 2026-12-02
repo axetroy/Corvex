@@ -84,7 +84,7 @@ Vitest 限定 `test/**`，避免扫描 `data/` 下的第三方文件；单测放
 
 包名 `@axetroy/corvex`，用 Changesets 管理版本与 npm 发布。
 
-**变更集按「一批改动」写，不是每个 commit 一个**：影响已发布行为的一批 commit（可能几十个）只写一份变更集，说明这批变化用户能看到什么；纯 CI/测试/重构/文档拼写等不影响已发布行为的改动不必写。bump 类型按整批里最重的变更选：修 bug → `patch`，新增向后兼容能力 → `minor`，破坏性变更 → `major`。同类改动若已有未消费的变更集，不要重复添加。
+**每次改代码都要写变更集，并与代码放进同一个提交**：只要提交改动了会被发布出去的代码（`src/**`，含 UI、Agent、CLI、Git/GitLab 逻辑与执行环境），就必须在同一提交里新增一份 `.changeset/*.md`；没有变更集的代码提交是不完整的，Release/CHANGELOG 会漏掉它。纯 CI 配置、测试辅助或文档拼写且完全不影响发布产物的提交可以不写。一个逻辑改动一个提交、一份变更集；不要把多笔改动攒到最后一并补写。bump 类型按这笔改动选：修 bug → `patch`，新增向后兼容能力 → `minor`，破坏性变更 → `major`。
 
 **Agent 必须非交互式地写变更集**：不要运行 `pnpm changeset`（它会等待终端交互，在无 TTY 环境会卡住或报错）。直接用文件工具在 `.changeset/` 下创建一个描述性的 Markdown 文件，例如 `.changeset/subagent-ui.md`，内容格式固定为：
 
@@ -93,7 +93,7 @@ Vitest 限定 `test/**`，避免扫描 `data/` 下的第三方文件；单测放
 "@axetroy/corvex": patch
 ---
 
-一句话说明这批改动对使用者的可见影响（中文或英文均可，与 CHANGELOG 风格一致）。
+一句话说明这笔改动对使用者的可见影响（中文或英文均可，与 CHANGELOG 风格一致）。
 ```
 
 frontmatter 的包名必须精确为 `"@axetroy/corvex"`，版本值只能是 `patch` / `minor` / `major`；`---` 后空一行再写说明。文件名随意但需唯一、用小写连字符。写入后把该文件随相关改动一起 stage/commit。
