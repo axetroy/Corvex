@@ -1,5 +1,13 @@
 # @axetroy/corvex
 
+## 1.0.2
+
+### Patch Changes
+
+- [`9ae5afc`](https://github.com/axetroy/Corvex/commit/9ae5afc501022db497da61996985e5c288593670) Thanks [@axetroy](https://github.com/axetroy)! - 修复后台命令任务偶发返回 null 退出码的问题，poll 现在会等待子进程真实退出码写回后再读取状态。
+
+- [`5f4f5f1`](https://github.com/axetroy/Corvex/commit/5f4f5f1f6225902bc28b734dd817abebb0002eca) Thanks [@axetroy](https://github.com/axetroy)! - 修补安全漏洞：修复技能归档 token 外泄与密钥同库问题，加固 Cookie、CSP 导出与 OAuth state 校验，并升级存在高危漏洞的传递依赖。
+
 ## 1.0.1
 
 ### Patch Changes
