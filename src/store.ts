@@ -1678,24 +1678,41 @@ export class AppStore {
     if (!row) return undefined;
     // 每条助手回复对应一轮 conversation_turns；把轮次状态、轨迹与执行步骤数量一并带出，
     // 让对话页无需额外请求就能提示「本轮有轨迹/记录可查看」。
+    // 用两个聚合 CTE 一次取回每条消息所需的轨迹/步骤统计，避免每条消息 5 个相关子查询
+    // （长会话下 5N 次索引查找会明显拖慢对话打开）。
     const messages = this.db.prepare(
-      `SELECT conversation_messages.*, conversation_turns.status AS turn_status,
+      `WITH trace_agg AS (
+         SELECT turn_id,
+           SUM(CASE WHEN kind='llm' AND status='succeeded' THEN COALESCE(output_tokens, 0) ELSE 0 END) AS generation_output_tokens,
+           SUM(CASE WHEN kind='llm' AND status='succeeded' THEN COALESCE(generation_duration_ms, 0) ELSE 0 END) AS generation_duration_ms,
+           SUM(CASE WHEN kind='llm' AND status='succeeded' THEN COALESCE(input_tokens, 0) ELSE 0 END) AS generation_input_tokens,
+           COUNT(*) AS trace_count
+         FROM conversation_trace
+         WHERE turn_id IN (SELECT id FROM conversation_turns WHERE conversation_id=? AND role='assistant')
+         GROUP BY turn_id
+       ), step_agg AS (
+         SELECT turn_id, COUNT(*) AS step_count
+         FROM execution_steps
+         WHERE turn_id IN (SELECT id FROM conversation_turns WHERE conversation_id=? AND role='assistant')
+         GROUP BY turn_id
+       )
+       SELECT conversation_messages.*, conversation_turns.status AS turn_status,
          conversation_turns.process AS turn_process, conversation_turns.model AS turn_model,
          conversation_turns.created_at AS turn_created_at, conversation_turns.updated_at AS turn_updated_at,
-         (SELECT COALESCE(SUM(COALESCE(output_tokens, 0)), 0) FROM conversation_trace
-          WHERE turn_id=conversation_messages.turn_id AND kind='llm' AND status='succeeded') AS generation_output_tokens,
-         (SELECT COALESCE(SUM(COALESCE(generation_duration_ms, 0)), 0) FROM conversation_trace
-          WHERE turn_id=conversation_messages.turn_id AND kind='llm' AND status='succeeded') AS generation_duration_ms,
-         (SELECT COALESCE(SUM(COALESCE(input_tokens, 0)), 0) FROM conversation_trace
-          WHERE turn_id=conversation_messages.turn_id AND kind='llm' AND status='succeeded') AS generation_input_tokens,
+         COALESCE(trace_agg.generation_output_tokens, 0) AS generation_output_tokens,
+         COALESCE(trace_agg.generation_duration_ms, 0) AS generation_duration_ms,
+         COALESCE(trace_agg.generation_input_tokens, 0) AS generation_input_tokens,
          conversation_turns.cache_read_tokens AS turn_cache_read_tokens,
          conversation_turns.cache_write_tokens AS turn_cache_write_tokens,
-         (SELECT COUNT(*) FROM conversation_trace WHERE turn_id=conversation_messages.turn_id) AS trace_count,
-         (SELECT COUNT(*) FROM execution_steps WHERE turn_id=conversation_messages.turn_id) AS step_count
+         COALESCE(trace_agg.trace_count, 0) AS trace_count,
+         COALESCE(step_agg.step_count, 0) AS step_count
        FROM conversation_messages
        LEFT JOIN conversation_turns ON conversation_turns.id=conversation_messages.turn_id
+       LEFT JOIN trace_agg ON trace_agg.turn_id=conversation_messages.turn_id
+       LEFT JOIN step_agg ON step_agg.turn_id=conversation_messages.turn_id
        WHERE conversation_messages.conversation_id=? ORDER BY conversation_messages.created_at,conversation_messages.rowid`,
-    ).all(conversationId).map((value) => this.readConversationMessage(value as Record<string, unknown>));
+    ).all(conversationId, conversationId, conversationId)
+      .map((value) => this.readConversationMessage(value as Record<string, unknown>));
     // 工具调用摘要按轮次归组，只读取列表展示所需的字段，避免把整条轨迹带进列表接口。
     const toolCallsByTurn = new Map<string, ConversationToolCall[]>();
     const turnIds = messages.flatMap((message) => (message.role === "assistant" && message.turnId ? [message.turnId] : []));
