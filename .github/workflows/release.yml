@@ -28,17 +28,17 @@ jobs:
       version: ${{ steps.release.outputs.version }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 12.4.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -53,16 +53,17 @@ jobs:
         run: pnpm run build
 
       - name: Create Version Packages PR or publish
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
-          version: pnpm run version-packages
-          publish: pnpm run release
-          commit: "chore: version packages"
-          title: "chore: version packages"
-          # tag 与 GitHub release 由本工作流统一创建，不依赖 action 从 CLI 输出解析发布结果。
-          createGithubReleases: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          version-script: pnpm run version-packages
+          publish-script: pnpm run release
+          commit-message: "chore: version packages"
+          pr-title: "chore: version packages"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          # tag 与 GitHub release 由本工作流统一创建；v2 即使关闭 GitHub release
+          # 也会默认推 tag，这里必须显式关掉，避免与下面的补推逻辑重复。
+          create-github-releases: false
+          push-git-tags: false
 
       # changesets CLI v3 的 publish 输出不再打印 "New tag:"，changesets/action
       # 因此不会设置 published=true，也不会推送 tag。改为直接判定：npm 上已有当前
@@ -110,16 +111,16 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || needs.changesets.outputs.released == 'true'
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -143,7 +144,7 @@ jobs:
 
       - name: Generate image tags and labels
         id: metadata
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/axetroy/corvex
           tags: |
@@ -153,7 +154,7 @@ jobs:
             type=raw,value=latest
 
       - name: Build and publish image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -163,7 +164,7 @@ jobs:
 
       - name: Generate execution image tags and labels
         id: metadata-exec
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/axetroy/corvex-exec
           tags: |
@@ -173,7 +174,7 @@ jobs:
             type=raw,value=latest
 
       - name: Build and publish execution image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: Dockerfile.exec
