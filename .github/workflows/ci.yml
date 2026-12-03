@@ -54,8 +54,6 @@ jobs:
 
       - name: Run tests
         run: pnpm test
-        env:
-          CORVEX_TEST_SANDBOX_IMAGE: corvex-exec:latest
 
       - name: Build
         run: pnpm run build
@@ -81,6 +79,36 @@ jobs:
       # high/critical 阻断合并；当前传递依赖已用 pnpm.overrides 修补到无 high/critical。
       - name: Audit dependencies (public registry)
         run: pnpm audit --registry=https://registry.npmjs.org --audit-level=high
+
+  sandbox-integration:
+    name: Sandbox execution integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.4.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build execution sandbox image
+        run: docker build -f Dockerfile.exec --tag corvex-exec:latest .
+
+      # 只有这里构建了真实镜像，沙箱集成测试才会真正执行（其它 job 会 ctx.skip）。
+      - name: Run sandbox integration test
+        run: pnpm vitest run test/unit/execution-sandbox.test.ts
+        env:
+          CORVEX_TEST_SANDBOX_IMAGE: corvex-exec:latest
 
   docker-publish:
     name: Publish image to GHCR
