@@ -58,7 +58,6 @@ export interface CorvexConfig {
     llmRetryBaseDelayMs?: number;
     /** 瞬时错误重试退避的上限（毫秒）。 */
     llmRetryMaxDelayMs?: number;
-    apiKey: string;
     requestTimeout: number;
     /** 单轮空闲超时：模型活动会续期，只有持续无进展才中止。 */
     sessionTimeout: number;
@@ -234,7 +233,6 @@ const defaults: CorvexConfig = {
     llmRetryMaxAttempts: 3,
     llmRetryBaseDelayMs: 1_000,
     llmRetryMaxDelayMs: 30_000,
-    apiKey: "",
     requestTimeout: 120_000,
     sessionTimeout: 30 * 60_000,
     sessionMaxWallTime: 0,

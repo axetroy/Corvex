@@ -9,6 +9,16 @@ import { AppStore } from "../../src/store.js";
 import { createCorvexHooks } from "../../src/app/hooks.js";
 import type { ConversationStreamTool } from "../../src/model.js";
 
+function configureTestModelCredentials(store: AppStore, baseUrl: string): void {
+  const provider = store.createModelProvider({ name: "Acme Models", baseUrl, apiKey: "test-key" });
+  const model = store.createProviderModel(provider.id, {
+    name: "test-model",
+    contextWindow: 131_072,
+    maxOutputTokens: 4096,
+  });
+  if (!model) throw new Error("failed to create test model");
+}
+
 describe("PiAgent", () => {
   let temporaryDirectory = "";
   let server: ReturnType<typeof createServer> | undefined;
@@ -46,6 +56,7 @@ describe("PiAgent", () => {
   it("uses the Pi SDK and the configured OpenAI-compatible provider", async () => {
     temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-"));
     const requestBodies: string[] = [];
+    const authorizationHeaders: string[] = [];
     let responseDelayMs = 0;
     let requestCount = 0;
     server = createServer((request, response) => {
@@ -62,6 +73,7 @@ describe("PiAgent", () => {
         }
         const currentRequest = requestCount++;
         requestBodies[currentRequest] = requestBody;
+        authorizationHeaders[currentRequest] = String(request.headers.authorization ?? "");
         const sendResponse = () => {
           if (response.destroyed) return;
           response.writeHead(200, { "content-type": "text/event-stream" });
@@ -178,7 +190,6 @@ describe("PiAgent", () => {
         baseUrl: `http://127.0.0.1:${address.port}/v1`,
         model: "test-model",
         providerName: "Acme Models",
-        apiKey: "test-key",
         // 每项请求的超时需要给 CI 留足余量：下面用注入延迟验证「总耗时超过单项超时」。
         requestTimeout: 3000,
         sessionTimeout: 10000,
@@ -205,6 +216,18 @@ describe("PiAgent", () => {
 
     await writeFile(join(temporaryDirectory, "README.md"), "private repository content");
     store = await AppStore.open(":memory:");
+    const userProvider = store.createModelProvider({
+      name: "Acme Models",
+      baseUrl: config.agent.baseUrl,
+      apiKey: "test-key",
+    }, "user-1");
+    const userModel = store.createProviderModel(userProvider.id, {
+      name: "test-model",
+      contextWindow: 131_072,
+      maxOutputTokens: 4096,
+    }, "user-1");
+    if (!userModel) throw new Error("failed to create test model");
+    expect(store.setUserModelSelection("user-1", userProvider.id, userModel.id)).toBe(true);
     const created = store.createConversation({
       ownerUserId: "user-1", projectId: 7, projectName: "group/project",
       targetBranch: "main", headSha: "a".repeat(40), actorId: 11, request: "test",
@@ -229,6 +252,7 @@ describe("PiAgent", () => {
     const result = await agent.generate(
       {
         taskType: "conversation",
+        conversationId: event.conversationId,
         systemPrompt: "Return JSON.",
         userPrompt: "Say ok.",
         onTextDelta: (update) => streamUpdates.push(update),
@@ -269,6 +293,7 @@ describe("PiAgent", () => {
     expect(finishedTools.every((tool) => typeof tool.durationMs === "number")).toBe(true);
     expect(result.model).toBe("Acme Models/test-model");
     expect(requestBodies[0]).toContain('"model":"test-model"');
+    expect(authorizationHeaders[0]).toBe("Bearer test-key");
     expect(requestBodies[0]).toContain('"stream":true');
     expect(requestBodies[0]).toContain('"name":"read_file"');
     expect(requestBodies[0]).toContain('"name":"search_text"');
@@ -328,7 +353,12 @@ describe("PiAgent", () => {
         outputTokens: 3,
         input: expect.stringContaining("Say ok."),
         output: expect.stringContaining("call-read-file"),
-        rawContent: JSON.stringify({ taskType: "conversation", systemPrompt: "Return JSON.", userPrompt: "Say ok." }),
+        rawContent: JSON.stringify({
+          taskType: "conversation",
+          conversationId: event.conversationId,
+          systemPrompt: "Return JSON.",
+          userPrompt: "Say ok.",
+        }),
       },
       {
         model: "Acme Models/test-model",
@@ -345,14 +375,24 @@ describe("PiAgent", () => {
 
     responseDelayMs = 0;
     await agent.generate(
-      { taskType: "conversation", systemPrompt: "Propose a patch.", userPrompt: "Fix the defect." },
+      {
+        taskType: "conversation",
+        conversationId: event.conversationId,
+        systemPrompt: "Propose a patch.",
+        userPrompt: "Fix the defect.",
+      },
       temporaryDirectory,
     );
     expect(requestBodies[2]).toContain('"name":"search_text"');
     expect(requestBodies[2]).toContain('"name":"web_fetch"');
 
     await agent.generate(
-      { taskType: "conversation", systemPrompt: "Explain the file.", userPrompt: "Explain README." },
+      {
+        taskType: "conversation",
+        conversationId: event.conversationId,
+        systemPrompt: "Explain the file.",
+        userPrompt: "Explain README.",
+      },
       temporaryDirectory,
     );
     expect(requestBodies[3]).toContain('"name":"web_fetch"');
@@ -362,7 +402,12 @@ describe("PiAgent", () => {
     const timeoutStartedAt = Date.now();
     await expect(
       agent.generate(
-        { taskType: "conversation", systemPrompt: "Wait.", userPrompt: "Wait." },
+        {
+          taskType: "conversation",
+          conversationId: event.conversationId,
+          systemPrompt: "Wait.",
+          userPrompt: "Wait.",
+        },
         temporaryDirectory,
         undefined,
         { scope: { turnId: event.id }, attempt: event.attemptCount, taskType: event.type },
@@ -428,6 +473,7 @@ describe("PiAgent", () => {
 
     await writeFile(join(temporaryDirectory, "big.txt"), "x".repeat(8 << 10));
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const created = store.createConversation({
       ownerUserId: "user-1", projectId: 7, projectName: "group/project",
       targetBranch: "main", headSha: "a".repeat(40), actorId: 11, request: "test",
@@ -451,7 +497,6 @@ describe("PiAgent", () => {
         responseLanguage: "en",
         baseUrl: `http://127.0.0.1:${address.port}/v1`,
         model: "test-model",
-        apiKey: "test-key",
         requestTimeout: 5000,
         sessionTimeout: 10_000,
         maxOutputTokens: 4096,
@@ -548,6 +593,7 @@ describe("PiAgent", () => {
 
     await writeFile(join(temporaryDirectory, "medium.txt"), "x".repeat(3_500));
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const created = store.createConversation({
       ownerUserId: "user-1", projectId: 7, projectName: "group/project",
       targetBranch: "main", headSha: "a".repeat(40), actorId: 11, request: "test",
@@ -571,7 +617,6 @@ describe("PiAgent", () => {
         responseLanguage: "en",
         baseUrl: `http://127.0.0.1:${address.port}/v1`,
         model: "test-model",
-        apiKey: "test-key",
         requestTimeout: 5000,
         sessionTimeout: 10_000,
         maxOutputTokens: 4096,
@@ -631,6 +676,7 @@ describe("PiAgent", () => {
     if (!address || typeof address === "string") throw new Error("test API server has no TCP address");
 
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const created = store.createConversation({
       ownerUserId: "user-1", projectId: 7, projectName: "group/project",
       targetBranch: "main", headSha: "a".repeat(40), actorId: 11, request: "test",
@@ -654,7 +700,6 @@ describe("PiAgent", () => {
         responseLanguage: "en",
         baseUrl: `http://127.0.0.1:${address.port}/v1`,
         model: "test-model",
-        apiKey: "test-key",
         requestTimeout: 5000,
         sessionTimeout: 10_000,
         maxOutputTokens: 4096,
@@ -766,7 +811,7 @@ describe("PiAgent", () => {
       },
       agent: {
         responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", apiKey: "test-key", requestTimeout: 2000, sessionTimeout: 10000,
+        providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -779,6 +824,7 @@ describe("PiAgent", () => {
     } satisfies CorvexConfig;
     await writeFile(join(temporaryDirectory, "README.md"), "repository content");
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, config.agent.baseUrl);
     const steer = createSteerChannel();
     const running = new PiAgent(config, store).generate(
       { taskType: "conversation", systemPrompt: "Be concise.", userPrompt: "Original task", steer },
@@ -839,7 +885,7 @@ describe("PiAgent", () => {
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", apiKey: "test-key", requestTimeout: 2000, sessionTimeout: 10000,
+        providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -851,6 +897,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, config.agent.baseUrl);
     const steer = createSteerChannel();
     // 会话尚未创建时先缓冲，绑定后作为插话投递；随后第一次请求超限触发全新会话重试。
     expect(await steer.send("supplement survives retry")).toBe("buffered");
@@ -921,7 +968,7 @@ describe("PiAgent", () => {
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", apiKey: "test-key", requestTimeout: 2000, sessionTimeout: 10000,
+        providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -935,6 +982,7 @@ describe("PiAgent", () => {
     } satisfies CorvexConfig;
     await writeFile(join(temporaryDirectory, "README.md"), "repository content");
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, config.agent.baseUrl);
     await expect(new PiAgent(config, store).generate({
       taskType: "conversation", systemPrompt: "Be concise.", userPrompt: "Original task",
     }, temporaryDirectory)).rejects.toThrow("Pi returned an empty completion");
@@ -980,7 +1028,7 @@ describe("PiAgent", () => {
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", apiKey: "test-key", requestTimeout: 5000, sessionTimeout: 15000,
+        providerName: "Acme Models", requestTimeout: 5000, sessionTimeout: 15000,
         responseStallTimeout: 0,
         projectAgentsMd: true, projectAgentsMdMaxBytes: 32_768,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
@@ -994,6 +1042,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, config.agent.baseUrl);
     const notices: string[] = [];
     const result = await new PiAgent(config, store).generate({
       taskType: "conversation",
@@ -1073,7 +1122,7 @@ describe("PiAgent", () => {
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", apiKey: "test-key", requestTimeout: 5000, sessionTimeout: 30_000,
+        providerName: "Acme Models", requestTimeout: 5000, sessionTimeout: 30_000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -1085,6 +1134,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, config.agent.baseUrl);
     const created = store.createConversation({
       ownerUserId: "user-1", projectId: 7, projectName: "group/project",
       targetBranch: "main", headSha: "a".repeat(40), actorId: 11, request: "hi",
@@ -1139,7 +1189,7 @@ describe("PiAgent", () => {
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", apiKey: "test-key", requestTimeout: 10_000, sessionTimeout: 30_000,
+        providerName: "Acme Models", requestTimeout: 10_000, sessionTimeout: 30_000,
         responseStallTimeout: 800,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
@@ -1152,6 +1202,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, config.agent.baseUrl);
     await expect(new PiAgent(config, store).generate({
       taskType: "conversation",
       systemPrompt: "Be concise.",

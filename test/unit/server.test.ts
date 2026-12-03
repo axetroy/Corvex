@@ -152,7 +152,6 @@ describe("CorvexServer", () => {
         responseLanguage: "en",
         baseUrl: "https://api.openai.com/v1",
         model: "test-model",
-        apiKey: "",
         requestTimeout: 120000,
         sessionTimeout: 30 * 60_000,
         maxOutputTokens: 4096,
@@ -597,7 +596,7 @@ describe("CorvexServer", () => {
     }
   }, 20_000);
 
-  it("exposes and updates runtime context settings over the operations API", async () => {
+  it("exposes runtime settings and rejects legacy model overrides", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const root = await mkdtemp(join(tmpdir(), "corvex-settings-"));
@@ -633,7 +632,8 @@ describe("CorvexServer", () => {
       };
       expect(initialBody.editable).toBe(true);
       expect(initialBody.configPath).toBeNull();
-      expect(initialBody.settings).toMatchObject({ context_window: 131_072, summary_enabled: true, response_language: "en" });
+      expect(initialBody.settings).toMatchObject({ summary_enabled: true, response_language: "en" });
+      expect(initialBody.settings).not.toHaveProperty("context_window");
       expect(initialBody.overrides).toEqual({});
       // 0 表示自动推导，界面必须拿到生效值，否则看起来像没保存。
       expect(initialBody.effective.max_input_tokens).toBe(131_072 - 4_096 - 2_000);
@@ -643,41 +643,32 @@ describe("CorvexServer", () => {
       const saved = await fetch(`${base}/api/ops/settings`, {
         method: "PUT",
         headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify({ settings: { context_window: 200_000, summary_enabled: false, model: "gpt-4o", response_language: "zh-CN" } }),
+        body: JSON.stringify({ settings: { summary_enabled: false, response_language: "zh-CN" } }),
       });
       expect(saved.status).toBe(200);
       const savedBody = await saved.json() as typeof initialBody;
-      expect(savedBody.settings).toMatchObject({ context_window: 200_000, summary_enabled: false, model: "gpt-4o", response_language: "zh-CN" });
-      expect(savedBody.effective).toMatchObject({ context_window: 200_000 });
-      expect(savedBody.overrides).toMatchObject({ context_window: "200000", summary_enabled: "false", model: "gpt-4o", response_language: "zh-CN" });
-      expect(savedBody.overrideMeta.context_window?.updatedBy).toBe("operator");
-      expect(config.agent.contextWindow).toBe(200_000);
+      expect(savedBody.settings).toMatchObject({ summary_enabled: false, response_language: "zh-CN" });
+      expect(savedBody.overrides).toMatchObject({ summary_enabled: "false", response_language: "zh-CN" });
+      expect(savedBody.overrideMeta.summary_enabled?.updatedBy).toBe("operator");
       expect(config.agent.summaryEnabled).toBe(false);
-      expect(config.agent.model).toBe("gpt-4o");
       expect(config.agent.responseLanguage).toBe("zh-CN");
 
-      // 模型地址和密钥可在 Web 配置；密钥不回显、不进审计，留空表示沿用。
-      const secretWrite = await fetch(`${base}/api/ops/settings`, {
+      // 已废弃的模型覆盖键拒绝写入，模型目录仍是唯一来源。
+      const legacyModelOverrides = await fetch(`${base}/api/ops/settings`, {
         method: "PUT",
         headers: { ...authHeaders, "content-type": "application/json" },
         body: JSON.stringify({
-          settings: { model_base_url: "https://api.example.com/v1", model_api_key: "super-secret-key" },
+          settings: {
+            model: "legacy-model",
+            model_base_url: "https://api.example.com/v1",
+            model_api_key: "legacy-secret",
+            context_window: 200_000,
+            max_output_tokens: 8_192,
+          },
         }),
       });
-      expect(secretWrite.status).toBe(200);
-      const secretBody = await secretWrite.json() as typeof initialBody;
-      expect(secretBody.settings.model_api_key).toBe("");
-      expect(secretBody.effective.model_api_key).toBe("");
-      expect(secretBody.overrides.model_api_key).toBe("••••••");
-      expect(config.agent.apiKey).toBe("super-secret-key");
-
-      const keepSecret = await fetch(`${base}/api/ops/settings`, {
-        method: "PUT",
-        headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify({ settings: { context_window: 200_000 } }),
-      });
-      expect(keepSecret.status).toBe(200);
-      expect(config.agent.apiKey).toBe("super-secret-key");
+      expect(legacyModelOverrides.status).toBe(400);
+      expect((await legacyModelOverrides.json() as { error: string }).error).toContain("unknown setting");
 
       // 已移除的 GitLab PAT 字段即使被提交也只会被忽略，不再进入配置或审计。
       const removedTokens = await fetch(`${base}/api/ops/settings`, {
@@ -700,21 +691,17 @@ describe("CorvexServer", () => {
       });
       expect(reset.status).toBe(200);
       const resetBody = await reset.json() as typeof initialBody;
-      // 密钥留空始终沿用已保存值，其它覆盖项被清空。
-      expect(resetBody.overrides).toMatchObject({ model_api_key: "••••••" });
-      expect(Object.keys(resetBody.overrides).filter((key) => key !== "model_api_key")).toEqual([]);
-      expect(resetBody.settings).toMatchObject({ context_window: 131_072, summary_enabled: true });
-      expect(config.agent.contextWindow).toBe(131_072);
+      expect(resetBody.overrides).toEqual({});
+      expect(resetBody.settings).toMatchObject({ summary_enabled: true });
 
       // 非法取值被拒绝，且不改变当前生效值。
       const rejected = await fetch(`${base}/api/ops/settings`, {
         method: "PUT",
         headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify({ settings: { context_window: 10 } }),
+        body: JSON.stringify({ settings: { agent_request_timeout: 0 } }),
       });
       expect(rejected.status).toBe(400);
-      expect((await rejected.json() as { error: string }).error).toContain("context_window");
-      expect(config.agent.contextWindow).toBe(131_072);
+      expect((await rejected.json() as { error: string }).error).toContain("agent_request_timeout");
 
       const unknown = await fetch(`${base}/api/ops/settings`, {
         method: "PUT",
@@ -728,12 +715,10 @@ describe("CorvexServer", () => {
 
       // 每次写入都留下审计：结果记录旧值->新值。
       const audit = store.listAuditEvents().filter((entry) => entry.action === "update_settings");
-      expect(audit.length).toBeGreaterThanOrEqual(3);
+      expect(audit.length).toBeGreaterThanOrEqual(2);
       expect(audit[0]).toMatchObject({ actorId: 0, resource: "settings:operator" });
-      expect(audit.some((entry) => entry.result?.includes("context_window: (initial) -> 200000"))).toBe(true);
-      expect(audit.some((entry) => entry.result?.includes("context_window: 200000 -> (initial)"))).toBe(true);
-      expect(audit.some((entry) => entry.result?.includes("model_api_key:"))).toBe(true);
-      expect(audit.every((entry) => !entry.result?.includes("super-secret-key"))).toBe(true);
+      expect(audit.some((entry) => entry.result?.includes("summary_enabled: (initial) -> false"))).toBe(true);
+      expect(audit.some((entry) => entry.result?.includes("summary_enabled: false -> (initial)"))).toBe(true);
 
       // 模型目录：供应商保存连接参数，其下挂模型；密钥不回显，留空更新不会清掉原密钥。
       expect((await (await fetch(`${base}/api/ops/model-providers`, { headers: authHeaders })).json() as { items: unknown[] }).items).toEqual([]);
@@ -756,7 +741,7 @@ describe("CorvexServer", () => {
       const createdModel = await createModel.json() as { id: string; active: boolean };
       expect(createdModel.active).toBe(true);
       expect(config.agent.model).toBe("gpt-test");
-      expect(config.agent.apiKey).toBe("profile-secret");
+      expect(store.getActiveModel()?.provider.apiKey).toBe("profile-secret");
 
       const listedProviders = await (await fetch(`${base}/api/ops/model-providers`, { headers: authHeaders })).json() as {
         items: { apiKey: string; models: { name: string }[] }[];
@@ -773,7 +758,7 @@ describe("CorvexServer", () => {
       expect(editModel.status).toBe(200);
       expect(config.agent.model).toBe("gpt-test-2");
       expect(config.agent.contextWindow).toBe(200_000);
-      expect(config.agent.apiKey).toBe("profile-secret");
+      expect(store.getActiveModel()?.provider.apiKey).toBe("profile-secret");
       const editProvider = await fetch(`${base}/api/ops/model-providers/${createdProvider.id}`, {
         method: "PUT",
         headers: { ...authHeaders, "content-type": "application/json" },
@@ -781,7 +766,7 @@ describe("CorvexServer", () => {
       });
       expect(editProvider.status).toBe(200);
       expect((await editProvider.json() as { apiKey: string }).apiKey).toBe("••••••");
-      expect(config.agent.apiKey).toBe("profile-secret");
+      expect(store.getActiveModel()?.provider.apiKey).toBe("profile-secret");
 
       // 保存其它设置时不能把模型连接参数退回配置文件值。
       const languageWrite = await fetch(`${base}/api/ops/settings`, {
@@ -792,7 +777,7 @@ describe("CorvexServer", () => {
       expect(languageWrite.status).toBe(200);
       expect(config.agent.model).toBe("gpt-test-2");
       expect(config.agent.contextWindow).toBe(200_000);
-      expect(config.agent.apiKey).toBe("profile-secret");
+      expect(store.getActiveModel()?.provider.apiKey).toBe("profile-secret");
 
       // 删除模型后自动提升剩余模型；删掉最后一个模型后目录为空。
       expect((await fetch(`${base}/api/ops/model-providers/${createdProvider.id}/models/${createdModel.id}`, {
@@ -858,7 +843,6 @@ describe("CorvexServer", () => {
         responseLanguage: "en",
         baseUrl: "https://api.openai.com/v1",
         model: "test-model",
-        apiKey: "",
         requestTimeout: 120000,
         sessionTimeout: 30 * 60_000,
         maxOutputTokens: 4096,
@@ -890,14 +874,12 @@ describe("CorvexServer", () => {
         headers: { ...authHeaders, "content-type": "application/json" },
         body: JSON.stringify({
           settings: {
-            context_window: 200_000,
             agent_request_timeout: 240,
             web_blocked_hosts: ["example.com"],
           },
         }),
       });
       expect(write.status).toBe(200);
-      expect(config.agent.contextWindow).toBe(200_000);
       expect(config.agent.requestTimeout).toBe(240_000);
       expect(config.agent.webBlockedHosts).toEqual(["example.com"]);
       expect(store.listRuntimeSettings().find((row) => row.key === "web_blocked_hosts")?.value)

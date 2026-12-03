@@ -26,7 +26,7 @@ function config(root: string, gitlabBaseUrl = "http://127.0.0.1:1"): CorvexConfi
     gitlab: { baseUrl: gitlabBaseUrl, blockedUserIds: [], botUsername: "" },
     storage: { root, database: ":memory:", retentionDays: 90, auditRetentionDays: 365 },
     agent: {
-      responseLanguage: "en", baseUrl: "https://api.openai.com/v1", model: "test", apiKey: "",
+      responseLanguage: "en", baseUrl: "https://api.openai.com/v1", model: "test",
       requestTimeout: 1000, sessionTimeout: 1000, maxOutputTokens: 4096, dailyTokenBudget: 0,
       webEnabled: false, webBlockedHosts: [], skillPaths: [],
       uploadMaxBytes: 256 << 10, uploadMaxPerMessage: 10, uploadMaxPerConversation: 100,

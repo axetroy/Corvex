@@ -127,7 +127,7 @@ Tunable settings are edited in the console **Settings** page and stored in the S
 | `conversation_workspace_max` | 1–200 | Cached worktree limit. |
 | `conversation_workspace_max_mb` | 64–20,480 | Per-conversation worktree size limit (MiB). Commands never delete files; a warning is recorded and shown in the conversation and Storage page. |
 
-Older stored overrides (`model`, `model_base_url`, `model_api_key`, `context_window`, `max_output_tokens`) are read for upgrade compatibility but hidden from the console. The active model and response language are read on every request and turn, so changes need no restart. There are no event, review, fix or issue-specific runtime setting keys.
+Legacy model overrides (`model`, `model_base_url`, `model_api_key`, `context_window`, `max_output_tokens`) are no longer accepted or applied. Model connection settings, context window and output limit come from the model catalog; API keys are resolved from the conversation owner's active model for each turn. The active model and response language are read on every request and turn, so changes need no restart. There are no event, review, fix or issue-specific runtime setting keys.
 
 ## Execution environment
 

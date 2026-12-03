@@ -624,12 +624,23 @@ export class PiAgent {
       ...skillRoots.map((path, index) => ({ scheme: "skill" as const, label: skillLabels[index]!, path })),
       ...uploadEntries.map((upload) => ({ scheme: "upload" as const, label: upload.id, path: upload.path })),
     ];
+    const providerId = "corvex-openai-compatible";
+    const ownerUserId = request.conversationId
+      ? this.store?.getConversation(request.conversationId)?.ownerUserId
+      : undefined;
+    const activeModel = ownerUserId
+      ? this.store?.getActiveModelForUser(ownerUserId)
+      : this.store?.getActiveModel();
+    const providerApiKey = activeModel?.provider.apiKey ?? "";
+    const credentials = new InMemoryCredentialStore();
+    if (providerApiKey) {
+      await credentials.modify(providerId, async () => ({ type: "api_key", key: providerApiKey }));
+    }
     const runtime = await ModelRuntime.create({
       refreshOnCreate: false,
       modelsPath: null,
-      credentials: new InMemoryCredentialStore(),
+      credentials,
     });
-    const providerId = "corvex-openai-compatible";
     // 内部 Provider ID 只用于注册 SDK Provider；展示给用户的名称来自控制台的供应商设置。
     const providerLabel = config.agent.providerName || providerId;
     const completionsApi = openAICompletionsApi();
@@ -701,7 +712,9 @@ export class PiAgent {
       auth: {
         apiKey: {
           name: "Corvex OpenAI-compatible API key",
-          resolve: async () => ({ auth: { apiKey: config.agent.apiKey } }),
+          resolve: async ({ credential }) => ({
+            auth: credential?.key ? { apiKey: credential.key } : {},
+          }),
         },
       },
       models: [
@@ -1172,7 +1185,7 @@ export class PiAgent {
             event.preparation.messagesToSummarize as never,
             model,
             undefined,
-            config.agent.apiKey,
+            providerApiKey,
             undefined,
             eventSignal,
             domainSummaryInstructions(noticeLanguage),

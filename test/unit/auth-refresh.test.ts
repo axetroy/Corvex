@@ -74,7 +74,6 @@ describe("GitLab token refresh failure", () => {
         responseLanguage: "en",
         baseUrl: "https://api.openai.com/v1",
         model: "test-model",
-        apiKey: "",
         requestTimeout: 120000,
         sessionTimeout: 30 * 60_000,
         maxOutputTokens: 4096,

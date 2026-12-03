@@ -39,24 +39,12 @@ export interface RuntimeSettingDefinition {
   item?: "integer" | "hostname" | "path";
   /** 允许提交空字符串（例如 bot 用户名留空）。 */
   allowEmpty?: boolean;
-  /**
-   * 不在运维台展示的旧键。模型名、地址、密钥、上下文窗口与输出上限已由
-   * 「模型 > 供应商与模型」管理，这里保留读取是为了升级后旧覆盖项仍能生效。
-   */
-  hidden?: boolean;
 }
 
 export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
-  // 模型与输出语言：PiAgent 与工作流在每次请求/轮次读取，覆盖后立即生效。
-  // 前五项是模型列表出现之前的旧键，保留只为升级兼容，控制台不再展示；
-  // 供应商下的模型（见 applyActiveModel）选中时优先级更高。
-  { key: "model", section: "agent", field: "model", type: "string", maxLength: 200, hidden: true },
-  { key: "model_base_url", section: "agent", field: "baseUrl", type: "string", maxLength: 500, hidden: true },
-  // 本地模型服务可以没有密钥，因此允许留空。
-  { key: "model_api_key", section: "agent", field: "apiKey", type: "string", maxLength: 2_000, allowEmpty: true, hidden: true },
+  // 模型连接参数只从模型目录读取；运行时设置只覆盖模型无关的 Agent 行为。
   { key: "response_language", section: "agent", field: "responseLanguage", type: "string", values: ["en", "zh-CN"] },
   // 上下文预算
-  { key: "context_window", section: "agent", field: "contextWindow", type: "number", min: 1_024, max: 10_000_000, hidden: true },
   { key: "auto_context_tune", section: "agent", field: "autoContextTune", type: "boolean" },
   // 超窗后收缩窗口重试的次数，最近历史与摘要会重新注入重试请求。
   { key: "agent_overflow_retry_attempts", section: "agent", field: "overflowRetryAttempts", type: "number", min: 0, max: 3 },
@@ -65,8 +53,6 @@ export const runtimeSettingDefinitions: readonly RuntimeSettingDefinition[] = [
   { key: "turn_tool_result_bytes", section: "agent", field: "turnToolResultBytes", type: "number", min: 0, max: 64 << 20 },
   { key: "compaction_reserve_tokens", section: "agent", field: "compactionReserveTokens", type: "number", min: 0, max: 10_000_000 },
   { key: "compaction_keep_recent_tokens", section: "agent", field: "compactionKeepRecentTokens", type: "number", min: 0, max: 10_000_000 },
-  // 输出上限没有固定天花板：由模型能力决定，只要求小于上下文窗口（见 checkRelations）。
-  { key: "max_output_tokens", section: "agent", field: "maxOutputTokens", type: "number", min: 1, hidden: true },
   { key: "daily_token_budget", section: "agent", field: "dailyTokenBudget", type: "number", min: 0, max: 1_000_000_000 },
   { key: "summary_enabled", section: "agent", field: "summaryEnabled", type: "boolean" },
   { key: "followups_enabled", section: "agent", field: "followupsEnabled", type: "boolean" },
@@ -153,7 +139,6 @@ const definitionsByKey = new Map(runtimeSettingDefinitions.map((definition) => [
 
 /** 写入 SQLite 但绝不回显或写入审计日志的设置键。 */
 export const secretRuntimeSettingKeys = new Set([
-  "model_api_key",
   "gitlab_oauth_client_secret",
   "agent_submodule_host_tokens",
   "tavily_api_key",
@@ -273,30 +258,6 @@ function checkRelations(values: RuntimeSettingValues): string[] {
   if (typeof fallbackEmail === "string" && fallbackEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fallbackEmail)) {
     problems.push("fallback_commit_author_email must be a valid email address");
   }
-  const contextWindow = values.context_window;
-  const maxInputTokens = values.max_input_tokens;
-  const historyTokenBudget = values.history_token_budget;
-  const reserve = values.compaction_reserve_tokens;
-  const keepRecent = values.compaction_keep_recent_tokens;
-  if (typeof contextWindow === "number") {
-    if (typeof maxInputTokens === "number" && maxInputTokens !== 0 && maxInputTokens >= contextWindow) {
-      problems.push("max_input_tokens must be 0 or less than context_window");
-    }
-    if (typeof historyTokenBudget === "number" && historyTokenBudget > contextWindow) {
-      problems.push("history_token_budget must not exceed context_window");
-    }
-    if (typeof reserve === "number" && reserve >= contextWindow) {
-      problems.push("compaction_reserve_tokens must be less than context_window");
-    }
-    if (typeof keepRecent === "number" && keepRecent > contextWindow) {
-      problems.push("compaction_keep_recent_tokens must not exceed context_window");
-    }
-    // 输出预留必须小于窗口，否则输入预算会被挤成 0，系统提示词都放不下。
-    const maxOutputTokens = values.max_output_tokens;
-    if (typeof maxOutputTokens === "number" && maxOutputTokens >= contextWindow) {
-      problems.push("max_output_tokens must be less than context_window");
-    }
-  }
   const oauth = [
     values.gitlab_oauth_client_id,
     values.gitlab_oauth_client_secret,
@@ -327,20 +288,6 @@ function checkRelations(values: RuntimeSettingValues): string[] {
       }
     } catch {
       problems.push("gitlab_base_url must be a valid HTTP(S) URL without credentials, query or fragment");
-    }
-  }
-  const modelBaseUrl = values.model_base_url;
-  if (typeof modelBaseUrl === "string") {
-    try {
-      const url = new URL(modelBaseUrl);
-      if (
-        (url.protocol !== "http:" && url.protocol !== "https:") ||
-        url.username || url.password || url.search || url.hash
-      ) {
-        problems.push("model_base_url must be a valid HTTP(S) URL without credentials, query or fragment");
-      }
-    } catch {
-      problems.push("model_base_url must be a valid HTTP(S) URL without credentials, query or fragment");
     }
   }
   const allowedSubmoduleHosts = values.agent_submodule_allowed_hosts;
@@ -390,7 +337,6 @@ export function applyActiveModel(config: CorvexConfig, active: ActiveModel): voi
   config.agent.providerName = active.provider.name;
   config.agent.visionEnabled = active.model.supportsVision;
   config.agent.baseUrl = active.provider.baseUrl;
-  config.agent.apiKey = active.provider.apiKey;
   config.agent.contextWindow = active.model.contextWindow;
   config.agent.maxOutputTokens = active.model.maxOutputTokens;
   if (config.agent.maxInputTokens >= active.model.contextWindow) config.agent.maxInputTokens = 0;

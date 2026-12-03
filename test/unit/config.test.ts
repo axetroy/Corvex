@@ -48,7 +48,6 @@ function validConfig(): CorvexConfig {
       responseLanguage: "en",
       baseUrl: "https://api.openai.com/v1",
       model: "",
-      apiKey: "",
       requestTimeout: 120000,
       sessionTimeout: 30 * 60_000,
       responseStallTimeout: 3 * 60_000,

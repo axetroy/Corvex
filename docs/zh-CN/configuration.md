@@ -127,7 +127,7 @@ worktree 淘汰不会触碰仍有排队或运行中轮次的对话；空闲 work
 | `conversation_workspace_max` | 1–200 | 缓存 worktree 数量上限。 |
 | `conversation_workspace_max_mb` | 64–20,480 | 单个会话 worktree 的容量上限（MiB）。命令永不删除文件，只记录警告并在对话与存储管理页显示。 |
 
-旧键（`model`、`model_base_url`、`model_api_key`、`context_window`、`max_output_tokens`）仅为升级兼容而读取，已由模型目录接管，不再在界面展示。当前模型与响应语言在每次请求与轮次读取，修改后无需重启即可生效。没有事件、审查、修复或 Issue 相关的运行时设置键。
+旧模型覆盖键（`model`、`model_base_url`、`model_api_key`、`context_window`、`max_output_tokens`）不再接受或应用。模型连接参数、上下文窗口与输出上限只从模型目录读取；API key 每轮根据会话拥有者当前选择的模型解析。当前模型与响应语言在每次请求与轮次读取，修改后无需重启即可生效。没有事件、审查、修复或 Issue 相关的运行时设置键。
 
 ## 执行环境
 

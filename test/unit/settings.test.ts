@@ -20,7 +20,6 @@ function agentConfig(): CorvexConfig["agent"] {
     responseLanguage: "en",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-test",
-    apiKey: "",
     requestTimeout: 120_000,
     sessionTimeout: 30 * 60_000,
     maxOutputTokens: 4_096,
@@ -61,26 +60,31 @@ function settingsConfig(): CorvexConfig {
 
 describe("validateRuntimeSettings", () => {
   it("接受合法覆盖项", () => {
-    expect(validateRuntimeSettings({ context_window: "200000", summary_enabled: "false" })).toEqual([]);
+    expect(validateRuntimeSettings({ summary_enabled: "false", response_language: "zh-CN" })).toEqual([]);
   });
 
   it("拒绝未知键", () => {
     expect(validateRuntimeSettings({ nope: "1" })).toEqual(['unknown setting "nope"']);
   });
 
-  it("允许没有密钥的本地模型", () => {
-    expect(validateRuntimeSettings({ model_api_key: "" })).toEqual([]);
+  it("不接受已废弃的模型覆盖设置", () => {
+    expect(validateRuntimeSettings({
+      model: "gpt-4o",
+      model_base_url: "https://example.com/v1",
+      model_api_key: "",
+      context_window: "200000",
+      max_output_tokens: "2048",
+    })).toEqual([
+      'unknown setting "model"',
+      'unknown setting "model_base_url"',
+      'unknown setting "model_api_key"',
+      'unknown setting "context_window"',
+      'unknown setting "max_output_tokens"',
+    ]);
     expect(validateRuntimeSettings({ response_language: "" })).toEqual(["response_language must not be empty"]);
   });
 
   it("拒绝越界与类型错误的数字", () => {
-    expect(validateRuntimeSettings({ context_window: "10" })).toEqual(["context_window must be at least 1024"]);
-    expect(validateRuntimeSettings({ context_window: "1.5" })).toEqual(["context_window must be an integer"]);
-    // 输出上限没有固定天花板；只有超过上下文窗口才被拒。
-    expect(validateRuntimeSettings({ max_output_tokens: "999999" })).toEqual([]);
-    expect(validateRuntimeSettings({ context_window: "131072", max_output_tokens: "131072" }))
-      .toEqual(["max_output_tokens must be less than context_window"]);
-    expect(validateRuntimeSettings({ context_window: "131072", max_output_tokens: "128000" })).toEqual([]);
     expect(validateRuntimeSettings({ git_tool_call_limit: "300" })).toEqual(["git_tool_call_limit must be at most 200"]);
     expect(validateRuntimeSettings({ git_tool_call_limit: "0" })).toEqual([]);
   });
@@ -92,11 +96,8 @@ describe("validateRuntimeSettings", () => {
   });
 
   it("校验字符串类型的枚举与长度", () => {
-    expect(validateRuntimeSettings({ model: "gpt-4o" })).toEqual([]);
     expect(validateRuntimeSettings({ response_language: "zh-CN" })).toEqual([]);
-    expect(validateRuntimeSettings({ model: "   " })).toEqual(["model must not be empty"]);
     expect(validateRuntimeSettings({ response_language: "fr" })).toEqual(["response_language must be one of en, zh-CN"]);
-    expect(validateRuntimeSettings({ model: "x".repeat(201) })).toEqual(["model must be at most 200 characters"]);
   });
 
   it("校验列表项", () => {
@@ -130,31 +131,21 @@ describe("validateRuntimeSettings", () => {
     ]);
   });
 
-  it("校验跨字段约束", () => {
-    expect(validateRuntimeSettings({ context_window: "8000", max_input_tokens: "8000" }))
-      .toEqual(["max_input_tokens must be 0 or less than context_window"]);
-    expect(validateRuntimeSettings({ context_window: "8000", compaction_reserve_tokens: "9000" }))
-      .toEqual(["compaction_reserve_tokens must be less than context_window"]);
-  });
 });
 
 describe("applyRuntimeSettings", () => {
   it("把覆盖项写回配置对象的对应字段", () => {
     const config = settingsConfig();
     applyRuntimeSettings(config, {
-      context_window: "200000",
       summary_enabled: "false",
-      max_output_tokens: "2048",
-      model: "gpt-4o",
+      history_token_budget: "12000",
       response_language: "zh-CN",
       agent_request_timeout: "300",
       web_blocked_hosts: '["example.com","example.org"]',
       skill_paths: '["/opt/skills"]',
     });
-    expect(config.agent.contextWindow).toBe(200_000);
+    expect(config.agent.historyTokenBudget).toBe(12_000);
     expect(config.agent.summaryEnabled).toBe(false);
-    expect(config.agent.maxOutputTokens).toBe(2_048);
-    expect(config.agent.model).toBe("gpt-4o");
     expect(config.agent.responseLanguage).toBe("zh-CN");
     // 界面单位是秒，配置内部仍是毫秒。
     expect(config.agent.requestTimeout).toBe(300_000);
@@ -198,10 +189,10 @@ describe("applyActiveModel", () => {
       model: "gpt-4.1",
       providerName: "Acme Models",
       baseUrl: "https://acme.example/v1",
-      apiKey: "secret",
       contextWindow: 65_536,
       maxOutputTokens: 2_048,
     });
+    expect(config.agent).not.toHaveProperty("apiKey");
   });
 });
 
@@ -210,12 +201,19 @@ describe("applyRuntimeSettingRows", () => {
     const config = settingsConfig();
     const applied = applyRuntimeSettingRows(config, [
       { key: "response_language", value: "zh-CN" },
-      { key: "unknown_key", value: "1" },
-      { key: "context_window", value: "not-a-number" },
+      { key: "model", value: "legacy-model" },
+      { key: "model_base_url", value: "https://legacy.example/v1" },
+      { key: "model_api_key", value: "legacy-secret" },
+      { key: "context_window", value: "200000" },
+      { key: "max_output_tokens", value: "8192" },
+      { key: "agent_request_timeout", value: "not-a-number" },
     ]);
     expect(applied).toEqual(["response_language"]);
     expect(config.agent.responseLanguage).toBe("zh-CN");
     expect(config.agent.contextWindow).toBe(131_072);
+    expect(config.agent.model).toBe("gpt-test");
+    expect(config.agent.baseUrl).toBe("https://api.openai.com/v1");
+    expect(config.agent.maxOutputTokens).toBe(4_096);
   });
 });
 
@@ -223,12 +221,12 @@ describe("runtimeSettingsView", () => {
   it("把配置字段映射为设置键", () => {
     const view = runtimeSettingsView(settingsConfig());
     expect(view).toMatchObject({
-      context_window: 131_072,
       history_token_budget: 24_000,
       summary_enabled: true,
       agent_request_timeout: 120,
       web_blocked_hosts: [],
     });
+    expect(view).not.toHaveProperty("context_window");
   });
 });
 
@@ -262,14 +260,14 @@ describe("runtimeSettingsEffective", () => {
 });
 
 describe("copyRuntimeSettings", () => {
-  it("把可编辑字段从源配置复制到目标配置", () => {
+  it("只复制运行时设置，不覆盖模型目录字段", () => {
     const from = settingsConfig();
     from.agent.contextWindow = 300_000;
     from.agent.summaryEnabled = false;
     from.agent.historyTokenBudget = 8_000;
     const to = settingsConfig();
     copyRuntimeSettings(from, to);
-    expect(to.agent.contextWindow).toBe(300_000);
+    expect(to.agent.contextWindow).toBe(131_072);
     expect(to.agent.summaryEnabled).toBe(false);
     expect(to.agent.historyTokenBudget).toBe(8_000);
   });
@@ -277,15 +275,16 @@ describe("copyRuntimeSettings", () => {
 
 describe("isRuntimeSettingKey", () => {
   it("只识别已知设置键", () => {
-    expect(isRuntimeSettingKey("context_window")).toBe(true);
-    expect(isRuntimeSettingKey("model")).toBe(true);
+    expect(isRuntimeSettingKey("context_window")).toBe(false);
+    expect(isRuntimeSettingKey("model")).toBe(false);
+    expect(isRuntimeSettingKey("model_base_url")).toBe(false);
+    expect(isRuntimeSettingKey("max_output_tokens")).toBe(false);
     expect(isRuntimeSettingKey("base_url")).toBe(false);
   });
 });
 
 describe("设置页与服务端设置键的一致性", () => {
-  // hidden 是升级兼容的旧模型键，模型列表接管后不再展示，也不要求出现在界面上。
-  const serverKeys = runtimeSettingDefinitions.filter((definition) => !definition.hidden).map((definition) => definition.key);
+  const serverKeys = runtimeSettingDefinitions.map((definition) => definition.key);
   const uiFields = settingGroups.flatMap((group) => group.fields);
 
   it("设置页只暴露服务端接受的键", () => {
@@ -294,12 +293,6 @@ describe("设置页与服务端设置键的一致性", () => {
 
   it("设置页覆盖每一个可覆盖的服务端键，避免遗漏", () => {
     expect(new Set(uiFields.map((field) => field.key))).toEqual(new Set(serverKeys));
-  });
-
-  it("隐藏键不出现在设置页", () => {
-    const hidden = runtimeSettingDefinitions.filter((definition) => definition.hidden).map((definition) => definition.key);
-    expect(hidden.length).toBeGreaterThan(0);
-    expect(uiFields.map((field) => field.key).filter((key) => hidden.includes(key))).toEqual([]);
   });
 
   it("设置页的键在界面中唯一", () => {
