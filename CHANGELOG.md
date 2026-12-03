@@ -1,5 +1,11 @@
 # @axetroy/corvex
 
+## 1.0.4
+
+### Patch Changes
+
+- [`c10e150`](https://github.com/axetroy/Corvex/commit/c10e1502430d84cd88e9d554661089b1d7c96334) Thanks [@axetroy](https://github.com/axetroy)! - 使用内存凭证存储运行 Pi，避免只读容器访问默认凭证目录失败。
+
 ## 1.0.3
 
 ### Patch Changes
