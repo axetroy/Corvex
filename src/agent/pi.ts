@@ -631,11 +631,20 @@ export class PiAgent {
     const activeModel = ownerUserId
       ? this.store?.getActiveModelForUser(ownerUserId)
       : this.store?.getActiveModel();
-    const providerApiKey = activeModel?.provider.apiKey ?? "";
-    const credentials = new InMemoryCredentialStore();
-    if (providerApiKey) {
-      await credentials.modify(providerId, async () => ({ type: "api_key", key: providerApiKey }));
+    const providerApiKey = activeModel?.provider.apiKey || process.env.CORVEX_MODEL_API_KEY || "";
+    if (!providerApiKey) {
+      // 给出可操作的错误，而不是让 SDK 抛 "No API key for provider"。
+      const detail = activeModel
+        ? `provider "${activeModel.provider.name}" has no API key`
+        : "no active model is configured";
+      throw new Error(
+        `No model API key is available (${detail}). ` +
+        "Add a provider with an API key and activate its model under Settings → Model, " +
+        "or set CORVEX_MODEL_API_KEY for a bootstrap provider.",
+      );
     }
+    const credentials = new InMemoryCredentialStore();
+    await credentials.modify(providerId, async () => ({ type: "api_key", key: providerApiKey }));
     const runtime = await ModelRuntime.create({
       refreshOnCreate: false,
       modelsPath: null,

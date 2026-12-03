@@ -25,6 +25,7 @@ These are the only file/environment-only values; everything else is a runtime se
 | `CORVEX_GITLAB_BASE_URL` | — | Startup fallback for the GitLab instance root; the value saved in the console takes precedence. |
 | `CORVEX_MODEL_BASE_URL` | `https://api.openai.com/v1` | Fallback OpenAI-compatible API root, appended with `/chat/completions`; normally managed per provider in the console. |
 | `CORVEX_MODEL_NAME` | — | Fallback model name while the model catalog is empty. |
+| `CORVEX_MODEL_API_KEY` | — | Optional bootstrap API key, used only when the active model's provider has no key; normally set per provider in the console. |
 | `CORVEX_EXECUTION_ENABLED` | `false` | Set to `true` to allow the execution backend. |
 | `CORVEX_EXECUTION_BACKEND` | `sandbox` | `sandbox` or development-only `local`. |
 | `CORVEX_EXECUTION_SANDBOX_IMAGE` | — | Sandbox container image (required when execution is enabled with the sandbox backend). |

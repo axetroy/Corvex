@@ -1209,5 +1209,41 @@ describe("PiAgent", () => {
       userPrompt: "hello",
     }, temporaryDirectory)).rejects.toThrow(/No model output/);
   }, 15_000);
+
+  it("fails with an actionable error when no model API key is configured", async () => {
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-nokey-"));
+    const previousKey = process.env.CORVEX_MODEL_API_KEY;
+    delete process.env.CORVEX_MODEL_API_KEY;
+    try {
+      const config = {
+        server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
+        operations: { username: "", password: "" },
+        gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
+        storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
+        agent: {
+          responseLanguage: "en", baseUrl: "http://127.0.0.1:1/v1", model: "test-model",
+          requestTimeout: 2000, sessionTimeout: 10000, maxOutputTokens: 4096,
+          dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [], skillPaths: [],
+          contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
+          turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
+          summaryEnabled: false,
+        },
+        review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
+        events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
+        fix: { enabled: false, maxPatchBytes: 128 << 10 },
+        issue: { implementEnabled: false, historyComments: 20 },
+      } satisfies CorvexConfig;
+      store = await AppStore.open(":memory:");
+      // 不落库任何供应商/模型，模拟只配了环境变量但没有 API key 的部署。
+      await expect(new PiAgent(config, store).generate({
+        taskType: "conversation",
+        systemPrompt: "Be concise.",
+        userPrompt: "hello",
+      }, temporaryDirectory)).rejects.toThrow(/No model API key is available/);
+    } finally {
+      if (previousKey === undefined) delete process.env.CORVEX_MODEL_API_KEY;
+      else process.env.CORVEX_MODEL_API_KEY = previousKey;
+    }
+  }, 15_000);
 });
 

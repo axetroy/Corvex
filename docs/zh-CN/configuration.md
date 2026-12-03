@@ -25,6 +25,7 @@ pnpm start -- --env .env
 | `CORVEX_GITLAB_BASE_URL` | — | GitLab 实例根地址的启动兜底；设置页保存的值优先。 |
 | `CORVEX_MODEL_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容 API 根地址兜底，会追加 `/chat/completions`；通常按供应商在控制台配置。 |
 | `CORVEX_MODEL_NAME` | — | 模型目录为空时的兜底模型名。 |
+| `CORVEX_MODEL_API_KEY` | — | 可选的启动兜底 API key，仅当当前模型供应商没有 key 时使用；通常在控制台按供应商配置。 |
 | `CORVEX_EXECUTION_ENABLED` | `false` | 设为 `true` 才允许执行后端。 |
 | `CORVEX_EXECUTION_BACKEND` | `sandbox` | `sandbox` 或仅开发可用的 `local`。 |
 | `CORVEX_EXECUTION_SANDBOX_IMAGE` | — | 沙箱容器镜像（启用执行且后端为 sandbox 时必填）。 |
