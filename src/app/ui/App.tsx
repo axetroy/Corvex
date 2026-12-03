@@ -31,6 +31,7 @@ import type { LocaleMode } from "./lib/i18n.js";
 import type { UserPreferences } from "./lib/types.js";
 import { conversationsPath, pageKindOf } from "./lib/routing.js";
 import { prefersDark, readThemeMode, resolveTheme, resolveThemeMode, saveThemeMode, type ThemeMode } from "./lib/theme.js";
+import { readThemeColor } from "./lib/themeColor.js";
 
 // 各路由页面按需加载，让首屏只包含外壳，其余页面在导航时再取用。
 const ConversationsPage = lazy(() => import("./pages/ConversationsPage.js").then((module) => ({ default: module.ConversationsPage })));
@@ -118,6 +119,9 @@ export function App() {
   const [stickyQuestion, setStickyQuestion] = useState(true);
   const [systemDark, setSystemDark] = useState<boolean>(prefersDark);
   const resolvedTheme = resolveTheme(themeMode, systemDark);
+  // 同步把主题写到 html 上，CSS 变量立即生效；下面的 antd token 才能读到正确的 --primary。
+  // 放在渲染期而不是 useEffect，避免主题切换那一帧读到上一个主题的颜色。
+  document.documentElement.dataset.theme = resolvedTheme;
   // 偏好以服务端为准；本地 localStorage 仅作为未登录时的缓存与快速首屏。
   const preferencesRef = useRef({ localeMode, themeMode, stickyQuestion: true });
   const preferencesTouchedRef = useRef(false);
@@ -211,11 +215,6 @@ export function App() {
     document.title = copy.documentTitle;
   }, [locale, copy]);
 
-  // 把实际主题写到 html 上，CSS 变量据此切换；跟随系统时实时响应浏览器设置变化。
-  useEffect(() => {
-    document.documentElement.dataset.theme = resolvedTheme;
-  }, [resolvedTheme]);
-
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -308,7 +307,8 @@ export function App() {
     () => ({
       algorithm: resolvedTheme === "dark" ? antdThemeApi.darkAlgorithm : antdThemeApi.defaultAlgorithm,
       token: {
-        colorPrimary: resolvedTheme === "dark" ? "#4a9fe0" : "#1769aa",
+        // 颜色只有 theme.css 一个来源；antd token 需要字面量，运行时从 CSS 变量读取。
+        colorPrimary: readThemeColor("--primary", resolvedTheme === "dark" ? "#4a9fe0" : "#1769aa"),
         borderRadius: 6,
         fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
       },
