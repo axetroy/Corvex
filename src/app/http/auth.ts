@@ -46,13 +46,19 @@ function requestPathname(url: string | undefined): string {
   }
 }
 
-/** 读取请求 Cookie；重复的 Cookie 名取第一个。 */
+/** 读取请求 Cookie；重复的 Cookie 名取第一个。值可能是攻击者可控的，解码失败按空值处理。 */
 export function readCookie(header: string | undefined, name: string): string {
   if (!header) return "";
   for (const part of header.split(";")) {
     const index = part.indexOf("=");
     if (index < 0) continue;
-    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+    if (part.slice(0, index).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(index + 1).trim());
+    } catch {
+      // 畸形百分号编码不应让整个请求 500。
+      return "";
+    }
   }
   return "";
 }
