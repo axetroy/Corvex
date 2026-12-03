@@ -9,6 +9,15 @@ import { AppStore } from "../../src/store.js";
 import type { ConversationStreamTool } from "../../src/model.js";
 import type { ExecDelta } from "../../src/agent/extensions/execution/index.js";
 
+/** 会话现在使用拥有者当前模型供应商保存的 API key；测试需要落库一个带 key 的供应商/模型。 */
+function seedTestModel(store: AppStore, baseUrl: string): void {
+  const provider = store.createModelProvider({ name: "Test Models", baseUrl, apiKey: "k" });
+  const model = store.createProviderModel(provider.id, {
+    name: "test-model", contextWindow: 32_768, maxOutputTokens: 256,
+  });
+  if (!model) throw new Error("failed to seed test model");
+}
+
 describe("PiAgent run_command integration", () => {
   let directory = "";
   let server: ReturnType<typeof createServer> | undefined;
@@ -93,6 +102,7 @@ describe("PiAgent run_command integration", () => {
 
     const realStore = await AppStore.open(":memory:");
     store = realStore;
+    seedTestModel(realStore, config.agent.baseUrl);
     const conversation = realStore.createConversation({
       ownerUserId: "u1", projectId: 7, projectName: "g/p", targetBranch: "main",
       headSha: "a".repeat(40), actorId: 1, request: "run a command",
@@ -201,6 +211,7 @@ describe("PiAgent run_command integration", () => {
 
     const realStore = await AppStore.open(":memory:");
     store = realStore;
+    seedTestModel(realStore, config.agent.baseUrl);
     const conversation = realStore.createConversation({
       ownerUserId: "u1", projectId: 7, projectName: "g/p", targetBranch: "main",
       headSha: "a".repeat(40), actorId: 1, request: "run a slow command",

@@ -68,6 +68,9 @@ describe("PiAgent conversation session persistence", () => {
     } as unknown as CorvexConfig;
 
     store = await AppStore.open(":memory:");
+    // 会话使用当前模型供应商保存的 API key；落库一个带 key 的供应商/模型。
+    const provider = store.createModelProvider({ name: "Test Models", baseUrl: config.agent.baseUrl, apiKey: "k" });
+    store.createProviderModel(provider.id, { name: "test-model", contextWindow: 32_768, maxOutputTokens: 256 });
     const conversation = store.createConversation({
       projectId: 7, projectName: "group/project", targetBranch: "main",
       headSha: "a".repeat(40), actorId: 0, request: "first",
