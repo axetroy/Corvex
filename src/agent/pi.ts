@@ -645,6 +645,10 @@ export class PiAgent {
     }
     const credentials = new InMemoryCredentialStore();
     await credentials.modify(providerId, async () => ({ type: "api_key", key: providerApiKey }));
+    // baseUrl/model 优先用当前生效模型（可能是用户个人供应商），配置值仅作兜底。
+    // 否则个人供应商的 key 会连到全局 baseUrl/模型，导致 401 或模型不存在。
+    const providerBaseUrl = (activeModel?.provider.baseUrl || config.agent.baseUrl).replace(/\/+$/, "");
+    const modelName = activeModel?.model.name || config.agent.model;
     const runtime = await ModelRuntime.create({
       refreshOnCreate: false,
       modelsPath: null,
@@ -717,7 +721,7 @@ export class PiAgent {
     runtime.registerNativeProvider(createProvider({
       id: providerId,
       name: "Corvex OpenAI-compatible provider",
-      baseUrl: config.agent.baseUrl.replace(/\/+$/, ""),
+      baseUrl: providerBaseUrl,
       auth: {
         apiKey: {
           name: "Corvex OpenAI-compatible API key",
@@ -728,11 +732,11 @@ export class PiAgent {
       },
       models: [
         {
-          id: config.agent.model,
-          name: config.agent.model,
+          id: modelName,
+          name: modelName,
           api: "openai-completions",
           provider: providerId,
-          baseUrl: config.agent.baseUrl.replace(/\/+$/, ""),
+          baseUrl: providerBaseUrl,
           input: config.agent.visionEnabled ? ["text", "image"] : ["text"],
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           // 推理默认开启：关闭会让模型在工具调用之间跳过思考，容易凭对话文本臆测而不是核实。
@@ -751,7 +755,7 @@ export class PiAgent {
         },
       },
     }));
-    const model = runtime.getModel(providerId, config.agent.model);
+    const model = runtime.getModel(providerId, modelName);
     if (!model) throw new Error("Pi could not resolve the configured model");
     const toolAccess = getAgentToolAccess(request.taskType, config.agent);
     const gitlab = request.gitlab ?? this.gitlab;
@@ -809,7 +813,7 @@ export class PiAgent {
       window: number;
       threshold: number;
     } | undefined;
-    const tokenCounter = createProviderTokenCounter(config.agent.baseUrl);
+    const tokenCounter = createProviderTokenCounter(providerBaseUrl);
     let acpLastSummary: string | undefined;
     let appendAcpCompaction: ((summary: string, tokens: number) => void) | undefined;
     // 主动折叠统一由 ACP 内核负责；SDK 近窗口压缩仍是安全网。
@@ -817,7 +821,7 @@ export class PiAgent {
     const acpEngine = request.conversationId && !request.subagent
       ? new AcpContextEngine({
         conversationId: request.conversationId,
-        model: config.agent.model,
+        model: modelName,
         contextWindow: config.agent.contextWindow,
         persist: this.store ? {
           load: (id, model, window) => this.store!.getAcpState(id, model, window),
@@ -1313,12 +1317,12 @@ export class PiAgent {
         }
         this.store?.recordContextMetric(counted === undefined ? "token_count_fallback" : "token_count_real", 1);
         const tokens = counted ?? estimateTokens(historyText);
-        const hasState = this.store?.getAcpState(request.conversationId!, config.agent.model, config.agent.contextWindow) !== undefined;
+        const hasState = this.store?.getAcpState(request.conversationId!, modelName, config.agent.contextWindow) !== undefined;
         // 派生会话没有压缩状态：先按复制来的历史重建块与 ref，再做本轮管线。
         if (!hasState) await acpEngine.rebuild(history, tokens);
         prepared = await acpEngine.transform(history, tokens) as typeof history;
       }
-      for (const message of seedHistoryMessages(prepared, providerId, config.agent.model)) {
+      for (const message of seedHistoryMessages(prepared, providerId, modelName)) {
         session.sessionManager.appendMessage(message);
       }
     } else if (acpEngine) {
@@ -1335,7 +1339,7 @@ export class PiAgent {
       }
       this.store?.recordContextMetric(counted === undefined ? "token_count_fallback" : "token_count_real", 1);
       const tokens = counted ?? estimateTokens(text);
-      const hasState = this.store?.getAcpState(request.conversationId!, config.agent.model, config.agent.contextWindow) !== undefined;
+      const hasState = this.store?.getAcpState(request.conversationId!, modelName, config.agent.contextWindow) !== undefined;
       if (!hasState) await acpEngine.rebuild(entries, tokens);
       await acpEngine.transform(entries, tokens);
     }
