@@ -53,6 +53,7 @@ jobs:
         run: pnpm run build
 
       - name: Create Version Packages PR or publish
+        id: changesets
         uses: changesets/action@v2
         with:
           version-script: pnpm run version-packages
@@ -65,10 +66,9 @@ jobs:
           create-github-releases: false
           push-git-tags: false
 
-      # changesets CLI v3 的 publish 输出不再打印 "New tag:"，changesets/action
-      # 因此不会设置 published=true，也不会推送 tag。改为直接判定：npm 上已有当前
-      # 版本、且远端还没有对应 tag，就说明这次需要发版。该条件可自愈：此前漏掉的
-      # tag/release 会在下一次 main 推送时自动补上。
+      # 不能只依赖 changesets/action 的 published 输出：CLI 曾改过发布检测方式。
+      # 这里直接判定「npm 上已有当前版本，且远端还没有对应 tag」，既能覆盖刚发布，
+      # 也能自愈此前漏掉的 tag/release。npm 查询带重试，避免 registry 传播延迟。
       - name: Detect release
         id: release
         shell: bash
@@ -76,17 +76,26 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if npm view "@axetroy/corvex@${VERSION}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
-            if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
-              echo "released=false" >> "$GITHUB_OUTPUT"
-              echo "Version v${VERSION} already has a remote tag; skipping."
-            else
-              echo "released=true" >> "$GITHUB_OUTPUT"
-              echo "Version v${VERSION} is on npm without a remote tag; will release."
+          # action 自己报告发布成功也是有效信号（v2 改用输出文件检测后更可靠）。
+          ACTION_PUBLISHED="${{ steps.changesets.outputs.published }}"
+          ON_NPM=false
+          for _ in 1 2 3 4 5; do
+            if npm view "@axetroy/corvex@${VERSION}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+              ON_NPM=true
+              break
             fi
+            sleep 3
+          done
+          HAS_TAG=false
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            HAS_TAG=true
+          fi
+          if [ "$ACTION_PUBLISHED" = "true" ] || { [ "$ON_NPM" = "true" ] && [ "$HAS_TAG" = "false" ]; }; then
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            echo "Version v${VERSION} needs tag/release; will release."
           else
             echo "released=false" >> "$GITHUB_OUTPUT"
-            echo "Version v${VERSION} is not on npm yet; nothing to release."
+            echo "action published: $ACTION_PUBLISHED; on npm: $ON_NPM; remote tag: $HAS_TAG; skipping release."
           fi
 
       - name: Push release tag
@@ -95,6 +104,10 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ steps.release.outputs.version }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            echo "Remote tag v${VERSION} already exists; skipping push."
+            exit 0
+          fi
           if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
             echo "Local tag v${VERSION} already exists."
           else
@@ -186,7 +199,15 @@ jobs:
       - name: Create GitHub release
         shell: bash
         run: |
+          set -euo pipefail
           TAG="v${{ steps.version.outputs.version }}"
+          # 刚推送的 tag 可能还没在 API 可见，稍等再创建 release。
+          for _ in 1 2 3 4 5; do
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 3
+          done
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "GitHub release $TAG already exists; skipping."
           else
