@@ -23,7 +23,7 @@ beforeEach(async () => {
     server: { listen: "127.0.0.1:0" },
     storage: { root: storageRoot, database: join(storageRoot, "state.db") },
     gitlab: { baseUrl: "https://gitlab.example.com" },
-    agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+    agent: { responseLanguage: "en", contextWindow: 131_072 },
   } as unknown as CorvexConfig;
 });
 

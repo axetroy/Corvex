@@ -42,8 +42,6 @@ export interface CorvexConfig {
   };
   agent: {
     responseLanguage: ResponseLanguage;
-    baseUrl: string;
-    model: string;
     /** 当前模型的供应商展示名；来自控制台模型目录，仅用于展示，不参与连接。 */
     providerName?: string;
     /** 当前激活模型是否支持图片输入；由模型目录同步，决定附件是否走多模态。 */
@@ -225,8 +223,6 @@ const defaults: CorvexConfig = {
   scheduler: { replayMissed: false },
   agent: {
     responseLanguage: "en",
-    baseUrl: "https://api.openai.com/v1",
-    model: "",
     visionEnabled: false,
     autoContextTune: true,
     overflowRetryAttempts: 2,
@@ -345,8 +341,6 @@ export function applyEnvOverrides(config: CorvexConfig): void {
   if (process.env.CORVEX_GITLAB_BASE_URL) config.gitlab.baseUrl = process.env.CORVEX_GITLAB_BASE_URL;
   if (process.env.CORVEX_STORAGE_ROOT) config.storage.root = resolve(process.env.CORVEX_STORAGE_ROOT);
   if (process.env.CORVEX_DATABASE) config.storage.database = resolve(process.env.CORVEX_DATABASE);
-  if (process.env.CORVEX_MODEL_BASE_URL) config.agent.baseUrl = process.env.CORVEX_MODEL_BASE_URL;
-  if (process.env.CORVEX_MODEL_NAME) config.agent.model = process.env.CORVEX_MODEL_NAME;
 
   const execution = config.execution;
   if (process.env.CORVEX_EXECUTION_ENABLED !== undefined) {
@@ -511,11 +505,8 @@ export function validateConfig(config: CorvexConfig): void {
       problems.push(`execution.${execution.backend}.max_output_bytes must be between 1 and 64 MiB`);
     }
   }
-  // 模型名、Base URL 与 API Key 可以在运维台运行时配置（或由环境变量提供），
-  // 因此配置文件不再强制要求它们；但一旦配置就必须合法。
-  if (config.agent.baseUrl && !validHttpUrl(config.agent.baseUrl)) {
-    problems.push("agent.base_url must be a valid HTTP(S) URL without credentials");
-  }
+  // 模型连接参数（Base URL / 模型名 / API Key）只来自控制台模型目录，
+  // 不再有全局配置字段或环境变量兜底。
   if (config.agent.requestTimeout <= 0 || config.agent.requestTimeout > 3_600_000) {
     problems.push("agent.request_timeout must be between 1ms and 1h");
   }

@@ -89,10 +89,13 @@ export async function analyzeConversation(
 ): Promise<ContextReportRow> {
   const messages = historyMessages(store, conversation);
   const tokens = historyTokens(messages);
+  const activeModel = conversation.ownerUserId
+    ? store.getActiveModelForUser(conversation.ownerUserId)
+    : store.getActiveModel();
   const engine = new AcpContextEngine({
     conversationId: conversation.id,
-    model: config.agent.model,
-    contextWindow: config.agent.contextWindow,
+    model: activeModel?.model.name ?? "",
+    contextWindow: activeModel?.model.contextWindow ?? config.agent.contextWindow,
   });
   const analysis = await engine.analyze(messages, tokens);
 

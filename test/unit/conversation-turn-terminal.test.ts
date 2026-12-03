@@ -33,7 +33,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const hooks = createCorvexHooks();
     hooks.conversationBeforeTurn.tap("test-failure", () => {
@@ -61,7 +61,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const controller = new AbortController();
@@ -79,7 +79,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const pushBranchToGitLab = vi.fn(async () => ({ branch: "fresh", sha: "c".repeat(40) }));
@@ -117,7 +117,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const pushBranchToGitLab = vi.fn(async () => ({ branch: "fix/xss", sha: "c".repeat(40) }));
@@ -152,7 +152,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const clearConversationChangesRef = vi.fn(async () => undefined);
@@ -186,7 +186,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const saveConversationChanges = vi.fn(async () => undefined);
@@ -227,7 +227,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const syncMirrorFromGitLab = vi.fn(async () => ({ projectId: 7, branches: [] as string[] }));
@@ -255,7 +255,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const saveConversationChanges = vi.fn(async () => undefined);
@@ -289,7 +289,7 @@ describe("conversation turn terminal state", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const target = runner as unknown as {

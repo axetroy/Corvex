@@ -631,7 +631,7 @@ export class PiAgent {
     const activeModel = ownerUserId
       ? this.store?.getActiveModelForUser(ownerUserId)
       : this.store?.getActiveModel();
-    const providerApiKey = activeModel?.provider.apiKey || process.env.CORVEX_MODEL_API_KEY || "";
+    const providerApiKey = activeModel?.provider.apiKey ?? "";
     if (!providerApiKey) {
       // 给出可操作的错误，而不是让 SDK 抛 "No API key for provider"。
       const detail = activeModel
@@ -639,16 +639,14 @@ export class PiAgent {
         : "no active model is configured";
       throw new Error(
         `No model API key is available (${detail}). ` +
-        "Add a provider with an API key and activate its model under Settings → Model, " +
-        "or set CORVEX_MODEL_API_KEY for a bootstrap provider.",
+        "Add a provider with an API key and activate its model under Settings → Model.",
       );
     }
     const credentials = new InMemoryCredentialStore();
     await credentials.modify(providerId, async () => ({ type: "api_key", key: providerApiKey }));
-    // baseUrl/model 优先用当前生效模型（可能是用户个人供应商），配置值仅作兜底。
-    // 否则个人供应商的 key 会连到全局 baseUrl/模型，导致 401 或模型不存在。
-    const providerBaseUrl = (activeModel?.provider.baseUrl || config.agent.baseUrl).replace(/\/+$/, "");
-    const modelName = activeModel?.model.name || config.agent.model;
+    // 连接参数只来自当前生效模型（可能是用户个人供应商）；没有生效模型时上面已抛错。
+    const providerBaseUrl = activeModel!.provider.baseUrl.replace(/\/+$/, "");
+    const modelName = request.modelOverride || activeModel!.model.name;
     const runtime = await ModelRuntime.create({
       refreshOnCreate: false,
       modelsPath: null,

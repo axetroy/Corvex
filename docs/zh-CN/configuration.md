@@ -23,9 +23,6 @@ pnpm start -- --env .env
 | `CORVEX_STORAGE_ROOT` | `~/.corvex` | 项目镜像、对话 worktree、技能与附件的根目录。 |
 | `CORVEX_DATABASE` | `~/.corvex/state/corvex.db` | SQLite 数据库路径。 |
 | `CORVEX_GITLAB_BASE_URL` | — | GitLab 实例根地址的启动兜底；设置页保存的值优先。 |
-| `CORVEX_MODEL_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容 API 根地址兜底，会追加 `/chat/completions`；通常按供应商在控制台配置。 |
-| `CORVEX_MODEL_NAME` | — | 模型目录为空时的兜底模型名。 |
-| `CORVEX_MODEL_API_KEY` | — | 可选的启动兜底 API key，仅当当前模型供应商没有 key 时使用；通常在控制台按供应商配置。 |
 | `CORVEX_EXECUTION_ENABLED` | `false` | 设为 `true` 才允许执行后端。 |
 | `CORVEX_EXECUTION_BACKEND` | `sandbox` | `sandbox` 或仅开发可用的 `local`。 |
 | `CORVEX_EXECUTION_SANDBOX_IMAGE` | — | 沙箱容器镜像（启用执行且后端为 sandbox 时必填）。 |
@@ -61,7 +58,7 @@ worktree 淘汰不会触碰仍有排队或运行中轮次的对话；空闲 work
 
 ## Agent、模型与上下文预算
 
-「设置 → 模型」管理模型供应商：每个供应商保存名称、Base URL 与 API Key，并在其下维护各自的模型（上下文窗口与最大输出 Token）。全局只有一个模型处于使用状态：第一个新增的模型自动激活，切换后无需重启即作用于下一轮；每条助手回复也会记录生成它的模型。当前模型提供名称、连接地址、密钥、上下文窗口与输出上限；模型目录为空时才使用 `CORVEX_MODEL_*` 环境变量兜底。API Key 不会通过接口返回，也不会写入审计日志；密码框留空表示沿用已保存值。请保护数据库文件及其备份，因为其中包含密钥。
+「设置 → 模型」管理模型供应商：每个供应商保存名称、Base URL 与 API Key，并在其下维护各自的模型（上下文窗口与最大输出 Token）。全局只有一个模型处于使用状态：第一个新增的模型自动激活，切换后无需重启即作用于下一轮；每条助手回复也会记录生成它的模型。当前模型提供名称、连接地址、密钥、上下文窗口与输出上限；不再提供环境变量兜底，请在控制台配置供应商。API Key 不会通过接口返回，也不会写入审计日志；密码框留空表示沿用已保存值。请保护数据库文件及其备份，因为其中包含密钥。
 
 每个用户还有自己的「设置」页（`#/settings`），对应 `/api/ops/me/model-providers`。系统级供应商在那里只读并标有「系统」，用户只能创建和编辑自己的供应商与模型；激活个人模型只修改该用户的选择，不影响全局模型。管理员与个人的模型管理界面都提供连接测试，且不会回显 API Key。
 

@@ -187,8 +187,6 @@ describe("PiAgent", () => {
       },
       agent: {
         responseLanguage: "en",
-        baseUrl: `http://127.0.0.1:${address.port}/v1`,
-        model: "test-model",
         providerName: "Acme Models",
         // 每项请求的超时需要给 CI 留足余量：下面用注入延迟验证「总耗时超过单项超时」。
         requestTimeout: 3000,
@@ -218,7 +216,7 @@ describe("PiAgent", () => {
     store = await AppStore.open(":memory:");
     const userProvider = store.createModelProvider({
       name: "Acme Models",
-      baseUrl: config.agent.baseUrl,
+      baseUrl: `http://127.0.0.1:${address.port}/v1`,
       apiKey: "test-key",
     }, "user-1");
     const userModel = store.createProviderModel(userProvider.id, {
@@ -495,8 +493,6 @@ describe("PiAgent", () => {
       },
       agent: {
         responseLanguage: "en",
-        baseUrl: `http://127.0.0.1:${address.port}/v1`,
-        model: "test-model",
         requestTimeout: 5000,
         sessionTimeout: 10_000,
         maxOutputTokens: 4096,
@@ -615,8 +611,6 @@ describe("PiAgent", () => {
       },
       agent: {
         responseLanguage: "en",
-        baseUrl: `http://127.0.0.1:${address.port}/v1`,
-        model: "test-model",
         requestTimeout: 5000,
         sessionTimeout: 10_000,
         maxOutputTokens: 4096,
@@ -698,8 +692,6 @@ describe("PiAgent", () => {
       },
       agent: {
         responseLanguage: "en",
-        baseUrl: `http://127.0.0.1:${address.port}/v1`,
-        model: "test-model",
         requestTimeout: 5000,
         sessionTimeout: 10_000,
         maxOutputTokens: 4096,
@@ -810,8 +802,7 @@ describe("PiAgent", () => {
         auditRetentionDays: 365,
       },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -824,7 +815,7 @@ describe("PiAgent", () => {
     } satisfies CorvexConfig;
     await writeFile(join(temporaryDirectory, "README.md"), "repository content");
     store = await AppStore.open(":memory:");
-    configureTestModelCredentials(store, config.agent.baseUrl);
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const steer = createSteerChannel();
     const running = new PiAgent(config, store).generate(
       { taskType: "conversation", systemPrompt: "Be concise.", userPrompt: "Original task", steer },
@@ -884,8 +875,7 @@ describe("PiAgent", () => {
       },
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -897,7 +887,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
-    configureTestModelCredentials(store, config.agent.baseUrl);
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const steer = createSteerChannel();
     // 会话尚未创建时先缓冲，绑定后作为插话投递；随后第一次请求超限触发全新会话重试。
     expect(await steer.send("supplement survives retry")).toBe("buffered");
@@ -967,8 +957,7 @@ describe("PiAgent", () => {
       gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 2000, sessionTimeout: 10000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -982,7 +971,7 @@ describe("PiAgent", () => {
     } satisfies CorvexConfig;
     await writeFile(join(temporaryDirectory, "README.md"), "repository content");
     store = await AppStore.open(":memory:");
-    configureTestModelCredentials(store, config.agent.baseUrl);
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     await expect(new PiAgent(config, store).generate({
       taskType: "conversation", systemPrompt: "Be concise.", userPrompt: "Original task",
     }, temporaryDirectory)).rejects.toThrow("Pi returned an empty completion");
@@ -1027,8 +1016,7 @@ describe("PiAgent", () => {
       },
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", requestTimeout: 5000, sessionTimeout: 15000,
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 5000, sessionTimeout: 15000,
         responseStallTimeout: 0,
         projectAgentsMd: true, projectAgentsMdMaxBytes: 32_768,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
@@ -1042,7 +1030,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
-    configureTestModelCredentials(store, config.agent.baseUrl);
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const notices: string[] = [];
     const result = await new PiAgent(config, store).generate({
       taskType: "conversation",
@@ -1121,8 +1109,7 @@ describe("PiAgent", () => {
       gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", requestTimeout: 5000, sessionTimeout: 30_000,
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 5000, sessionTimeout: 30_000,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
         turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
@@ -1134,7 +1121,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
-    configureTestModelCredentials(store, config.agent.baseUrl);
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const created = store.createConversation({
       ownerUserId: "user-1", projectId: 7, projectName: "group/project",
       targetBranch: "main", headSha: "a".repeat(40), actorId: 11, request: "hi",
@@ -1188,8 +1175,7 @@ describe("PiAgent", () => {
       },
       storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        providerName: "Acme Models", requestTimeout: 10_000, sessionTimeout: 30_000,
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 10_000, sessionTimeout: 30_000,
         responseStallTimeout: 800,
         maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [],
         skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
@@ -1202,7 +1188,7 @@ describe("PiAgent", () => {
       issue: { implementEnabled: false, historyComments: 20 },
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
-    configureTestModelCredentials(store, config.agent.baseUrl);
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     await expect(new PiAgent(config, store).generate({
       taskType: "conversation",
       systemPrompt: "Be concise.",
@@ -1212,38 +1198,31 @@ describe("PiAgent", () => {
 
   it("fails with an actionable error when no model API key is configured", async () => {
     temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-nokey-"));
-    const previousKey = process.env.CORVEX_MODEL_API_KEY;
-    delete process.env.CORVEX_MODEL_API_KEY;
-    try {
-      const config = {
-        server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
-        operations: { username: "", password: "" },
-        gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
-        storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
-        agent: {
-          responseLanguage: "en", baseUrl: "http://127.0.0.1:1/v1", model: "test-model",
-          requestTimeout: 2000, sessionTimeout: 10000, maxOutputTokens: 4096,
-          dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [], skillPaths: [],
-          contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
-          turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
-          summaryEnabled: false,
-        },
-        review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
-        events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
-        fix: { enabled: false, maxPatchBytes: 128 << 10 },
-        issue: { implementEnabled: false, historyComments: 20 },
-      } satisfies CorvexConfig;
-      store = await AppStore.open(":memory:");
-      // 不落库任何供应商/模型，模拟只配了环境变量但没有 API key 的部署。
-      await expect(new PiAgent(config, store).generate({
-        taskType: "conversation",
-        systemPrompt: "Be concise.",
-        userPrompt: "hello",
-      }, temporaryDirectory)).rejects.toThrow(/No model API key is available/);
-    } finally {
-      if (previousKey === undefined) delete process.env.CORVEX_MODEL_API_KEY;
-      else process.env.CORVEX_MODEL_API_KEY = previousKey;
-    }
+    const config = {
+      server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
+      operations: { username: "", password: "" },
+      gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
+      storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
+      agent: {
+        responseLanguage: "en",
+        requestTimeout: 2000, sessionTimeout: 10000, maxOutputTokens: 4096,
+        dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [], skillPaths: [],
+        contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
+        turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
+        summaryEnabled: false,
+      },
+      review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
+      events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
+      fix: { enabled: false, maxPatchBytes: 128 << 10 },
+      issue: { implementEnabled: false, historyComments: 20 },
+    } satisfies CorvexConfig;
+    store = await AppStore.open(":memory:");
+    // 不落库任何供应商/模型，模拟没有配置模型 API key 的部署。
+    await expect(new PiAgent(config, store).generate({
+      taskType: "conversation",
+      systemPrompt: "Be concise.",
+      userPrompt: "hello",
+    }, temporaryDirectory)).rejects.toThrow(/No model API key is available/);
   }, 15_000);
 });
 

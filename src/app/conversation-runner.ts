@@ -1841,21 +1841,15 @@ export class ConversationRunner {
           console.warn("subagent run could not be created", { runId, error: errorMessage(error) });
         }
         publishSubagent("running");
-        // 模型覆盖只克隆配置，不改全局；运行时设置已应用到 this.config。
-        const effectiveAgent = model
-          ? new PiAgent(
-              { ...structuredClone(this.config), agent: { ...structuredClone(this.config.agent), model } },
-              this.store, this.repo, gitlab, this.hooks,
-            )
-          : agent;
         const run = async (target: Workspace, collectDiff?: () => Promise<string>): Promise<string> => {
-          const response = await effectiveAgent.generate({
+          const response = await agent.generate({
             taskType: "conversation",
             subagent: { name: definition.name, runId, allowedTools: definition.allowedTools },
             subagentDepth: depth,
             subagentSessionId: runId,
             ...(resume ? { subagentSessionEntries: this.store.getSubagentSessionEntries(resume) } : {}),
             responseLanguage: language,
+            ...(model ? { modelOverride: model } : {}),
             systemPrompt: `${definition.systemPrompt}${definition.writable ? writableCapability : readonlyCapability}`,
             userPrompt: task,
             noTools: false,
@@ -2207,7 +2201,11 @@ export class ConversationRunner {
       // 出站前按 token 预算裁剪历史：注入多少由预算决定，而不是由条数决定，
       // 否则 30 条 × 20K 字符的历史足以撑爆任何窗口。预算同时受
       // `agent.max_input_tokens` 约束，使这个配置真正限制单次请求的输入。
-      const tokenCounter = createProviderTokenCounter(this.config.agent.baseUrl);
+      const ownerUserId = this.store.getConversation(turn.conversationId)?.ownerUserId;
+      const activeModel = ownerUserId
+        ? this.store.getActiveModelForUser(ownerUserId)
+        : this.store.getActiveModel();
+      const tokenCounter = createProviderTokenCounter(activeModel?.provider.baseUrl ?? "");
       const fixedText = `${systemPrompt}\n${userPrompt}`;
       const countedFixed = await tokenCounter.count(fixedText, signal);
       this.store.recordContextMetric(countedFixed === undefined ? "token_count_fallback" : "token_count_real", 1);

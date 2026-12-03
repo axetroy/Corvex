@@ -10,7 +10,7 @@ function baseConfig(): CorvexConfig {
     gitlab: { baseUrl: "", oauthClientId: "", oauthClientSecret: "", oauthRedirectUri: "" },
     storage: { root: "/tmp/corvex", database: "/tmp/corvex.db", retentionDays: 90, auditRetentionDays: 365, conversationWorkspaceTtlMinutes: 60, conversationWorkspaceMax: 8 },
     agent: {
-      responseLanguage: "en", baseUrl: "", model: "", requestTimeout: 1_000,
+      responseLanguage: "en", requestTimeout: 1_000,
       sessionTimeout: 1_000, responseStallTimeout: 0, maxOutputTokens: 4_096, dailyTokenBudget: 0,
       webEnabled: false, webBlockedHosts: [], webSearchEnabled: false, webSearchMaxQueries: 5,
       gitToolCallLimit: 40, reasoningEnabled: false, thinkingLevel: "medium",

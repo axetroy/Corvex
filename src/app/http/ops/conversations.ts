@@ -44,7 +44,7 @@ function invalidTurnId(reply: FastifyReply): void {
 
 /** 没有可用模型时禁止入队，否则轮次只会立刻失败且不会产生标题。 */
 function ensureModelSelected(ctx: OpsContext, reply: FastifyReply, userId?: string): boolean {
-  if ((userId && ctx.store.getActiveModelForUser(userId)) || ctx.store.getActiveModel() || ctx.config.agent.model.trim()) return true;
+  if ((userId && ctx.store.getActiveModelForUser(userId)) || ctx.store.getActiveModel()) return true;
   sendJson(reply, 409, {
     error: ctx.config.agent.responseLanguage === "zh-CN"
       ? "尚未选择模型，请先在「设置 → 模型」中配置并激活模型。"

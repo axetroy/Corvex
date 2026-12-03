@@ -14,7 +14,7 @@ import {
 
 const envNames = [
   "CORVEX_LISTEN", "CORVEX_GITLAB_BASE_URL", "CORVEX_STORAGE_ROOT", "CORVEX_DATABASE",
-  "CORVEX_MODEL_BASE_URL", "CORVEX_MODEL_NAME", "CORVEX_EXECUTION_ENABLED",
+  "CORVEX_EXECUTION_ENABLED",
   "CORVEX_EXECUTION_BACKEND", "CORVEX_EXECUTION_SANDBOX_IMAGE", "CORVEX_EXECUTION_SANDBOX_SOCKET",
   "CORVEX_EXECUTION_SANDBOX_TMPFS_SIZE_MB", "CORVEX_EXECUTION_SANDBOX_LOG_MAX_SIZE_MB",
 ] as const;
@@ -80,8 +80,6 @@ describe("configuration without a YAML file", () => {
     process.env.CORVEX_GITLAB_BASE_URL = "https://gitlab.override.example";
     process.env.CORVEX_STORAGE_ROOT = join(tmpdir(), "corvex-env-storage");
     process.env.CORVEX_DATABASE = join(tmpdir(), "corvex-env-storage", "state", "override.db");
-    process.env.CORVEX_MODEL_BASE_URL = "https://model.example/v1";
-    process.env.CORVEX_MODEL_NAME = "model-x";
     process.env.CORVEX_EXECUTION_ENABLED = "true";
     process.env.CORVEX_EXECUTION_BACKEND = "local";
     applyEnvOverrides(config);
@@ -89,8 +87,6 @@ describe("configuration without a YAML file", () => {
     expect(config.gitlab.baseUrl).toBe("https://gitlab.override.example");
     expect(config.storage.root).toBe(join(tmpdir(), "corvex-env-storage"));
     expect(config.storage.database).toBe(join(tmpdir(), "corvex-env-storage", "state", "override.db"));
-    expect(config.agent.baseUrl).toBe("https://model.example/v1");
-    expect(config.agent.model).toBe("model-x");
     expect(config.execution.enabled).toBe(true);
     expect(config.execution.backend).toBe("local");
   });
@@ -148,12 +144,6 @@ describe("validateConfig", () => {
     expect(() => validateConfig(config)).not.toThrow();
     config.storage.conversationWorkspaceMaxMb = 0;
     expect(() => validateConfig(config)).toThrow("conversation_workspace_max_mb");
-  });
-
-  it("rejects credential-bearing model URLs", () => {
-    const config = validConfig();
-    config.agent.baseUrl = "https://user:pass@example.com/v1";
-    expect(() => validateConfig(config)).toThrow("agent.base_url");
   });
 
   it("validates optional blocked hostnames", () => {

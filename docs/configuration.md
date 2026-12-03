@@ -23,9 +23,6 @@ These are the only file/environment-only values; everything else is a runtime se
 | `CORVEX_STORAGE_ROOT` | `~/.corvex` | Root for project mirrors, conversation worktrees, skills and uploads. |
 | `CORVEX_DATABASE` | `~/.corvex/state/corvex.db` | SQLite database path. |
 | `CORVEX_GITLAB_BASE_URL` | — | Startup fallback for the GitLab instance root; the value saved in the console takes precedence. |
-| `CORVEX_MODEL_BASE_URL` | `https://api.openai.com/v1` | Fallback OpenAI-compatible API root, appended with `/chat/completions`; normally managed per provider in the console. |
-| `CORVEX_MODEL_NAME` | — | Fallback model name while the model catalog is empty. |
-| `CORVEX_MODEL_API_KEY` | — | Optional bootstrap API key, used only when the active model's provider has no key; normally set per provider in the console. |
 | `CORVEX_EXECUTION_ENABLED` | `false` | Set to `true` to allow the execution backend. |
 | `CORVEX_EXECUTION_BACKEND` | `sandbox` | `sandbox` or development-only `local`. |
 | `CORVEX_EXECUTION_SANDBOX_IMAGE` | — | Sandbox container image (required when execution is enabled with the sandbox backend). |
@@ -61,7 +58,7 @@ Worktree eviction never touches a conversation with a queued or running turn; an
 
 ## Agent, model and context budgets
 
-Settings → Model manages model providers: each provider stores a name, Base URL and API key, and lists its own models with a context window and max output tokens. Exactly one model is active globally: the first model added is activated automatically, and choosing another applies it to subsequent turns without a restart. Every assistant reply records the model that produced it. The active model supplies the name, connection URL, key, window and output cap; the `CORVEX_MODEL_*` variables are fallbacks while the catalog is empty. The API key is never returned by the API or written to audit logs; leaving its password field empty keeps the saved value. Protect the SQLite file and its backups because they contain the key.
+Settings → Model manages model providers: each provider stores a name, Base URL and API key, and lists its own models with a context window and max output tokens. Exactly one model is active globally: the first model added is activated automatically, and choosing another applies it to subsequent turns without a restart. Every assistant reply records the model that produced it. The active model supplies the name, connection URL, key, window and output cap; there are no environment-variable fallbacks — configure a provider in the console. The API key is never returned by the API or written to audit logs; leaving its password field empty keeps the saved value. Protect the SQLite file and its backups because they contain the key.
 
 Each user also has a personal **Settings** page (`#/settings`) backed by `/api/ops/me/model-providers`. Shared system providers are read-only there and carry a **System** badge; a user can create and edit only their own providers and models. Activating a personal model writes that user's selection, never the global active model. Both the admin and user model managers offer connection tests that never echo the API key.
 

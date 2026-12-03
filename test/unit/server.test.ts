@@ -119,6 +119,9 @@ describe("CorvexServer", () => {
     });
     const gitlabPort = await listen(fakeGitLab);
     const store = await AppStore.open(":memory:");
+    // 会话创建要求已选择模型；落库一个带 key 的供应商/模型。
+    const provider = store.createModelProvider({ name: "Test", baseUrl: "https://api.openai.com/v1", apiKey: "k" });
+    store.createProviderModel(provider.id, { name: "test-model", contextWindow: 131_072, maxOutputTokens: 4096 });
     const authHeaders = sessionHeaders(store);
     const nonAdminCipher = createTokenCipher(store.getOrCreateSessionSecret());
     const nonAdmin = store.upsertUser({
@@ -150,8 +153,6 @@ describe("CorvexServer", () => {
       },
       agent: {
         responseLanguage: "en",
-        baseUrl: "https://api.openai.com/v1",
-        model: "test-model",
         requestTimeout: 120000,
         sessionTimeout: 30 * 60_000,
         maxOutputTokens: 4096,
@@ -321,9 +322,12 @@ describe("CorvexServer", () => {
       expect((await fetch(`${base}/api/ops/projects/0`, { headers: authHeaders })).status).toBe(400);
       const branchesResponse = await fetch(`${base}/api/ops/projects/2/branches`, { headers: authHeaders });
       expect(await branchesResponse.json()).toMatchObject([{ name: "main" }]);
-      // 未选择模型时不允许发起会话。
-      const selectedModel = config.agent.model;
-      config.agent.model = "";
+      // 未选择模型时不允许发起会话：把已激活模型对应的供应商删掉（级联删模型并提升剩余第一个）。
+      const activeModel = store.getActiveModel();
+      expect(activeModel).toBeDefined();
+      const removed = store.deleteModelProvider(activeModel!.provider.id);
+      expect(removed).toBe(true);
+      expect(store.getActiveModel()).toBeUndefined();
       const noModelResponse = await fetch(`${base}/api/ops/conversations`, {
         method: "POST",
         headers: { ...authHeaders, "content-type": "application/json" },
@@ -331,7 +335,9 @@ describe("CorvexServer", () => {
       });
       expect(noModelResponse.status).toBe(409);
       expect(store.listConversations(50, 0).total).toBe(0);
-      config.agent.model = selectedModel;
+      // 恢复：重新落一个带 key 的供应商/模型，供后续用例使用。
+      const restoredProvider = store.createModelProvider({ name: "Test", baseUrl: "https://api.openai.com/v1", apiKey: "k" });
+      store.createProviderModel(restoredProvider.id, { name: "test-model", contextWindow: 131_072, maxOutputTokens: 4096 });
 
       const createdConversationResponse = await fetch(`${base}/api/ops/conversations`, {
         method: "POST",
@@ -740,7 +746,7 @@ describe("CorvexServer", () => {
       expect(createModel.status).toBe(201);
       const createdModel = await createModel.json() as { id: string; active: boolean };
       expect(createdModel.active).toBe(true);
-      expect(config.agent.model).toBe("gpt-test");
+      expect(store.getActiveModel()?.model.name).toBe("gpt-test");
       expect(store.getActiveModel()?.provider.apiKey).toBe("profile-secret");
 
       const listedProviders = await (await fetch(`${base}/api/ops/model-providers`, { headers: authHeaders })).json() as {
@@ -756,7 +762,7 @@ describe("CorvexServer", () => {
         body: JSON.stringify({ name: "gpt-test-2", contextWindow: 200_000, maxOutputTokens: 8_192 }),
       });
       expect(editModel.status).toBe(200);
-      expect(config.agent.model).toBe("gpt-test-2");
+      expect(store.getActiveModel()?.model.name).toBe("gpt-test-2");
       expect(config.agent.contextWindow).toBe(200_000);
       expect(store.getActiveModel()?.provider.apiKey).toBe("profile-secret");
       const editProvider = await fetch(`${base}/api/ops/model-providers/${createdProvider.id}`, {
@@ -775,7 +781,7 @@ describe("CorvexServer", () => {
         body: JSON.stringify({ settings: { response_language: "en" } }),
       });
       expect(languageWrite.status).toBe(200);
-      expect(config.agent.model).toBe("gpt-test-2");
+      expect(store.getActiveModel()?.model.name).toBe("gpt-test-2");
       expect(config.agent.contextWindow).toBe(200_000);
       expect(store.getActiveModel()?.provider.apiKey).toBe("profile-secret");
 
@@ -841,8 +847,6 @@ describe("CorvexServer", () => {
       storage: { root: storageRoot, database: ":memory:", retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en",
-        baseUrl: "https://api.openai.com/v1",
-        model: "test-model",
         requestTimeout: 120000,
         sessionTimeout: 30 * 60_000,
         maxOutputTokens: 4096,

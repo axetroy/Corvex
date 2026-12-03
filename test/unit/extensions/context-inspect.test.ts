@@ -87,7 +87,7 @@ describe("context inspection", () => {
       const config = {
         storage: { root: "data" },
         gitlab: { baseUrl: "https://gitlab.example.com" },
-        agent: { responseLanguage: "en", model: "test" },
+        agent: { responseLanguage: "en" },
       } as unknown as CorvexConfig;
       new ConversationRunner(config, store, hooks);
 

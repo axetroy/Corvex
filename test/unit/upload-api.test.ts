@@ -26,7 +26,7 @@ function config(root: string, gitlabBaseUrl = "http://127.0.0.1:1"): CorvexConfi
     gitlab: { baseUrl: gitlabBaseUrl, blockedUserIds: [], botUsername: "" },
     storage: { root, database: ":memory:", retentionDays: 90, auditRetentionDays: 365 },
     agent: {
-      responseLanguage: "en", baseUrl: "https://api.openai.com/v1", model: "test",
+      responseLanguage: "en",
       requestTimeout: 1000, sessionTimeout: 1000, maxOutputTokens: 4096, dailyTokenBudget: 0,
       webEnabled: false, webBlockedHosts: [], skillPaths: [],
       uploadMaxBytes: 256 << 10, uploadMaxPerMessage: 10, uploadMaxPerConversation: 100,
@@ -172,6 +172,9 @@ describe("upload API", () => {
     });
     const glPort = await listen(fakeGitLab);
     const store = await AppStore.open(":memory:");
+    // 会话创建要求已选择模型；落库一个带 key 的供应商/模型。
+    const provider = store.createModelProvider({ name: "Test", baseUrl: "https://model.example/v1", apiKey: "k" });
+    store.createProviderModel(provider.id, { name: "test", contextWindow: 131_072, maxOutputTokens: 4096 });
     const headers = login(store, 1, "owner").headers;
     const application = new CorvexServer(config(temp, `http://127.0.0.1:${glPort}`), store);
     const controller = new AbortController();

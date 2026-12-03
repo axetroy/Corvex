@@ -23,6 +23,9 @@ describe("conversation interjection fallback", () => {
 
   it("queues the message when the steer channel is unavailable", async () => {
     store = await AppStore.open(":memory:");
+    // 发送消息要求已选择模型；落库一个带 key 的供应商/模型。
+    const provider = store.createModelProvider({ name: "Test", baseUrl: "https://model.example/v1", apiKey: "k" });
+    store.createProviderModel(provider.id, { name: "test", contextWindow: 131_072, maxOutputTokens: 4096 });
     user = store.upsertUser({
       gitlabUserId: 42, username: "dev", name: "Dev", avatarUrl: "",
       accessToken: "access", refreshToken: "refresh", expiresAt: 123_456,
@@ -41,7 +44,7 @@ describe("conversation interjection fallback", () => {
     const ctx = {
       store,
       config: {
-        agent: { uploadMaxPerMessage: 10, responseLanguage: "en", model: "test" },
+        agent: { uploadMaxPerMessage: 10, responseLanguage: "en" },
         gitlab: { baseUrl: "https://gitlab.example.com" },
         storage: { root: "/tmp/corvex-interject-test" },
       },

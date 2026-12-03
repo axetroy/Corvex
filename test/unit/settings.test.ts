@@ -18,8 +18,6 @@ import type { CorvexConfig } from "../../src/config/config.js";
 function agentConfig(): CorvexConfig["agent"] {
   return {
     responseLanguage: "en",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-test",
     requestTimeout: 120_000,
     sessionTimeout: 30 * 60_000,
     maxOutputTokens: 4_096,
@@ -155,9 +153,9 @@ describe("applyRuntimeSettings", () => {
 
   it("忽略未知键与未覆盖的字段", () => {
     const config = settingsConfig();
-    const before = config.agent.model;
+    const before = config.agent.maxOutputTokens;
     applyRuntimeSettings(config, { nope: "1" });
-    expect(config.agent.model).toBe(before);
+    expect(config.agent.maxOutputTokens).toBe(before);
   });
 });
 
@@ -186,13 +184,13 @@ describe("applyActiveModel", () => {
       },
     });
     expect(config.agent).toMatchObject({
-      model: "gpt-4.1",
       providerName: "Acme Models",
-      baseUrl: "https://acme.example/v1",
       contextWindow: 65_536,
       maxOutputTokens: 2_048,
     });
     expect(config.agent).not.toHaveProperty("apiKey");
+    expect(config.agent).not.toHaveProperty("baseUrl");
+    expect(config.agent).not.toHaveProperty("model");
   });
 });
 
@@ -211,8 +209,6 @@ describe("applyRuntimeSettingRows", () => {
     expect(applied).toEqual(["response_language"]);
     expect(config.agent.responseLanguage).toBe("zh-CN");
     expect(config.agent.contextWindow).toBe(131_072);
-    expect(config.agent.model).toBe("gpt-test");
-    expect(config.agent.baseUrl).toBe("https://api.openai.com/v1");
     expect(config.agent.maxOutputTokens).toBe(4_096);
   });
 });

@@ -333,10 +333,8 @@ export function validateRuntimeSettings(overrides: Record<string, string>): stri
  * 控制台的供应商/模型目录是这些字段的唯一来源。
  */
 export function applyActiveModel(config: CorvexConfig, active: ActiveModel): void {
-  config.agent.model = active.model.name;
   config.agent.providerName = active.provider.name;
   config.agent.visionEnabled = active.model.supportsVision;
-  config.agent.baseUrl = active.provider.baseUrl;
   config.agent.contextWindow = active.model.contextWindow;
   config.agent.maxOutputTokens = active.model.maxOutputTokens;
   if (config.agent.maxInputTokens >= active.model.contextWindow) config.agent.maxInputTokens = 0;

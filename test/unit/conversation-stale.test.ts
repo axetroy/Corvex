@@ -36,7 +36,7 @@ describe("stale conversation diagnostics", () => {
     const config = {
       storage: { root: directory, database: join(directory, "state.db") },
       gitlab: { baseUrl: "https://gitlab.example.com" },
-      agent: { responseLanguage: "en", model: "test-model", contextWindow: 131_072 },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const gitlab = {

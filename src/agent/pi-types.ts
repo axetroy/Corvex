@@ -63,6 +63,8 @@ export interface ModelRequest {
   userPrompt: string;
   /** 本轮用户可见提示的语言；缺省时回落到全局配置。 */
   responseLanguage?: ResponseLanguage;
+  /** 子代理等场景使用的模型名覆盖；缺省时使用当前生效模型。 */
+  modelOverride?: string;
   /** 工具目录变化钩子；由 Runner 绑定当前会话的持久化存储。 */
   toolCatalogHooks?: ToolCatalogHooks;
   /** 对话历史，按时间升序，作为独立消息注入；不提供时只发送 `userPrompt`。 */

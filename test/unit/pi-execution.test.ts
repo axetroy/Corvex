@@ -84,7 +84,7 @@ describe("PiAgent run_command integration", () => {
       gitlab: { baseUrl: "https://gitlab.example.com" },
       storage: { root: directory, database: join(directory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
+        responseLanguage: "en",
         requestTimeout: 5_000, sessionTimeout: 10_000, maxOutputTokens: 256,
         dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [], webSearchEnabled: false,
         webSearchMaxQueries: 5, skillPaths: [], contextWindow: 32_768, maxInputTokens: 0,
@@ -102,7 +102,7 @@ describe("PiAgent run_command integration", () => {
 
     const realStore = await AppStore.open(":memory:");
     store = realStore;
-    seedTestModel(realStore, config.agent.baseUrl);
+    seedTestModel(realStore, `http://127.0.0.1:${address.port}/v1`);
     const conversation = realStore.createConversation({
       ownerUserId: "u1", projectId: 7, projectName: "g/p", targetBranch: "main",
       headSha: "a".repeat(40), actorId: 1, request: "run a command",
@@ -192,7 +192,7 @@ describe("PiAgent run_command integration", () => {
       gitlab: { baseUrl: "https://gitlab.example.com" },
       storage: { root: directory, database: join(directory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
-        responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
+        responseLanguage: "en",
         requestTimeout: 5_000, sessionTimeout: 10_000, maxOutputTokens: 256,
         responseStallTimeout: 500, // 0.5s：命令执行 1.2s，若看门狗不暂停就会被误判。
         dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [], webSearchEnabled: false,
@@ -211,7 +211,7 @@ describe("PiAgent run_command integration", () => {
 
     const realStore = await AppStore.open(":memory:");
     store = realStore;
-    seedTestModel(realStore, config.agent.baseUrl);
+    seedTestModel(realStore, `http://127.0.0.1:${address.port}/v1`);
     const conversation = realStore.createConversation({
       ownerUserId: "u1", projectId: 7, projectName: "g/p", targetBranch: "main",
       headSha: "a".repeat(40), actorId: 1, request: "run a slow command",

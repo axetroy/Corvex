@@ -33,6 +33,9 @@ describe("conversation checkpoint routes", () => {
       ownerUserId: user.id, projectId: 7, projectName: "group/project", targetBranch: "main",
       headSha: "a".repeat(40), actorId: 0, request: "first",
     });
+    // 会话创建/派生要求已选择模型；落库一个带 key 的供应商/模型。
+    const provider = store.createModelProvider({ name: "Test", baseUrl: "https://model.example/v1", apiKey: "k" });
+    store.createProviderModel(provider.id, { name: "test", contextWindow: 131_072, maxOutputTokens: 4096 });
     checkpoint = { sha: "c".repeat(40), parentSha: "d".repeat(40), paths: ["a.txt"] };
     getTurnCheckpoint = vi.fn(async () => checkpoint);
     restoreCheckpoint = vi.fn(async () => checkpoint);
@@ -45,7 +48,7 @@ describe("conversation checkpoint routes", () => {
     const ctx = {
       store,
       config: {
-        agent: { uploadMaxPerMessage: 10, responseLanguage: "en", model: "test" },
+        agent: { uploadMaxPerMessage: 10, responseLanguage: "en" },
         gitlab: { baseUrl: "https://gitlab.example.com" },
         storage: { root: "/tmp/corvex-fork-test" },
       },
