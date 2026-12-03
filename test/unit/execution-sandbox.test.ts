@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExecutionConfig } from "../../src/config/config.js";
@@ -118,11 +121,18 @@ describe("sandbox execution backend (requires docker)", () => {
       return;
     }
     backend = new SandboxExecutionBackend({ ...sandboxConfig, image: integrationImage! });
-    const result = await backend.run({ ...request, timeoutMs: 30_000 });
-    expect(result.backend).toBe("sandbox");
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.trim()).toBe("hello");
-    expect(result.aborted).toBe(false);
+    // 沙箱后端会把 cwd bind-mount 到 /workspace；CI 上没有固定的 /tmp/worktree，
+    // 用一个真实存在的临时目录，否则 docker run 直接以 125 退出。
+    const cwd = await mkdtemp(join(tmpdir(), "corvex-sandbox-cwd-"));
+    try {
+      const result = await backend.run({ ...request, cwd, timeoutMs: 30_000 });
+      expect(result.backend).toBe("sandbox");
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.trim()).toBe("hello");
+      expect(result.aborted).toBe(false);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("fails closed when the container runtime is unavailable", async () => {
