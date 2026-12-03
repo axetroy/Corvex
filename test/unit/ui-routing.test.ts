@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminPath, conversationsPath, pageKindOf, settingsPath } from "../../src/app/ui/lib/routing";
+import { adminPath, conversationsPath, pageKindOf, safeDecodeURIComponent, settingsPath } from "../../src/app/ui/lib/routing";
 
 describe("operations UI routing paths", () => {
   it("builds hash-router paths without a hash prefix", () => {
@@ -17,5 +17,11 @@ describe("operations UI routing paths", () => {
     expect(pageKindOf("/settings")).toBe("settings");
     expect(pageKindOf("/admin/users")).toBe("unknown");
     expect(pageKindOf("/totally-unknown")).toBe("unknown");
+  });
+
+  it("decodes route fragments safely without throwing on malformed input", () => {
+    expect(safeDecodeURIComponent("conversation%201")).toBe("conversation 1");
+    expect(safeDecodeURIComponent("%")).toBe("%");
+    expect(safeDecodeURIComponent("100%")).toBe("100%");
   });
 });

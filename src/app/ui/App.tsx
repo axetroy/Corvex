@@ -29,7 +29,7 @@ import { formatDate } from "./lib/format.js";
 import { en, resolveLocale, resolveLocaleMode, zhCN } from "./lib/i18n.js";
 import type { LocaleMode } from "./lib/i18n.js";
 import type { UserPreferences } from "./lib/types.js";
-import { conversationsPath, pageKindOf } from "./lib/routing.js";
+import { conversationsPath, pageKindOf, safeDecodeURIComponent } from "./lib/routing.js";
 import { prefersDark, readThemeMode, resolveTheme, resolveThemeMode, saveThemeMode, type ThemeMode } from "./lib/theme.js";
 import { readThemeColor } from "./lib/themeColor.js";
 
@@ -188,7 +188,7 @@ export function App() {
     };
   }, [location.pathname, navigate]);
 
-  const routeId = route.includes("/") ? decodeURIComponent(route.slice(route.indexOf("/") + 1)) : "";
+  const routeId = route.includes("/") ? safeDecodeURIComponent(route.slice(route.indexOf("/") + 1)) : "";
   const [updated, setUpdated] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [account, setAccount] = useState<{ username: string; name: string; avatarUrl: string; isAdmin: boolean }>();

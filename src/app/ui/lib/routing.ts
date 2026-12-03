@@ -21,6 +21,15 @@ export function settingsPath(tab = ""): string {
 /** 页面种类，供侧栏选中态、主区域布局与“未知路由回对话页”守卫使用。 */
 export type PageKind = "conversations" | "settings" | "scheduled" | "unknown";
 
+/** 安全解码 hash 路由里的片段；畸形百分号编码返回原文而不是抛错白屏。 */
+export function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /** 把 hash 路由路径归类；计划任务必须被识别为已知页面，否则会被守卫重定向到对话页。 */
 export function pageKindOf(pathname: string): PageKind {
   const path = pathname.replace(/^\/+/, "");
