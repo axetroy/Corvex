@@ -23,11 +23,8 @@ import type { ConversationDetail, ConversationMessage, ConversationProgress, Con
 import { isTransientContextNotice, type ConversationFollowUp } from "../../../model.js";
 import { welcomePromptGroups, welcomePromptText } from "../lib/conversationPrompts.js";
 import { appendInputHistory, readInputHistory, writeInputHistory } from "../lib/inputHistory.js";
-import { ConversationRecordsTab } from "../components/ConversationRecordsTab.js";
-import { ConversationStatsTab } from "../components/ConversationStatsTab.js";
 import { ConversationTimeline, type ConversationTimelineSegment } from "../components/ConversationTimeline.js";
 import { MiddleEllipsis } from "../components/MiddleEllipsis.js";
-import { ConversationTraceTab } from "../components/ConversationTraceTab.js";
 import { ContextPanel } from "../components/ContextPanel.js";
 import { ContextBrief } from "../components/ContextBrief.js";
 import { ComposerModelPicker } from "../components/ComposerModelPicker.js";
@@ -47,6 +44,10 @@ import { ScheduledTaskCardView } from "../components/ScheduledTaskCardView.js";
 import { ImagePreview } from "../components/ImagePreview.js";
 
 const CodeViewer = lazy(() => import("../components/CodeViewer.js").then((module) => ({ default: module.CodeViewer })));
+// 三个次要对话子标签按点开加载，避免首屏就下载 trace(stats/records) 的 cytoscape/mermaid 依赖链。
+const ConversationTraceTab = lazy(() => import("../components/ConversationTraceTab.js").then((module) => ({ default: module.ConversationTraceTab })));
+const ConversationStatsTab = lazy(() => import("../components/ConversationStatsTab.js").then((module) => ({ default: module.ConversationStatsTab })));
+const ConversationRecordsTab = lazy(() => import("../components/ConversationRecordsTab.js").then((module) => ({ default: module.ConversationRecordsTab })));
 import type { ProjectOption } from "../lib/projectPicker.js";
 import { ErrorBanner, ExpandableText } from "../components/common.js";
 
@@ -2213,14 +2214,16 @@ export function ConversationsPage({
                 label: copy.conversationTabTrace,
                 children: (
                   <div className="conversation-tab-pane conversation-trace-pane">
-                    <ConversationTraceTab
-                      conversationId={selectedConversationId}
-                      messages={currentConversation?.messages ?? []}
-                      copy={copy}
-                      locale={locale}
-                      refreshToken={refreshToken}
-                      onUpdated={onUpdated}
-                    />
+                    <Suspense fallback={<div className="conversation-tab-pane-loading">{copy.attachmentPreviewLoading}</div>}>
+                      <ConversationTraceTab
+                        conversationId={selectedConversationId}
+                        messages={currentConversation?.messages ?? []}
+                        copy={copy}
+                        locale={locale}
+                        refreshToken={refreshToken}
+                        onUpdated={onUpdated}
+                      />
+                    </Suspense>
                   </div>
                 ),
               },
@@ -2254,13 +2257,15 @@ export function ConversationsPage({
                 label: copy.conversationTabStats,
                 children: (
                   <div className="conversation-tab-pane">
-                    <ConversationStatsTab
-                      conversationId={selectedConversationId}
-                      copy={copy}
-                      locale={locale}
-                      refreshToken={refreshToken}
-                      onUpdated={onUpdated}
-                    />
+                    <Suspense fallback={<div className="conversation-tab-pane-loading">{copy.attachmentPreviewLoading}</div>}>
+                      <ConversationStatsTab
+                        conversationId={selectedConversationId}
+                        copy={copy}
+                        locale={locale}
+                        refreshToken={refreshToken}
+                        onUpdated={onUpdated}
+                      />
+                    </Suspense>
                   </div>
                 ),
               },
@@ -2269,13 +2274,15 @@ export function ConversationsPage({
                 label: copy.traceRecords,
                 children: (
                   <div className="conversation-tab-pane">
-                    <ConversationRecordsTab
-                      conversationId={selectedConversationId}
-                      copy={copy}
-                      locale={locale}
-                      refreshToken={refreshToken}
-                      onUpdated={onUpdated}
-                    />
+                    <Suspense fallback={<div className="conversation-tab-pane-loading">{copy.attachmentPreviewLoading}</div>}>
+                      <ConversationRecordsTab
+                        conversationId={selectedConversationId}
+                        copy={copy}
+                        locale={locale}
+                        refreshToken={refreshToken}
+                        onUpdated={onUpdated}
+                      />
+                    </Suspense>
                   </div>
                 ),
               },
