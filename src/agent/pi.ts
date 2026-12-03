@@ -10,7 +10,7 @@ import {
   SettingsManager,
   type FileEntry,
 } from "@earendil-works/pi-coding-agent";
-import { createProvider } from "@earendil-works/pi-ai";
+import { createProvider, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import type { AssistantMessageEvent, AssistantMessage, StreamOptions, UserMessage } from "@earendil-works/pi-ai";
 import type { CorvexConfig } from "../config/config.js";
@@ -624,7 +624,11 @@ export class PiAgent {
       ...skillRoots.map((path, index) => ({ scheme: "skill" as const, label: skillLabels[index]!, path })),
       ...uploadEntries.map((upload) => ({ scheme: "upload" as const, label: upload.id, path: upload.path })),
     ];
-    const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+    const runtime = await ModelRuntime.create({
+      refreshOnCreate: false,
+      modelsPath: null,
+      credentials: new InMemoryCredentialStore(),
+    });
     const providerId = "corvex-openai-compatible";
     // 内部 Provider ID 只用于注册 SDK Provider；展示给用户的名称来自控制台的供应商设置。
     const providerLabel = config.agent.providerName || providerId;

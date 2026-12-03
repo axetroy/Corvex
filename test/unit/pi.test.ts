@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,6 +13,8 @@ describe("PiAgent", () => {
   let temporaryDirectory = "";
   let server: ReturnType<typeof createServer> | undefined;
   let store: AppStore | undefined;
+  let originalPiAgentDir: string | undefined;
+  let restorePiAgentDir = false;
 
   afterEach(async () => {
     if (server?.listening) {
@@ -23,6 +25,12 @@ describe("PiAgent", () => {
     server = undefined;
     store?.close();
     store = undefined;
+    if (restorePiAgentDir) {
+      if (originalPiAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = originalPiAgentDir;
+      originalPiAgentDir = undefined;
+      restorePiAgentDir = false;
+    }
     if (temporaryDirectory) {
       await rm(temporaryDirectory, { recursive: true, force: true });
       temporaryDirectory = "";
@@ -203,6 +211,10 @@ describe("PiAgent", () => {
     });
     const event = { id: created.turnId, conversationId: created.conversationId, attemptCount: 1, type: "conversation" as const };
     const agent = new PiAgent(config, store);
+    originalPiAgentDir = process.env.PI_CODING_AGENT_DIR;
+    restorePiAgentDir = true;
+    const piAgentDir = join(temporaryDirectory, "pi-agent");
+    process.env.PI_CODING_AGENT_DIR = piAgentDir;
     const requestCountBeforeOversizedPrompt = requestCount;
     await expect(agent.generate(
       { taskType: "conversation", systemPrompt: "Return JSON.", userPrompt: "x".repeat(maxAgentPromptBytes * 8) },
@@ -229,6 +241,7 @@ describe("PiAgent", () => {
     );
     expect(Date.now() - startedAt).toBeGreaterThan(config.agent.requestTimeout);
     expect(result.content).toContain('"summary":"ok"');
+    await expect(stat(piAgentDir)).rejects.toMatchObject({ code: "ENOENT" });
     // 工具调用轮只发 reset；正文轮按累计值推送，客户端漏事件也能自愈。
     expect(streamUpdates[0]).toEqual({ reset: true, text: "" });
     expect(streamUpdates.filter((update) => update.reset)).toHaveLength(2);
