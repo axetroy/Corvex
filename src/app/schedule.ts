@@ -74,13 +74,19 @@ export function parseCron(expression: string): CronSchedule | undefined {
 
 function matches(schedule: CronSchedule, date: Date): boolean {
   // 用 UTC 字段计算；首版任务时区固定 UTC。
-  return schedule.minute.includes(date.getUTCMinutes()) &&
-    schedule.hour.includes(date.getUTCHours()) &&
-    schedule.month.includes(date.getUTCMonth() + 1) &&
-    // vixie-cron：dom 与 dow 都受限时任一匹配即可。
-    ((schedule.dayOfMonth.includes(date.getUTCDate()) && schedule.dayOfWeek.length === 7) ||
-      (schedule.dayOfWeek.includes(date.getUTCDay()) && schedule.dayOfMonth.length === 31) ||
-      (schedule.dayOfMonth.includes(date.getUTCDate()) && schedule.dayOfWeek.includes(date.getUTCDay())));
+  const minute = schedule.minute.includes(date.getUTCMinutes());
+  const hour = schedule.hour.includes(date.getUTCHours());
+  const month = schedule.month.includes(date.getUTCMonth() + 1);
+  if (!minute || !hour || !month) return false;
+  // vixie-cron：dom 与 dow 都受限时任一匹配即可（OR）；只有一方受限时只看该方；都不受限则每天都匹配。
+  const domRestricted = schedule.dayOfMonth.length !== 31;
+  const dowRestricted = schedule.dayOfWeek.length !== 7;
+  const domMatch = schedule.dayOfMonth.includes(date.getUTCDate());
+  const dowMatch = schedule.dayOfWeek.includes(date.getUTCDay());
+  if (domRestricted && dowRestricted) return domMatch || dowMatch;
+  if (domRestricted) return domMatch;
+  if (dowRestricted) return dowMatch;
+  return true;
 }
 
 interface WallTime {

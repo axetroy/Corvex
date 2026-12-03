@@ -37,6 +37,22 @@ describe("nextRunAt", () => {
   it("returns undefined for impossible dates", () => {
     expect(nextRunAt(parseCron("0 0 30 2 *")!, new Date("2026-01-01T00:00:00Z"))).toBeUndefined();
   });
+
+  it("uses OR when both day-of-month and day-of-week are restricted", () => {
+    // vixie-cron：dom 与 dow 都受限时任一命中即可。2026-12-01 是周二（dom 命中），2026-12-07 是周一（dow 命中）。
+    const schedule = parseCron("0 0 1 * 1")!;
+    expect(nextRunAt(schedule, new Date("2026-11-30T00:00:00Z"))?.toISOString()).toBe("2026-12-01T00:00:00.000Z");
+    expect(nextRunAt(schedule, new Date("2026-12-02T00:00:00Z"))?.toISOString()).toBe("2026-12-07T00:00:00.000Z");
+  });
+
+  it("only honors the restricted field when the other is a wildcard", () => {
+    // dom 受限、dow 为 *：只在 1 日运行，不能因为 dow 是通配就每天运行。
+    const domOnly = parseCron("0 0 1 * *")!;
+    expect(nextRunAt(domOnly, new Date("2026-12-01T00:00:00Z"))?.toISOString()).toBe("2027-01-01T00:00:00.000Z");
+    // dow 受限、dom 为 *：只在周一运行。
+    const dowOnly = parseCron("0 0 * * 1")!;
+    expect(nextRunAt(dowOnly, new Date("2026-12-01T00:00:00Z"))?.toISOString()).toBe("2026-12-07T00:00:00.000Z");
+  });
 });
 
 describe("timezone-aware scheduling", () => {
