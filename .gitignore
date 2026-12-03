@@ -3,6 +3,7 @@
 /data/
 /dist/
 /coverage/
+.vitest/
 *.tsbuildinfo
 /node_modules/
 /docs/.vitepress/cache/
