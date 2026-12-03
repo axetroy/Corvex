@@ -582,6 +582,9 @@ describe("CorvexServer", () => {
       expect((await (await fetch(`${base}/api/setup/status`)).json()).configured).toBe(true);
       expect(store.getRuntimeSetting("gitlab_base_url")).toBe("https://gitlab.example.com");
       expect(store.getRuntimeSetting("gitlab_oauth_client_id")).toBe("client");
+      const oauthStart = await fetch(`${base}/auth/gitlab`, { redirect: "manual" });
+      expect(oauthStart.status).toBe(302);
+      expect(oauthStart.headers.get("set-cookie")).toContain("Secure");
     } finally {
       controller.abort();
       await running;

@@ -43,7 +43,7 @@ export function registerRoutes(app: FastifyInstance, ctx: OpsContext): void {
   registerAuthRoutes(app, {
     oauth: ctx.oauth,
     store: ctx.store,
-    secureCookie: (ctx.config.gitlab.oauthRedirectUri ?? "").startsWith("https:"),
+    secureCookie: () => (ctx.config.gitlab.oauthRedirectUri ?? "").startsWith("https:"),
   });
   registerSetupRoutes(app, { config: ctx.config, store: ctx.store, oauth: ctx.oauth });
   registerOperationsUi(app);
