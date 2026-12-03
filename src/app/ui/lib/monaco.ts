@@ -1,26 +1,21 @@
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
-import CssWorker from "monaco-editor/language/css/css.worker?worker";
-import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
-import JsonWorker from "monaco-editor/language/json/json.worker?worker";
-import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
-import * as monaco from "monaco-editor";
+// 只引入编辑器核心 API 与 Monarch 基础语言（语法高亮），不引入
+// editor.main 附带的 TS/JSON/CSS/HTML 语言服务——控制台只做只读 diff / 代码查看
+// 与 markdown 编辑，用不到补全、诊断、格式化。语言服务会各自派生庞大的 worker
+// （ts.worker 约 6.7MB），而语法高亮由 Monarch 在编辑器主线程完成，不依赖它们。
+import * as monaco from "monaco-editor/editor/editor.api.js";
+import "monaco-editor/basic-languages/monaco.contribution.js";
 import { languageIdForPath } from "./language.js";
 
 export const lightTheme = "corvex-light";
 export const darkTheme = "corvex-dark";
 
-// 内置语言特性（TS/JSON/CSS/HTML）会请求各自的 worker，不能统一用 editor worker。
+// editor.api 不含语言服务，唯一的 worker 是编辑器核心 worker（diff 计算等）。
 type MonacoEnvironmentHost = {
   MonacoEnvironment?: { getWorker: (workerId: string, label: string) => Worker };
 };
 (self as unknown as MonacoEnvironmentHost).MonacoEnvironment = {
-  getWorker: (_workerId, label) => {
-    if (label === "typescript" || label === "javascript") return new TsWorker();
-    if (label === "json") return new JsonWorker();
-    if (label === "css" || label === "scss" || label === "less") return new CssWorker();
-    if (label === "html" || label === "handlebars" || label === "razor") return new HtmlWorker();
-    return new EditorWorker();
-  },
+  getWorker: () => new EditorWorker(),
 };
 
 export function defineThemes(): void {
