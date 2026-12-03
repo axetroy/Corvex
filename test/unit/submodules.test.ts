@@ -33,6 +33,8 @@ describe("submodule URL policy", () => {
     expect(classifySubmoduleUrl("https://u:p@evil.example/a/b.git", policy.gitlabOrigin, policy)).toMatchObject({ reason: "credentials" });
     expect(classifySubmoduleUrl("ssh://git@evil.example/a/b.git", policy.gitlabOrigin, policy)).toMatchObject({ reason: "scheme" });
     expect(classifySubmoduleUrl("http://192.168.0.10:8080/%2e%2e/a.git", policy.gitlabOrigin, policy)).toMatchObject({ reason: "path" });
+    // 畸形百分号编码不能让 classify 抛错（.gitmodules 是不可信输入）。
+    expect(classifySubmoduleUrl("https://gitlab.example.com:8092/%", policy.gitlabOrigin, policy)).toMatchObject({ reason: "path" });
   });
 
   it("parses bounded .gitmodules and intersects it with gitlinks", () => {

@@ -79,7 +79,14 @@ export function parseSubmoduleHostTokens(raw: string): Map<string, string> {
 
 /** 只接受 Git 仓库路径：不允许空段、. / ..、反斜杠与控制字符。 */
 function repositoryPath(url: URL): string | undefined {
-  const raw = decodeURIComponent(url.pathname).replace(/^\/+/, "").replace(/\/+$/, "");
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(url.pathname);
+  } catch {
+    // .gitmodules 是不可信仓库内容，畸形百分号编码不应让整个轮次崩溃。
+    return undefined;
+  }
+  const raw = decoded.replace(/^\/+/, "").replace(/\/+$/, "");
   const withoutGit = raw.endsWith(".git") ? raw.slice(0, -4) : raw;
   if (!withoutGit || withoutGit.length > 1_000) return undefined;
   const segments = withoutGit.split("/");
