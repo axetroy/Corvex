@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 
 describe("skill import ref field", () => {
   it("is labeled optional with a default branch", () => {
-    const i18n = readFileSync("src/app/ui/lib/i18n.ts", "utf8");
-    expect(i18n).toContain("Branch / tag / SHA (optional, default branch)");
-    expect(i18n).toContain("分支 / 标签 / 提交（可选，留空用默认分支）");
+    // 文案已拆分到 i18n.en.ts / i18n.zh.ts，两个文件都要校验。
+    const i18nEn = readFileSync("src/app/ui/lib/i18n.en.ts", "utf8");
+    const i18nZh = readFileSync("src/app/ui/lib/i18n.zh.ts", "utf8");
+    expect(i18nEn).toContain("Branch / tag / SHA (optional, default branch)");
+    expect(i18nZh).toContain("分支 / 标签 / 提交（可选，留空用默认分支）");
     const dialog = readFileSync("src/app/ui/components/SkillImportDialog.tsx", "utf8");
     expect(dialog).toContain("value={ref}");
     expect(dialog).not.toContain("required");
