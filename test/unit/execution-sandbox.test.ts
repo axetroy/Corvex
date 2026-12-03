@@ -106,9 +106,17 @@ describe("sandbox execution backend (requires docker)", () => {
     }
   }
 
-  it("runs a command in a container when an image is provided", async () => {
-    // 集成测试需要真实容器镜像；镜像不存在时跳过（CI 仅 ubuntu 构建）。
-    if (!canRunIntegration || !(await imageAvailable(integrationImage!))) return;
+  it("runs a command in a container when an image is provided", async (ctx) => {
+    // 集成测试需要真实容器镜像；未配置或镜像不存在时显式跳过并记录原因，
+    // 避免「静默 return」让 CI 看起来跑过、实际从未执行。
+    if (!canRunIntegration) {
+      ctx.skip("CORVEX_TEST_SANDBOX_IMAGE not set or running on Windows");
+      return;
+    }
+    if (!(await imageAvailable(integrationImage!))) {
+      ctx.skip(`sandbox image ${integrationImage} is not present`);
+      return;
+    }
     backend = new SandboxExecutionBackend({ ...sandboxConfig, image: integrationImage! });
     const result = await backend.run({ ...request, timeoutMs: 30_000 });
     expect(result.backend).toBe("sandbox");
