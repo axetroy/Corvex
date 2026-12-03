@@ -3324,7 +3324,10 @@ export class AppStore {
     return this.readStatusTransitions(turnId, "conversation_turn", isConversationTurnStatus);
   }
 
-  /** 从审计日志读取某个资源的 `from->to` 状态迁移；非法记录直接抛错。 */
+  /**
+   * 从审计日志读取某个资源的 `from->to` 状态迁移。
+   * 单条记录损坏（缺 `->` 或状态非法）只跳过并告警，不让整条时间线渲染失败。
+   */
   private readStatusTransitions<S extends string>(
     resource: string,
     action: string,
@@ -3333,21 +3336,25 @@ export class AppStore {
     return this.db
       .prepare("SELECT result, created_at FROM audit_events WHERE resource=? AND action=? ORDER BY id")
       .all(resource, action)
-      .map((value) => {
+      .flatMap((value) => {
         const row = value as Record<string, unknown>;
         const result = stringColumn(row, "result");
         const separator = result.indexOf("->");
-        if (separator <= 0) throw new Error("SQLite status transition is malformed");
+        if (separator <= 0) {
+          console.warn("ignored malformed status transition", { resource, action, result });
+          return [];
+        }
         const from = result.slice(0, separator);
         const to = result.slice(separator + 2);
         if (!isStatus(from) || !isStatus(to)) {
-          throw new Error("SQLite status transition contains an invalid status");
+          console.warn("ignored status transition with invalid status", { resource, action, result });
+          return [];
         }
-        return {
+        return [{
           from,
           to,
           at: stringColumn(row, "created_at"),
-        } satisfies StatusTransition<S>;
+        } satisfies StatusTransition<S>];
       });
   }
 

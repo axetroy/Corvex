@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { AppStore } from "../../src/store.js";
 import { createTokenCipher } from "../../src/tokens.js";
@@ -1452,6 +1453,41 @@ describe("fork conversation state", () => {
     expect(local.reserveModelCost(1, 0.7)).toBe(day);
     expect(() => local.reserveModelCost(1, 0.2)).toThrow();
     local.close();
+  });
+
+  it("records actual cost above the reservation instead of capping it", async () => {
+    const local = await AppStore.open(":memory:");
+    const day = local.reserveModelCost(10, 0.4);
+    local.settleModelCost(day, 0.4, 0.9);
+    // 已用 0.9、预留已释放；再预留 9.0 可行，0.2 会越过 10 的上限。
+    expect(local.reserveModelCost(10, 9.0)).toBe(day);
+    expect(() => local.reserveModelCost(10, 0.2)).toThrow();
+    local.close();
+  });
+
+  it("skips malformed audit transitions instead of breaking the timeline", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "corvex-store-"));
+    const dbPath = join(dir, "corvex.db");
+    const local = await AppStore.open(dbPath);
+    try {
+      const created = local.createConversation({
+        projectId: 7, projectName: "g/p", targetBranch: "main",
+        headSha: "a".repeat(40), actorId: 0, request: "first",
+      });
+      // 先产生一条正常迁移（queued->running），再塞一条损坏记录。
+      expect(local.claimConversationTurn(created.turnId)).toBeDefined();
+      const raw = new DatabaseSync(dbPath);
+      raw.prepare("INSERT INTO audit_events(actor_id,action,resource,result,created_at) VALUES (?,?,?,?,?)")
+        .run(0, "conversation_turn", created.turnId, "garbage", new Date().toISOString());
+      raw.close();
+      const turn = local.getConversationTurn(created.conversationId, created.turnId);
+      expect(turn).toBeDefined();
+      // 正常迁移仍然可读，坏行被跳过而不是抛错。
+      expect(turn?.timeline.some((transition) => transition.to === "running")).toBe(true);
+    } finally {
+      local.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("invalidates ACP state when the model or window changes and on fork", async () => {
