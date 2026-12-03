@@ -8,5 +8,5 @@ overrides:
   undici: 8.12.4
   cross-spawn: ^7.1.1
   vitepress>vite: ^6.4.4
-  minimatch: 11.0.7
+  minimatch: 11.0.10
   ws: 8.23.0
