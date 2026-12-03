@@ -116,9 +116,9 @@ There are two Compose files in the repository, and it matters which one you use:
 | File | Use it when | What it is |
 |---|---|---|
 | `compose.yaml` (repo root) | You are **inside a source checkout** and want the short commands | A thin entry that `include`s `deploy/compose.yaml`; lets plain `docker compose` work from the repo root |
-| `deploy/compose.yaml` | You want the full service definition explicitly | The single source of truth: image, port, volume, hardening, healthcheck, resource limits |
+| `deploy/compose.yaml` | You want the full service definition explicitly | The single source of truth: Corvex and nginx services, volumes, hardening, healthcheck, resource limits |
 
-Both describe the same single `corvex` service using `ghcr.io/axetroy/corvex` by default. From a checkout root:
+Both start Corvex and an nginx reverse proxy. The Corvex service is only reachable inside the Compose network; nginx exposes ports 80 and 443. From a checkout root:
 
 ```sh
 docker compose pull      # uses the published image
@@ -126,6 +126,22 @@ docker compose up -d
 ```
 
 Add `--build` to `docker compose up` to build from local source instead of pulling. To pin a release, set `CORVEX_IMAGE_TAG=1.2.3` in `.env`.
+
+#### HTTPS certificates
+
+The nginx service expects a certificate and private key at `deploy/certs/fullchain.pem` and `deploy/certs/privkey.pem`. Create the directory and put your certificate files there before starting Compose:
+
+```sh
+mkdir -p deploy/certs
+# Copy your certificate chain to deploy/certs/fullchain.pem
+# Copy its matching private key to deploy/certs/privkey.pem
+```
+
+In `deploy/nginx.conf`, replace `server_name _;` with your domain so nginx serves the intended host. The certificate must be valid for that domain. HTTP on port 80 redirects to HTTPS; port 8080 is not published to the host. Configure certificate issuance and renewal with your certificate provider, then reload nginx after renewing the files:
+
+```sh
+docker compose exec nginx nginx -s reload
+```
 
 **If you only have the image and no checkout**, write your own `compose.yaml` — this self-contained file is all you need:
 

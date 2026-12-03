@@ -116,9 +116,9 @@ docker run -d \
 | 文件 | 何时使用 | 它是什么 |
 |---|---|---|
 | `compose.yaml`（仓库根目录） | 你在**源码检出目录内**，想用短命令 | 一个精简入口，`include` 了 `deploy/compose.yaml`，让根目录下直接用 `docker compose` |
-| `deploy/compose.yaml` | 想显式使用完整的服务定义 | 唯一的服务定义来源：镜像、端口、卷、加固、健康检查、资源限制 |
+| `deploy/compose.yaml` | 想显式使用完整的服务定义 | 唯一的服务定义来源：Corvex 与 nginx 服务、卷、加固、健康检查、资源限制 |
 
-两者描述的是同一个 `corvex` 服务，默认都使用 `ghcr.io/axetroy/corvex`。在检出根目录：
+两者都会启动 Corvex 与 nginx 反向代理。Corvex 仅能通过 Compose 内网访问；nginx 对外开放 80 和 443 端口。在检出根目录：
 
 ```sh
 docker compose pull      # 使用已发布镜像
@@ -126,6 +126,22 @@ docker compose up -d
 ```
 
 在 `docker compose up` 加 `--build` 可改为从本地源码构建而非拉取。要固定到某个发布版本，在 `.env` 中设置 `CORVEX_IMAGE_TAG=1.2.3`。
+
+#### HTTPS 证书
+
+nginx 需要 `deploy/certs/fullchain.pem` 证书链和 `deploy/certs/privkey.pem` 对应的私钥。启动 Compose 前创建目录并放入证书文件：
+
+```sh
+mkdir -p deploy/certs
+# 将证书链复制到 deploy/certs/fullchain.pem
+# 将匹配的私钥复制到 deploy/certs/privkey.pem
+```
+
+在 `deploy/nginx.conf` 中将 `server_name _;` 改为你的域名，证书必须对应该域名。80 端口的 HTTP 请求会重定向到 HTTPS；宿主机不会暴露 8080 端口。请通过证书提供方申请并续期证书；证书文件更新后重载 nginx：
+
+```sh
+docker compose exec nginx nginx -s reload
+```
 
 **如果你只有镜像、没有源码检出**，自己写一个 `compose.yaml` 即可 —— 下面这份自包含文件就是全部所需：
 

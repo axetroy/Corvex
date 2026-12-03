@@ -1,4 +1,5 @@
 /.env
+/deploy/certs/
 /data/
 /dist/
 /coverage/
