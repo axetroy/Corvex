@@ -98,4 +98,4 @@ Vitest 限定 `test/**`，避免扫描 `data/` 下的第三方文件；单测放
 
 frontmatter 的包名必须精确为 `"@axetroy/corvex"`，版本值只能是 `patch` / `minor` / `major`；`---` 后空一行再写说明。文件名随意但需唯一、用小写连字符。写入后把该文件随相关改动一起 stage/commit。
 
-**发布链路**：合并到 `main`（直接 push 或合并 PR 均可，工作流监听 `push`）后，`Release` 工作流检测到变更集会开/更新「Version Packages」PR（bump 版本 + 写 `CHANGELOG.md` + 删除变更集）；合并该 PR 触发 `changeset publish` 发布到 npm 并打 `v*` tag，tag 再触发 GHCR 镜像与 GitHub release。发布走 npm 可信发布（OIDC），不使用 `NPM_TOKEN`：工作流需 `id-token: write` 且 CI 里 npm ≥ 11.5.1，并在 npmjs.com 为该包配置可信发布者（owner `axetroy`、repo `Corvex`、workflow 文件名 `release.yml`）。容器镜像与 GitHub release 仍由 `v*` tag 触发。
+**发布链路**：合并到 `main`（直接 push 或合并 PR 均可，工作流监听 `push`）后，`Release` 工作流检测到变更集会开/更新「Version Packages」PR（bump 版本 + 写 `CHANGELOG.md` + 删除变更集）；合并该 PR 触发 `changeset publish` 发布到 npm，工作流检测「npm 上已有该版本但远端没有对应 tag」后推送 `v*` tag，并在同一次运行中构建 GHCR 镜像与创建 GitHub release（GITHUB_TOKEN 推送的 tag 不会再次触发工作流，不能依赖 tag 触发）。发布走 npm 可信发布（OIDC），不使用 `NPM_TOKEN`：工作流需 `id-token: write` 且 CI 里 npm ≥ 11.5.1，并在 npmjs.com 为该包配置可信发布者（owner `axetroy`、repo `Corvex`、workflow 文件名 `release.yml`）；手动推送的 `v*` tag 仍会触发镜像与 release 流程。
