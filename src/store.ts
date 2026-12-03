@@ -1341,14 +1341,17 @@ export class AppStore {
     return day;
   }
 
-  /** 结算费用预留；失败时按预留量计入，避免漏算。 */
+  /**
+   * 结算费用预留：释放全部预留，并把**实际**费用计入已用。
+   * 实际费用可能高于预留（输出超预算），此前用 Math.min 会丢弃超出部分、低报成本；
+   * 请求失败时调用方会传入 actual=reserved，仍按预留量计入。
+   */
   settleModelCost(day: string, reserved: number, actual: number): void {
     if (!day || reserved <= 0 || actual < 0) return;
-    const settled = Math.min(actual, reserved);
     this.transaction(() => {
       this.db.prepare(
         "UPDATE model_cost_usage SET used_usd = used_usd + ?, reserved_usd = MAX(0, reserved_usd - ?) WHERE day=?",
-      ).run(settled, reserved, day);
+      ).run(actual, reserved, day);
     });
   }
 
