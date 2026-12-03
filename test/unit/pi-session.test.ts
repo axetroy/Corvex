@@ -58,7 +58,7 @@ describe("PiAgent conversation session persistence", () => {
       storage: { root: directory, database: join(directory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en", baseUrl: `http://127.0.0.1:${address.port}/v1`, model: "test-model",
-        apiKey: "k", requestTimeout: 5_000, sessionTimeout: 10_000, maxOutputTokens: 256,
+        requestTimeout: 5_000, sessionTimeout: 10_000, maxOutputTokens: 256,
         dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [], webSearchEnabled: false,
         webSearchMaxQueries: 5, skillPaths: [], contextWindow: 32_768, maxInputTokens: 0,
         historyTokenBudget: 8_000, turnToolResultBytes: 64 << 10, compactionReserveTokens: 0,
