@@ -130,10 +130,12 @@ export class DetachedJobStore {
     }
     // 本进程跟踪的子进程刚退出时，close 处理器可能还在写 exitCode；
     // 等它写完再读，避免把真实退出码误判成 null。进程重启后没有 settled，直接按 PID 推断。
-    if (meta.status === "running" && !this.isAlive(meta) && this.children.has(jobId)) {
+    // 注意：必须用 settled 而不是 children 判断，因为 close 一进来就先删了 children，
+    // 此时 persist 还没写完，用 children 判断会跳过等待、复现 exitCode=null。
+    if (meta.status === "running" && !this.isAlive(meta) && this.settled.has(jobId)) {
       await Promise.race([
         this.settled.get(jobId),
-        new Promise<void>((resolve) => setTimeout(resolve, 500)),
+        new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
       ]);
       try {
         meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;

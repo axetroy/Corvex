@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { formatTimeout, isTimeoutError, timeoutAfter, TimeoutError } from "../../src/agent/timeout.js";
 
 describe("timeout helpers", () => {
@@ -23,17 +23,20 @@ describe("timeout helpers", () => {
     handle.dispose();
   });
 
-  it("refreshes the deadline so ongoing activity does not time out", async () => {
-    const handle = timeoutAfter(40, "session");
+  it("refreshes the deadline so ongoing activity does not time out", () => {
+    // 用假定时器避免依赖真实时钟：CI 卡顿不应影响「刷新后未超时」的判定。
+    vi.useFakeTimers();
     try {
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      const handle = timeoutAfter(40, "session");
+      vi.advanceTimersByTime(25);
       handle.refresh();
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      vi.advanceTimersByTime(25);
       expect(handle.signal.aborted).toBe(false);
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      vi.advanceTimersByTime(25);
       expect(handle.signal.aborted).toBe(true);
-    } finally {
       handle.dispose();
+    } finally {
+      vi.useRealTimers();
     }
   });
 
