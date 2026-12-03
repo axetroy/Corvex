@@ -61,6 +61,10 @@ The Server logs OAuth sign-ins, conversation creation, turn start and completion
 | The Server cannot clone a project | Check GitLab network access, the signed-in user's token permissions, project visibility, and that the Server host has Git installed. |
 | `readyz` returns `503` | Check the database path, persistent volume mount, and filesystem permissions. |
 
+## Conversation turns
+
+Conversations and their turns are managed from the console and `/api/ops/conversations`; there is no event CLI command. A running or queued turn can be stopped with **Stop** in the chat input or by calling the cancel endpoint; afterwards its final status is visible under **Tool calls** and **Trace**. Right-click a conversation in the list to archive, unarchive or delete it; deletion also removes the worktree and conversation ref and is rejected while a turn is running. After a crash, restarting resets leftover in-flight turns to queued and replays them, reusing the saved conversation entry and retained worktree; if the owning user's token is unavailable the turn stays queued until the next attempt. Webhook-driven event management commands are deferred, see [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md).
+
 ## Git storage cleanup
 
 Preview old workspaces and project mirrors before removing them:

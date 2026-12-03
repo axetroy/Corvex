@@ -68,3 +68,7 @@ SQLite 使用 WAL 模式、单一打开连接和 5 秒忙碌超时；数据库�
 - 每轮固定分支头 SHA，并在准备工作区和 GitLab 写入前复核；快照过期以 `stale` 结束，而不是部分写入。
 - 不运行不可信仓库代码，没有测试执行器，也不会自动把改动应用到 GitLab 分支；push 仅写会话 ref。
 - HTTP 服务只提供认证、运维台、健康检查与指标接口，没有 Webhook 接收端点；Webhook 驱动的事件目前是延期特性，见 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md)。
+
+## 延期功能
+
+GitLab Webhook 驱动的任务事件（`review`、`chat`、`explain`、`fix`、`implement`）、其命令层、事件状态机、事件管理页面与事件指标已被完整移除，并记录为 [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md) 中的延期工作。它们不属于当前运行时、配置或 [HTTP API](./http-api.md)。
