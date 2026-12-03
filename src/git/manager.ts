@@ -108,6 +108,8 @@ export interface GitWorkspaceStatus {
 export interface GitStorageCleanupPlan {
   workspaces: string[];
   mirrors: string[];
+  /** 可回收的执行缓存目录（storage.root/exec-cache/<projectId>）。 */
+  execCaches: string[];
   applied: boolean;
 }
 
@@ -516,6 +518,28 @@ export class GitManager {
       if (info.isDirectory() && info.mtimeMs < olderThan.valueOf()) mirrors.push(mirrorPath);
     }
 
+    // 执行缓存（包管理器缓存）不属于 Git 数据，但同样会无限增长；按保留期回收
+    // 未被保护的项目缓存。缓存删除是安全的，下次命令会重新下载。
+    const execCaches: string[] = [];
+    const execCacheRoot = join(this.root, "exec-cache");
+    const execCacheInfo = await lstat(execCacheRoot).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (execCacheInfo?.isDirectory() && !execCacheInfo.isSymbolicLink()) {
+      for (const name of await readdir(execCacheRoot)) {
+        if (!/^[1-9]\d*$/.test(name)) continue;
+        const projectId = Number(name);
+        if (!Number.isSafeInteger(projectId) || protectedProjectIds.has(projectId)) continue;
+        const cachePath = join(execCacheRoot, name);
+        const info = await lstat(cachePath);
+        if (info.isSymbolicLink()) {
+          throw new Error(`managed exec cache "${cachePath}" must not be a symbolic link`);
+        }
+        if (info.isDirectory() && info.mtimeMs < olderThan.valueOf()) execCaches.push(cachePath);
+      }
+    }
+
     if (apply) {
       for (const workspacePath of workspaces) {
         const projectId = Number(basename(dirname(workspacePath)));
@@ -540,6 +564,14 @@ export class GitManager {
         }
         await rm(mirror, { recursive: true });
       }
+      for (const cachePath of execCaches) {
+        const info = await lstat(cachePath).catch((error: unknown) => {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+          throw error;
+        });
+        if (!info || !info.isDirectory() || info.isSymbolicLink()) continue;
+        await rm(cachePath, { recursive: true });
+      }
       // 删除空项目目录：本轮刚移除 worktree 的目录现在也可能为空，重新扫描一遍。
       // 同样必须持有项目锁，避免误删正在准备 worktree 的空目录（见 pruneEmptyWorkspaceDirs 注释）。
       for (const projectName of await readdir(this.workspaceRoot)) {
@@ -557,7 +589,7 @@ export class GitManager {
         });
       }
     }
-    return { workspaces: [...workspaces, ...emptyProjectDirs], mirrors, applied: apply };
+    return { workspaces: [...workspaces, ...emptyProjectDirs], mirrors, execCaches, applied: apply };
   }
 
   /**

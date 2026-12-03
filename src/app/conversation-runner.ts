@@ -221,6 +221,16 @@ export class ConversationRunner {
         context.errors.push(errorMessage(error));
       }
     });
+    // 后台命令 job 文件随会话删除一起回收；「放弃改动」保留，避免丢失未读结果。
+    this.hooks.conversationDelete.tapPromise({ name: "exec-jobs", stage: 360 }, async (context) => {
+      if (context.reason === "changes") return;
+      try {
+        const jobs = new DetachedJobStore(join(this.config.storage.root, "exec-jobs"));
+        await jobs.removeConversationJobs(context.conversationId);
+      } catch (error) {
+        context.errors.push(errorMessage(error));
+      }
+    });
   }
 
   /** 运维台修改 GitLab 地址后同步更新镜像来源校验；认证始终使用当前用户 token。 */
@@ -401,12 +411,20 @@ export class ConversationRunner {
 
   /** 从控制台触发一次 Git 存储清理（可先 dry-run）。 */
   async cleanupStorage(olderThanDays: number, apply: boolean) {
-    return this.repo.cleanupStorage(
+    const cutoff = new Date(Date.now() - olderThanDays * 86_400_000);
+    const plan = await this.repo.cleanupStorage(
       this.store.pendingProjectIds(),
-      new Date(Date.now() - olderThanDays * 86_400_000),
+      cutoff,
       apply,
       this.store.activeConversationIds(),
     );
+    // 后台命令 job 文件不在 Git 存储里，单独按保留期回收，避免无限堆积。
+    let execJobsRemoved = 0;
+    if (apply) {
+      const jobs = new DetachedJobStore(join(this.config.storage.root, "exec-jobs"));
+      execJobsRemoved = await jobs.cleanupOlderThan(cutoff.getTime());
+    }
+    return { ...plan, execJobsRemoved };
   }
 
   /** 启动时清理上次进程遗留的对话 worktree；待恢复的会话保留目录与会话 ref。 */
@@ -1296,12 +1314,17 @@ export class ConversationRunner {
     }
   }
 
-  /** 收集已结束的后台命令结果并标记已通知；重启后也能从磁盘补收。 */
-  private async collectBackgroundResults(): Promise<BackgroundResult[]> {
+  /**
+   * 收集已结束的后台命令结果并标记已通知；重启后也能从磁盘补收。
+   * 只收集属于当前会话的 job，避免把其它会话的后台输出注入本轮上下文。
+   */
+  private async collectBackgroundResults(conversationId?: string): Promise<BackgroundResult[]> {
     const jobs = new DetachedJobStore(join(this.config.storage.root, "exec-jobs"));
-    const snapshots = await jobs.listUnnotified();
+    const snapshots = (await jobs.listUnnotified())
+      .filter((item) => (conversationId ? item.conversationId === conversationId : true));
     const results: BackgroundResult[] = snapshots.map((item) => ({
       jobId: item.jobId,
+      ...(item.conversationId ? { conversationId: item.conversationId } : {}),
       command: item.command,
       status: item.status,
       exitCode: item.exitCode,
@@ -2039,7 +2062,7 @@ export class ConversationRunner {
     const stepContext = { turnId: turn.turnId, attempt: turn.attempt };
     try {
       // 上一轮启动的后台命令若已结束，作为不可信结果注入本轮上下文。
-      const backgroundResults = await this.collectBackgroundResults();
+      const backgroundResults = await this.collectBackgroundResults(turn.conversationId);
       const branch = await traceExecutionStep(
         this.store,
         stepContext,

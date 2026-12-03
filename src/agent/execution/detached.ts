@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { open, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { open, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../../errors.js";
 
@@ -16,6 +16,8 @@ export type DetachedJobStatus = "running" | "completed" | "stopped";
 
 interface DetachedJobMeta {
   jobId: string;
+  /** 归属会话；用于按会话清理与避免把结果注入其它会话。旧文件可能缺失。 */
+  conversationId?: string;
   command: string;
   cwd: string;
   pid: number | undefined;
@@ -30,6 +32,7 @@ interface DetachedJobMeta {
 
 export interface DetachedJobSnapshot {
   jobId: string;
+  conversationId?: string;
   command: string;
   status: DetachedJobStatus;
   exitCode: number | null;
@@ -71,7 +74,9 @@ export class DetachedJobStore {
   }
 
   /** 启动一条脱离进程；stdout 与 stderr 合并写入输出文件，保留有界字节。 */
-  async start(command: string, cwd: string, maxOutputBytes: number): Promise<DetachedJobSnapshot> {
+  async start(
+    command: string, cwd: string, maxOutputBytes: number, conversationId?: string,
+  ): Promise<DetachedJobSnapshot> {
     await mkdir(this.root, { recursive: true, mode: 0o750 });
     const jobId = randomUUID();
     const file = await open(this.outputPath(jobId), "w", 0o600);
@@ -85,6 +90,7 @@ export class DetachedJobStore {
     file.close();
     const meta: DetachedJobMeta = {
       jobId,
+      ...(conversationId ? { conversationId } : {}),
       command,
       cwd,
       pid: child.pid,
@@ -173,7 +179,12 @@ export class DetachedJobStore {
     return found;
   }
 
-  /** 标记结果已通知，防止重启后重复注入。 */
+  /**
+   * 标记结果已通知，并删除该 job 的元数据与输出文件。
+   *
+   * 结果在调用方已读入内存并会写入本轮轨迹，磁盘文件不再需要；不删除会导致
+   * `listUnnotified` 每次全量读盘、文件无限堆积。删除失败不影响主流程。
+   */
   async markNotified(jobId: string): Promise<void> {
     let meta: DetachedJobMeta;
     try {
@@ -182,7 +193,57 @@ export class DetachedJobStore {
       return;
     }
     meta.notified = true;
-    await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
+    try {
+      await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
+    } catch {
+      // 写回失败时仍尝试删除，避免文件残留。
+    }
+    await this.removeFiles(jobId);
+  }
+
+  /** 删除某个 job 的元数据与输出文件（best-effort）。 */
+  private async removeFiles(jobId: string): Promise<void> {
+    await Promise.all([
+      rm(this.metaPath(jobId), { force: true }).catch(() => undefined),
+      rm(this.outputPath(jobId), { force: true }).catch(() => undefined),
+    ]);
+  }
+
+  /** 删除某个会话的全部 job 文件；用于会话删除时回收 exec-jobs。 */
+  async removeConversationJobs(conversationId: string): Promise<number> {
+    return this.removeMatching((meta) => meta.conversationId === conversationId);
+  }
+
+  /** 删除早于 cutoff 的 job 文件（无论是否已通知）；用于保留期清理。 */
+  async cleanupOlderThan(cutoffMs: number): Promise<number> {
+    return this.removeMatching((meta) => {
+      const started = Date.parse(meta.startedAt);
+      return Number.isFinite(started) && started < cutoffMs;
+    });
+  }
+
+  private async removeMatching(predicate: (meta: DetachedJobMeta) => boolean): Promise<number> {
+    let names: string[];
+    try {
+      names = await readdir(this.root);
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const jobId = name.slice(0, -5);
+      let meta: DetachedJobMeta;
+      try {
+        meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
+      } catch {
+        continue;
+      }
+      if (!predicate(meta)) continue;
+      await this.removeFiles(jobId);
+      removed += 1;
+    }
+    return removed;
   }
 
   /** 停止后台命令；非 Windows 用负 PID 杀掉整个进程组。 */
@@ -239,6 +300,7 @@ export class DetachedJobStore {
     }
     return {
       jobId,
+      ...(meta.conversationId ? { conversationId: meta.conversationId } : {}),
       command: meta.command,
       status: meta.status,
       exitCode: meta.exitCode,

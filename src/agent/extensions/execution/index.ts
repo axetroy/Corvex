@@ -83,6 +83,8 @@ const commandPreviewChars = 240;
 export interface RunCommandToolOptions {
   backend: ExecutionBackend;
   cwd: string;
+  /** 归属会话；后台任务据此隔离，避免结果注入其它会话。 */
+  conversationId?: string;
   /** 项目镜像裸库路径；沙箱只读挂载以便 linked worktree 的 gitdir 可解析。 */
   mirrorPath?: string;
   /** 专用持久缓存目录；沙箱挂到 /corvex-cache。 */
@@ -292,6 +294,7 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
             params.command,
             options.cwd,
             Math.min(params.maxOutputBytes ?? options.maxOutputBytes, options.maxOutputBytes),
+            options.conversationId,
           );
           try {
             options.onExecDelta?.({
@@ -347,6 +350,8 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
         if (!job) {
           return { content: [{ type: "text" as const, text: `job ${params.jobId} disappeared` }], details: {} };
         }
+        // 已结束：标记通知并清理文件，避免下一轮再次自动注入同一结果。
+        if (job.status !== "running") await options.detached.markNotified(params.jobId);
         const text = job.status === "running"
           ? `${formatDetachedJob(job)}\nstill running; call wait_exec again later.`
           : formatDetachedJob(job);

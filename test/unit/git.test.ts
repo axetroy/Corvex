@@ -1,6 +1,6 @@
 import { promisify } from "node:util";
 import { execFile as execFileCallback, execFileSync } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1437,3 +1437,32 @@ describe("Git workflows", () => {
 
 });
 
+
+describe("storage cleanup exec-cache", () => {
+  it("removes old unprotected exec-cache dirs and keeps fresh/protected ones", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "corvex-exec-cache-"));
+    const root = join(directory, "corvex");
+    try {
+      const manager = new GitManager(root, "https://gitlab.example.com");
+      const oldCache = join(root, "exec-cache", "7");
+      const freshCache = join(root, "exec-cache", "8");
+      const protectedCache = join(root, "exec-cache", "9");
+      await mkdir(oldCache, { recursive: true });
+      await mkdir(freshCache, { recursive: true });
+      await mkdir(protectedCache, { recursive: true });
+      const old = new Date(Date.now() - 10 * 86_400_000);
+      await utimes(oldCache, old, old);
+
+      const plan = await manager.cleanupStorage(
+        new Set([9]), new Date(Date.now() - 5 * 86_400_000), true, new Set(),
+      );
+
+      expect(plan.execCaches).toContain(oldCache);
+      await expect(lstat(oldCache)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await lstat(freshCache)).isDirectory()).toBe(true);
+      expect((await lstat(protectedCache)).isDirectory()).toBe(true);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

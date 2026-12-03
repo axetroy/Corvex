@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -87,5 +88,42 @@ describe("detached execution", () => {
     await store.markNotified(job.jobId);
     const second = await store.listUnnotified();
     expect(second.some((item) => item.jobId === job.jobId)).toBe(false);
+  });
+
+  it("deletes job files after markNotified so they do not accumulate", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    const job = await store.start(`node -e "process.stdout.write('done')"`, root, 1_024, "conv-1");
+    expect(job.conversationId).toBe("conv-1");
+    await waitForJob(store, job.jobId);
+    await store.markNotified(job.jobId);
+    expect(await store.poll(job.jobId)).toBeUndefined();
+  });
+
+  it("removes only the given conversation's jobs", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    const a = await store.start(`node -e "process.stdout.write('a')"`, root, 1_024, "conv-a");
+    const b = await store.start(`node -e "process.stdout.write('b')"`, root, 1_024, "conv-b");
+    await waitForJob(store, a.jobId);
+    await waitForJob(store, b.jobId);
+    expect(await store.removeConversationJobs("conv-a")).toBe(1);
+    expect(await store.poll(a.jobId)).toBeUndefined();
+    expect(await store.poll(b.jobId)).toBeDefined();
+  });
+
+  it("cleans up jobs older than the cutoff", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    await mkdir(join(root, "jobs"), { recursive: true });
+    const oldId = randomUUID();
+    await writeFile(join(root, "jobs", `${oldId}.json`), JSON.stringify({
+      jobId: oldId, command: "old", cwd: root, pid: undefined,
+      startedAt: "2000-01-01T00:00:00.000Z", maxOutputBytes: 1_024,
+      status: "completed", exitCode: 0,
+    }));
+    await writeFile(join(root, "jobs", `${oldId}.out`), "old");
+    expect(await store.cleanupOlderThan(Date.now())).toBe(1);
+    expect(await store.poll(oldId)).toBeUndefined();
   });
 });

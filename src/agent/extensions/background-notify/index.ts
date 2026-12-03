@@ -9,6 +9,8 @@ import { redactSensitiveText } from "../../../redact.js";
 
 export interface BackgroundResult {
   jobId: string;
+  /** 归属会话；用于避免把结果注入其它会话。 */
+  conversationId?: string;
   command: string;
   status: string;
   exitCode: number | null;

@@ -51,6 +51,8 @@ export function registerStorageRoutes(app: FastifyInstance, ctx: OpsContext): vo
         applied: plan.applied,
         workspaces: plan.workspaces.length,
         mirrors: plan.mirrors.length,
+        execCaches: plan.execCaches.length,
+        execJobs: plan.execJobsRemoved,
       });
     } catch (cause) {
       ctx.store.recordStorageCleanup({

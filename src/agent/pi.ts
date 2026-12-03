@@ -819,6 +819,7 @@ export class PiAgent {
       ? {
           backend: executionBackend,
           cwd: repositoryRoot,
+          ...(request.conversationId ? { conversationId: request.conversationId } : {}),
           mirrorPath,
           cachePath: cacheDir,
           tmpPath: tmpDir,
