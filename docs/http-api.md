@@ -11,7 +11,7 @@ Each endpoint below is one line. Expand it to see the request **input** and resp
 - Settings, model providers, storage maintenance and user/feedback administration are administrator-only.
 - Unauthenticated API calls return `401` JSON, never a redirect. The console turns that into a client-side redirect to login or setup.
 - `/ops` responds only to `GET` and `HEAD` and carries a strict Content Security Policy with `X-Robots-Tag: noindex`.
-- Do not expose `/metrics` publicly unless monitoring requires it; restrict it at the network or proxy layer. Webhook and event endpoints are deferred; see [ROADMAP.zh_CN.md](https://github.com/ranxianglei/Corvex/blob/main/ROADMAP.zh_CN.md).
+- Do not expose `/metrics` publicly unless monitoring requires it; restrict it at the network or proxy layer. Webhook and event endpoints are deferred; see [ROADMAP.zh_CN.md](https://github.com/axetroy/Corvex/blob/main/ROADMAP.zh_CN.md).
 
 ## Health and probes
 
