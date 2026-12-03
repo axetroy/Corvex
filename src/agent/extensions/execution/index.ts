@@ -140,6 +140,22 @@ async function directoryBytes(path: string): Promise<number> {
 }
 
 /**
+ * 目录大小的短期缓存：避免每条命令前都递归遍历整棵 tmp 树（文件多时 O(N) 延迟）。
+ * 上限检查是 best-effort，允许短时滞后；清空后会把缓存重置为 0。
+ */
+const tmpSizeCache = new Map<string, { bytes: number; at: number }>();
+const tmpSizeCacheTtlMs = 10_000;
+
+async function directoryBytesCached(path: string): Promise<number> {
+  const cached = tmpSizeCache.get(path);
+  const now = Date.now();
+  if (cached && now - cached.at < tmpSizeCacheTtlMs) return cached.bytes;
+  const bytes = await directoryBytes(path);
+  tmpSizeCache.set(path, { bytes, at: now });
+  return bytes;
+}
+
+/**
  * 会话级临时目录没有 tmpfs 的硬性上限，执行前检查大小，超限则清空并给出提示。
  * 返回给模型的提示文本（为空表示无需提示）。
  */
@@ -148,9 +164,10 @@ async function guardSessionTmp(options: RunCommandToolOptions): Promise<string> 
   const limit = options.tmpMaxBytes;
   if (!path || !limit || limit <= 0) return "";
   await mkdir(path, { recursive: true, mode: 0o750 }).catch(() => undefined);
-  if (await directoryBytes(path) <= limit) return "";
+  if (await directoryBytesCached(path) <= limit) return "";
   await rm(path, { recursive: true, force: true }).catch(() => undefined);
   await mkdir(path, { recursive: true, mode: 0o750 }).catch(() => undefined);
+  tmpSizeCache.set(path, { bytes: 0, at: Date.now() });
   return `notice: session temporary directory exceeded the size limit and was cleared; files written to /tmp in earlier commands are gone. Store cross-command data in /workspace or /corvex-cache instead.`;
 }
 
