@@ -73,7 +73,7 @@ Corvex 把**所有**持久化状态都放在同一个存储根目录下，因此
 
 把 `CORVEX_STORAGE_ROOT` 指向该挂载点，并通过 `CORVEX_DATABASE` 让数据库留在其中（默认 `/data/corvex/state/corvex.db`）。只有当把 `CORVEX_DATABASE` 设到存储根目录**之外**的路径时，才需要为它额外挂载。
 
-默认部署不挂载容器运行时 socket。只有启用执行 **sandbox** 后端时，Server 才还需要访问该 socket（例如 `/var/run/docker.sock`）；参见 [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md)。对 Docker 部署，存储根目录还必须在宿主与容器内使用同一绝对路径挂载，见下文[执行沙箱](#执行沙箱-在容器中运行-run-command)。
+默认部署不挂载容器运行时 socket。只有启用执行 **sandbox** 后端时，Server 才还需要访问该 socket（例如 `/var/run/docker.sock`）；参见 [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md)。对 Docker 部署，Corvex 会通过挂载表把容器内路径翻译成宿主路径，命名卷与不同宿主路径的 bind mount 都可用，见下文[执行沙箱](#执行沙箱-在容器中运行-run-command)。
 
 ### docker run（命名卷）
 
@@ -212,7 +212,7 @@ docker tag ghcr.io/axetroy/corvex-exec:latest corvex-exec:latest
 
 sandbox 后端通过 socket 与容器运行时通信，并在**宿主**守护进程上 spawn 兄弟容器。Corvex Docker 镜像已内置 `docker` CLI（通过 `apk add docker-cli` 安装），无需额外安装客户端。对 Corvex 的 Docker 部署，这意味着两点：
 
-1. **在宿主与 Corvex 容器内用同一绝对路径 bind mount 存储根目录。** 兄弟沙箱容器按 Corvex 看到的路径 bind mount 会话 worktree（以及镜像/缓存/临时目录，都在存储根下）。若使用命名卷，该路径在宿主上不存在，沙箱就无法挂载 worktree。请使用路径一致的宿主 bind mount，例如 `/data/corvex:/data/corvex`。
+1. **存储根目录可以是命名卷，也可以是任意宿主路径的 bind mount。** Corvex 读取 `/proc/self/mountinfo`，把传给 `docker run --mount source=...` 的容器内路径翻译成对应的宿主路径，因此即使宿主路径不是 `/data/corvex`，兄弟沙箱容器也能 bind mount 会话 worktree（以及镜像/缓存/临时目录，都在存储根下）。没有匹配的挂载项时路径原样使用（npm / 源码部署中 Corvex 直接跑在宿主上）。
 2. **把 Docker socket 挂载进 Corvex，并在宿主守护进程上构建一次沙箱镜像：**
 
    ```sh

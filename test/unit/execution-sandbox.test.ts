@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExecutionConfig } from "../../src/config/config.js";
-import { buildContainerArgs, SandboxExecutionBackend } from "../../src/agent/execution/sandbox.js";
+import {
+  buildContainerArgs, parseContainerMounts, resolveHostPath, SandboxExecutionBackend,
+} from "../../src/agent/execution/sandbox.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -89,6 +91,36 @@ describe("sandbox container args", () => {
     // 未指定镜像时不应额外挂载，避免暴露无关宿主路径。
     const without = buildContainerArgs(sandboxConfig, request, "c");
     expect(without.some((arg) => arg.includes(`${mirrorPath}`))).toBe(false);
+  });
+});
+
+describe("sandbox host path mapping", () => {
+  const mounts = parseContainerMounts([
+    "36 35 98:0 /mnt/host-data /data/corvex rw,noatime - ext4 /dev/sda1 rw",
+    "37 35 98:0 / / rw,relatime - ext4 /dev/sda1 rw",
+    "38 35 0:45 /var/lib/docker/volumes/myvol/_data /data/corvex/state rw - ext4 /dev/sda1 rw",
+  ].join("\n"));
+
+  it("maps a container path to the host bind source", () => {
+    expect(resolveHostPath("/data/corvex/exec-tmp/abc", mounts)).toBe("/mnt/host-data/exec-tmp/abc");
+  });
+
+  it("prefers the longest matching mount point", () => {
+    expect(resolveHostPath("/data/corvex/state/corvex.db", mounts))
+      .toBe("/var/lib/docker/volumes/myvol/_data/corvex.db");
+  });
+
+  it("leaves unmatched paths unchanged", () => {
+    expect(resolveHostPath("/usr/local/bin", mounts)).toBe("/usr/local/bin");
+  });
+
+  it("does not match a sibling directory sharing the prefix", () => {
+    expect(resolveHostPath("/data/corvex-other/file", mounts)).toBe("/data/corvex-other/file");
+  });
+
+  it("decodes octal-escaped paths from mountinfo", () => {
+    const escaped = parseContainerMounts("1 2 0:1 /host\\040dir /data\\040dir rw - ext4 /dev/sda1 rw");
+    expect(resolveHostPath("/data dir/file.txt", escaped)).toBe("/host dir/file.txt");
   });
 });
 

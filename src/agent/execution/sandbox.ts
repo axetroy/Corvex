@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { posix } from "node:path";
 import type { ExecutionConfig } from "../../config/config.js";
 import { errorMessage } from "../../errors.js";
 import { formatTimeout } from "../timeout.js";
@@ -18,6 +20,10 @@ import type { ExecChunkCallback, ExecutionBackend, ExecutionRequest, ExecutionRe
  * 注意：`--mount type=bind` 让容器只能看到 worktree 这一个宿主目录；`df` 等命令在
  * 该挂载点上显示的是底层文件系统的容量（Linux bind mount 的 statvfs 语义），
  * 这不等于容器能读取宿主其它路径。除此之外不注入任何宿主路径或凭据。
+ *
+ * 沙箱容器在宿主 daemon 上创建，bind source 必须是宿主路径。容器内路径经
+ * `/proc/self/mountinfo` 映射为宿主实际路径（支持 `./corvex-data:/data/corvex`
+ * 这类非同名 bind mount 与命名卷）；target 仍是容器内路径，镜像内目录结构不变。
  */
 
 /** 容器内 worktree 的挂载点。 */
@@ -25,11 +31,71 @@ const workspaceMount = "/workspace";
 /** 容器内专用持久缓存挂载点：落在宿主 exec-cache 目录，空间大且跨命令复用，不污染 worktree。 */
 const cacheMount = "/corvex-cache";
 
+/** 容器挂载表的一项：mountPoint 是容器内路径，root 是它在宿主文件系统上的源路径。 */
+export interface ContainerMount {
+  mountPoint: string;
+  root: string;
+}
+
+/** mountinfo 里的路径用八进制转义空格等字符（\040）。 */
+function decodeMountInfoField(raw: string): string {
+  return raw.replace(/\\([0-7]{3})/g, (_match, oct: string) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+/** 解析 /proc/self/mountinfo 的前 5 个字段（id parent major:minor root mountpoint ...）。 */
+export function parseContainerMounts(mountinfo: string): ContainerMount[] {
+  const mounts: ContainerMount[] = [];
+  for (const line of mountinfo.split("\n")) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length < 5) continue;
+    mounts.push({
+      root: decodeMountInfoField(fields[3]),
+      mountPoint: decodeMountInfoField(fields[4]),
+    });
+  }
+  return mounts;
+}
+
+/**
+ * 把容器内路径映射到宿主路径：取最长匹配的挂载点，用它的 root 替换前缀。
+ *
+ * 沙箱容器由宿主 Docker daemon 创建，`--mount source=` 必须是宿主可见路径。
+ * Compose 常用 `./corvex-data:/data/corvex` 或命名卷，容器内路径在宿主上并不存在，
+ * 直接传会让 docker 报 "bind source path does not exist"。无匹配挂载点时原样返回，
+ * 保持 npm / 源码部署（宿主机直接跑 Corvex）的行为不变。
+ */
+export function resolveHostPath(path: string, mounts: readonly ContainerMount[]): string {
+  const normalized = posix.normalize(path);
+  let best: ContainerMount | undefined;
+  for (const mount of mounts) {
+    if (normalized === mount.mountPoint || normalized.startsWith(`${mount.mountPoint}/`)) {
+      if (!best || mount.mountPoint.length > best.mountPoint.length) best = mount;
+    }
+  }
+  if (!best) return path;
+  const suffix = normalized.slice(best.mountPoint.length).replace(/^\/+/, "");
+  return suffix ? posix.join(best.root, suffix) : best.root;
+}
+
+/** 从当前进程的挂载表取映射；非 Linux 或读不到时返回空表。 */
+function readContainerMounts(): ContainerMount[] {
+  if (process.platform !== "linux") return [];
+  try {
+    return parseContainerMounts(readFileSync("/proc/self/mountinfo", "utf8"));
+  } catch {
+    return [];
+  }
+}
+
 export function buildContainerArgs(
   config: ExecutionConfig["sandbox"],
   request: ExecutionRequest,
   containerName: string,
 ): string[] {
+  // bind source 必须是宿主路径；容器内路径经挂载表翻译成宿主实际路径。
+  // target 保持容器内路径，镜像里看到的目录结构与 npm / 源码部署完全一致。
+  const mounts = readContainerMounts();
+  const hostPath = (path: string): string => resolveHostPath(path, mounts);
   const args: string[] = [
     "run",
     "--rm",
@@ -47,20 +113,20 @@ export function buildContainerArgs(
     // tmpfs 大小必须与 maxOutputBytes 解耦：后者是输出捕获上限（默认 256 KiB），
     // 不能当作临时文件系统容量，否则 npm/yarn/pip 的缓存写不进去，必然 ENOSPC。
     ...(request.tmpPath
-      ? ["--mount", `type=bind,source=${request.tmpPath},target=/tmp`]
+      ? ["--mount", `type=bind,source=${hostPath(request.tmpPath)},target=/tmp`]
       : ["--tmpfs", `/tmp:rw,size=${config.tmpfsSizeMb}m`]),
     "--memory", config.memory,
     "--cpus", String(config.cpus),
     "--pids-limit", String(config.pidsLimit),
-    "--mount", `type=bind,source=${request.cwd},target=${workspaceMount}${request.readonlyCwd ? ",readonly" : ""}`,
+    "--mount", `type=bind,source=${hostPath(request.cwd)},target=${workspaceMount}${request.readonlyCwd ? ",readonly" : ""}`,
     // linked worktree 的 `.git` 文件里是宿主机绝对路径（gitdir: <mirror>/worktrees/<name>）。
     // 按同一路径只读挂入镜像，容器内的 git 才能解析 gitdir，否则 `git status` 报
     // `fatal: not a git repository: (null)`。只读保证命令无法改动裸库或别人的会话 ref。
     ...(request.mirrorPath
-      ? ["--mount", `type=bind,source=${request.mirrorPath},target=${request.mirrorPath},readonly`]
+      ? ["--mount", `type=bind,source=${hostPath(request.mirrorPath)},target=${request.mirrorPath},readonly`]
       : []),
     ...(request.cachePath
-      ? ["--mount", `type=bind,source=${request.cachePath},target=${cacheMount}`]
+      ? ["--mount", `type=bind,source=${hostPath(request.cachePath)},target=${cacheMount}`]
       : []),
     "--workdir", workspaceMount,
     "--env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -75,7 +141,7 @@ export function buildContainerArgs(
     "--env", "NODE_ENV=production",
   ];
   for (const mount of config.readOnlyMounts) {
-    args.push("--mount", `type=bind,source=${mount},target=${mount},readonly`);
+    args.push("--mount", `type=bind,source=${hostPath(mount)},target=${mount},readonly`);
   }
   // pipefail 让管道里上游命令的失败成为整条命令的退出码，避免 `cmd | head` 恒返回 0。
   // 沙箱镜像需提供 bash；配置镜像时请确认。

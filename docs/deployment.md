@@ -73,7 +73,7 @@ Corvex keeps **all** persistent state under a single storage root, so you only n
 
 Point `CORVEX_STORAGE_ROOT` at the mount and keep the database inside it via `CORVEX_DATABASE` (default `/data/corvex/state/corvex.db`). Only if you set `CORVEX_DATABASE` to a path **outside** the storage root do you need a second mount for it.
 
-The default deployment does not mount the container-runtime socket. Only if you enable the execution **sandbox** backend does the Server also need access to that socket (for example `/var/run/docker.sock`); see [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md). For a Docker deployment the storage root must also be bind-mounted at the same absolute path on the host and in the container — see [Execution sandbox](#execution-sandbox-run-command-in-a-container) below.
+The default deployment does not mount the container-runtime socket. Only if you enable the execution **sandbox** backend does the Server also need access to that socket (for example `/var/run/docker.sock`); see [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md). For a Docker deployment, Corvex translates container paths to host paths via its mount table, so named volumes and bind mounts at different host/container paths both work — see [Execution sandbox](#execution-sandbox-run-command-in-a-container) below.
 
 ### docker run (named volume)
 
@@ -212,7 +212,7 @@ Or build it yourself from [`Dockerfile.exec`](https://github.com/axetroy/Corvex/
 
 The sandbox backend talks to a container runtime through a socket and spawns sibling containers on the **host** daemon. The Corvex Docker image bundles the `docker` CLI (installed via `apk add docker-cli`), so no extra client is needed. For a Docker deployment of Corvex this has two consequences:
 
-1. **Bind-mount the storage root at the same absolute path on the host and in the Corvex container.** The sibling sandbox container bind-mounts the conversation worktree (and the mirror/cache/tmp dirs, all under the storage root) using the path Corvex sees. With a named volume that path does not exist on the host, so the sandbox cannot mount the worktree. Use a host bind mount with identical paths, such as `/data/corvex:/data/corvex`.
+1. **The storage root can be a named volume or a bind mount at any host path.** Corvex reads `/proc/self/mountinfo` and translates the container-side paths it passes to `docker run --mount source=...` into the corresponding host paths, so the sibling sandbox container can bind-mount the conversation worktree (and the mirror/cache/tmp dirs, all under the storage root) even when the host path differs from `/data/corvex`. If no mount-table entry matches, the path is used unchanged (npm/source deployments, where Corvex runs on the host).
 2. **Mount the Docker socket into Corvex, and build the sandbox image on the host daemon once:**
 
    ```sh
