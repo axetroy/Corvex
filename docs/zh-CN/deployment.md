@@ -14,7 +14,7 @@ Corvex 是单一的自托管进程。本页介绍三种受支持的运行方式�
 
 ## 通用要求
 
-- **Node.js 26.12.1+**：npm 与源码方式需要（Corvex 使用内置 `node:sqlite` 模块）。Docker 镜像已内置 Node、Git 与构建好的应用。
+- **Node.js 26.12.1+**：npm 与源码方式需要（Corvex 使用内置 `node:sqlite` 模块）。Docker 镜像已内置 Node、Git、Docker CLI（执行沙箱后端使用）与构建好的应用。
 - **`git`**：npm 与源码方式需要宿主机提供（对话 worktree）。Docker 镜像已安装 Git。
 - **出站网络**：需要能访问配置好的 GitLab API 与模型 API。不需要入站 Webhook 地址。
 - **持久且可写的存储**：用于 SQLite 与 Git 数据。SQLite 运行在 WAL 模式，应选择可靠支持锁定的本地文件系统/卷，不要假定任意网络文件系统都适用。
@@ -210,7 +210,7 @@ docker tag ghcr.io/axetroy/corvex-exec:latest corvex-exec:latest
 
 也可自行用 [`Dockerfile.exec`](https://github.com/axetroy/Corvex/blob/main/Dockerfile.exec) 构建。
 
-sandbox 后端通过 socket 与容器运行时通信，并在**宿主**守护进程上 spawn 兄弟容器。对 Corvex 的 Docker 部署，这意味着两点：
+sandbox 后端通过 socket 与容器运行时通信，并在**宿主**守护进程上 spawn 兄弟容器。Corvex Docker 镜像已内置 `docker` CLI（通过 `apk add docker-cli` 安装），无需额外安装客户端。对 Corvex 的 Docker 部署，这意味着两点：
 
 1. **在宿主与 Corvex 容器内用同一绝对路径 bind mount 存储根目录。** 兄弟沙箱容器按 Corvex 看到的路径 bind mount 会话 worktree（以及镜像/缓存/临时目录，都在存储根下）。若使用命名卷，该路径在宿主上不存在，沙箱就无法挂载 worktree。请使用路径一致的宿主 bind mount，例如 `/data/corvex:/data/corvex`。
 2. **把 Docker socket 挂载进 Corvex，并在宿主守护进程上构建一次沙箱镜像：**
@@ -272,7 +272,7 @@ docker run -d \
 
 - `CORVEX_EXECUTION_*` 变量只在**首次保存前**提供启动默认值。一旦管理员在管理中心的「设置 → 执行环境」保存，SQLite（`execution_config`）中的值立即生效，环境变量不再覆盖。
 - 非开发环境会拒绝 `backend: local`（需要 `CORVEX_DEV=1` 且 `local.allow_unsafe`）；生产必须使用 `sandbox`。
-- `sandbox` 必须同时有 image 与 socket。`tmpfs_size_mb`（16–4096，默认 2048）决定容器内 `/tmp` 大小；`log_max_size_mb`（1–1024，默认 4）与 `log_max_file`（1–100，默认 2）限制 Docker json-file 日志，避免无限输出的命令撑爆宿主磁盘。
+- `sandbox` 必须同时有 image 与 socket。Corvex Docker 镜像已内置 `docker` CLI（Alpine `docker-cli` 包），容器内无需额外安装。`tmpfs_size_mb`（16–4096，默认 2048）决定容器内 `/tmp` 大小；`log_max_size_mb`（1–1024，默认 4）与 `log_max_file`（1–100，默认 2）限制 Docker json-file 日志，避免无限输出的命令撑爆宿主磁盘。
 - 默认网络为 `bridge`（以便安装依赖）。在管理后台设为 `none` 可完全禁止出站 —— 但随后无法安装依赖。
 - 挂载 Docker socket 等同于宿主 root 权限。只在可信的主机与部署上启用沙箱。
 

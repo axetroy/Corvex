@@ -14,7 +14,7 @@ All three run the same single `server` process and store data the same way. Pick
 
 ## Common requirements
 
-- **Node.js 26.12.1+** for the npm and source methods (Corvex uses the built-in `node:sqlite` module). The Docker image already bundles Node, Git and the built application.
+- **Node.js 26.12.1+** for the npm and source methods (Corvex uses the built-in `node:sqlite` module). The Docker image already bundles Node, Git, the Docker CLI (for the execution sandbox backend) and the built application.
 - **`git`** on the host for the npm and source methods (conversation worktrees). The Docker image installs Git.
 - **Outbound network** to the configured GitLab API and the model API. No inbound webhook URL is required.
 - **Persistent, writable storage** for SQLite and Git data. SQLite runs in WAL mode, so use a local filesystem/volume with reliable locking rather than an arbitrary network filesystem.
@@ -210,7 +210,7 @@ docker tag ghcr.io/axetroy/corvex-exec:latest corvex-exec:latest
 
 Or build it yourself from [`Dockerfile.exec`](https://github.com/axetroy/Corvex/blob/main/Dockerfile.exec).
 
-The sandbox backend talks to a container runtime through a socket and spawns sibling containers on the **host** daemon. For a Docker deployment of Corvex this has two consequences:
+The sandbox backend talks to a container runtime through a socket and spawns sibling containers on the **host** daemon. The Corvex Docker image bundles the `docker` CLI (installed via `apk add docker-cli`), so no extra client is needed. For a Docker deployment of Corvex this has two consequences:
 
 1. **Bind-mount the storage root at the same absolute path on the host and in the Corvex container.** The sibling sandbox container bind-mounts the conversation worktree (and the mirror/cache/tmp dirs, all under the storage root) using the path Corvex sees. With a named volume that path does not exist on the host, so the sandbox cannot mount the worktree. Use a host bind mount with identical paths, such as `/data/corvex:/data/corvex`.
 2. **Mount the Docker socket into Corvex, and build the sandbox image on the host daemon once:**
@@ -272,7 +272,7 @@ docker run -d \
 
 - The `CORVEX_EXECUTION_*` variables only seed startup defaults **before the first save**. Once an administrator saves **Settings → Execution** in the admin console, the values in SQLite (`execution_config`) apply immediately and the env vars no longer override them.
 - `backend: local` is rejected outside development (it requires `CORVEX_DEV=1` and `local.allow_unsafe`); production must use `sandbox`.
-- `sandbox` requires both an image and a socket. `tmpfs_size_mb` (16–4096, default 2048) sizes the container `/tmp`; `log_max_size_mb` (1–1024, default 4) and `log_max_file` (1–100, default 2) cap the Docker json-file log so a command printing endlessly cannot fill the host disk.
+- `sandbox` requires both an image and a socket. The Corvex Docker image bundles the `docker` CLI (Alpine `docker-cli` package); no extra client is needed inside the container. `tmpfs_size_mb` (16–4096, default 2048) sizes the container `/tmp`; `log_max_size_mb` (1–1024, default 4) and `log_max_file` (1–100, default 2) cap the Docker json-file log so a command printing endlessly cannot fill the host disk.
 - The default network is `bridge` (so dependency installs work). Set it to `none` in the admin console to fully block egress — but package installs then fail.
 - Mounting the Docker socket is effectively root on the host. Only enable the sandbox on a host and deployment you trust.
 

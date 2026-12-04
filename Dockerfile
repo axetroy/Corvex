@@ -10,7 +10,7 @@ RUN pnpm run build && pnpm prune --prod
 
 FROM node:26.12.1-alpine
 
-RUN apk add --no-cache ca-certificates git \
+RUN apk add --no-cache ca-certificates git docker-cli \
     && mkdir -p /data/corvex/state /app \
     && chown -R node:node /data/corvex /app
 WORKDIR /app
