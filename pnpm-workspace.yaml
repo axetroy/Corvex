@@ -3,10 +3,11 @@ allowBuilds:
   esbuild: true
   protobufjs: true
 
-# 依赖安全 override：强制修补传递依赖的已知漏洞（cross-spawn 命令注入、vite/launch-editor）。
+# 依赖安全 override：强制修补传递依赖的已知漏洞（cross-spawn 命令注入、vite/launch-editor、DOMPurify SAFE_FOR_TEMPLATES 绕过）。
 overrides:
   undici: 8.12.4
   cross-spawn: ^7.1.1
   vitepress>vite: ^6.4.4
   minimatch: 11.0.10
   ws: 8.23.0
+  dompurify: 3.5.1
