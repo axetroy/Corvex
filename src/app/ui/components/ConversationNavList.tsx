@@ -102,41 +102,45 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
     () => [...conversations].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
     [conversations],
   );
-  const projectNames = new Map<string, string>();
-  const items: ConversationItemType[] = sorted.map((item) => {
-    const group = `${item.projectId}`;
-    projectNames.set(group, item.projectName);
-    const running = item.lastTurnStatus === "queued" || item.lastTurnStatus === "running";
-    return {
-      key: item.id,
-      group,
-      label: (
-        <Dropdown
-          trigger={["contextMenu"]}
-          menu={{
-            items: [
-              { key: "archive", label: item.archived ? copy.conversationMenuUnarchive : copy.conversationMenuArchive },
-              { key: "delete", label: copy.conversationMenuDelete, danger: true },
-            ],
-            onClick: ({ key }) => {
-              if (key === "archive") void changeArchived(item, !item.archived);
-              else confirmDelete(item);
-            },
-          }}
-        >
-          <div
-            className={`conversation-summary-label${item.archived ? " is-archived" : ""}`}
-            data-conversation-id={item.id}
-            title={item.title || item.projectName}
+  // 列表项（含 Dropdown/JSX）只在数据或 copy 变化时重建；App 每 15s 的刷新 tick
+  // 会让 NavList 重渲染，缓存避免每次都重建全部会话项。
+  const { items, groupKeys, projectNames } = useMemo(() => {
+    const projectNames = new Map<string, string>();
+    const items: ConversationItemType[] = sorted.map((item) => {
+      const group = `${item.projectId}`;
+      projectNames.set(group, item.projectName);
+      const running = item.lastTurnStatus === "queued" || item.lastTurnStatus === "running";
+      return {
+        key: item.id,
+        group,
+        label: (
+          <Dropdown
+            trigger={["contextMenu"]}
+            menu={{
+              items: [
+                { key: "archive", label: item.archived ? copy.conversationMenuUnarchive : copy.conversationMenuArchive },
+                { key: "delete", label: copy.conversationMenuDelete, danger: true },
+              ],
+              onClick: ({ key }) => {
+                if (key === "archive") void changeArchived(item, !item.archived);
+                else confirmDelete(item);
+              },
+            }}
           >
-            <Typography.Text ellipsis>{item.title || item.projectName}</Typography.Text>
-            {running ? <span className="conversation-summary-active" aria-label={copy.statuses.running} /> : null}
-          </div>
-        </Dropdown>
-      ),
-    };
-  });
-  const groupKeys = [...new Set(items.map((item) => item.group!))];
+            <div
+              className={`conversation-summary-label${item.archived ? " is-archived" : ""}`}
+              data-conversation-id={item.id}
+              title={item.title || item.projectName}
+            >
+              <Typography.Text ellipsis>{item.title || item.projectName}</Typography.Text>
+              {running ? <span className="conversation-summary-active" aria-label={copy.statuses.running} /> : null}
+            </div>
+          </Dropdown>
+        ),
+      };
+    });
+    return { items, groupKeys: [...new Set(items.map((item) => item.group!))], projectNames };
+  }, [sorted, copy]);
   const expandedGroups = groupKeys.filter((group) => !collapsedGroups.has(group));
 
   async function changeArchived(item: ConversationSummary, archived: boolean) {

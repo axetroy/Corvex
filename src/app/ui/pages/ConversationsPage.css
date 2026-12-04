@@ -647,6 +647,12 @@
   line-height: 1.6;
 }
 
+/* 每条消息独立布局/绘制：长会话滚动时浏览器只重排进入视口的消息，
+   而不是整列消息。contain 不含 size，避免气泡高度塌缩。 */
+.conversation-transcript .ant-bubble {
+  contain: layout style paint;
+}
+
 /* 平铺的一轮时间线：中间助手回复直接可见，连续工具调用压成一行可展开摘要。 */
 .conversation-flow {
   display: flex;
