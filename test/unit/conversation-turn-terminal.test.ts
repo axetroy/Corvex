@@ -11,8 +11,10 @@ import { AppStore } from "../../src/store.js";
 describe("conversation turn terminal state", () => {
   let store: AppStore | undefined;
   let directory = "";
+  const adoptPublishCommit = vi.fn(async () => undefined);
 
   afterEach(async () => {
+    adoptPublishCommit.mockClear();
     store?.close();
     store = undefined;
     if (directory) await rm(directory, { recursive: true, force: true });
@@ -99,7 +101,7 @@ describe("conversation turn terminal state", () => {
         push: (branch: string, sha?: string, newBranch?: string) => Promise<{ branch: string }>;
       };
     };
-    target.repo = { pushBranchToGitLab, clearConversationChangesRef, saveConversationChanges } as never;
+    target.repo = { pushBranchToGitLab, clearConversationChangesRef, saveConversationChanges, adoptPublishCommit } as never;
     target.store = { setConversationBaseSha } as never;
     target.ensurePublishCommit = ensurePublishCommit;
     const adapter = target.gitTools(
@@ -135,7 +137,7 @@ describe("conversation turn terminal state", () => {
       ensurePublishCommit: typeof ensurePublishCommit;
       gitTools: (...args: unknown[]) => { push: (branch: string) => Promise<unknown> };
     };
-    target.repo = { pushBranchToGitLab, clearConversationChangesRef, saveConversationChanges } as never;
+    target.repo = { pushBranchToGitLab, clearConversationChangesRef, saveConversationChanges, adoptPublishCommit } as never;
     target.store = { setConversationBaseSha } as never;
     target.ensurePublishCommit = ensurePublishCommit;
     const adapter = target.gitTools(
@@ -168,7 +170,7 @@ describe("conversation turn terminal state", () => {
       ensurePublishCommit: typeof ensurePublishCommit;
       gitTools: (...args: unknown[]) => { push: (branch: string) => Promise<unknown> };
     };
-    target.repo = { clearConversationChangesRef, pushBranchToGitLab, saveConversationChanges } as never;
+    target.repo = { clearConversationChangesRef, pushBranchToGitLab, saveConversationChanges, adoptPublishCommit } as never;
     target.ensurePublishCommit = ensurePublishCommit;
     const controller = new AbortController();
     controller.abort();
@@ -210,6 +212,7 @@ describe("conversation turn terminal state", () => {
     };
     target.repo = {
       saveConversationChanges, getConversationChanges, getConversationChangeDetails, createPublishCommit,
+      adoptPublishCommit,
     } as never;
     target.agent = { generate } as never;
     const adapter = target.gitTools(

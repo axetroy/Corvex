@@ -15,7 +15,7 @@
 与 Git 命令一一对应的工具集，限定在当前对话的 worktree 与本地项目镜像：`git_status`、`git_log`、`git_show`、`git_diff`、`git_branches`、`git_clone`、`git_branch`、`git_checkout`、`git_pull`、`git_sync`、`git_merge`、`git_commit`、`git_push`、`git_rebase`、`git_cherry_pick`、`git_revert`。不接受任意 URL/远端，也没有强制推送。
 
 - 轮末自动保存把改动写入 `refs/conversations/<id>`，这是类似 stash 的本地存档，信息是通用的，永远不会推送。
-- `git_commit` 基于存档改动、用你写的真实信息（省略 `message` 时由系统根据 diff 生成）创建正式提交并返回其 SHA；只有正式提交允许推送。
+- `git_commit` 基于存档改动、用你写的真实信息（省略 `message` 时由系统根据 diff 生成）创建正式提交并返回其 SHA；正式提交的父提交跳过占位存档链，并被采纳为会话 ref 与工作区 HEAD，因此 Git 图谱与远端历史都不会出现通用的「Corvex conversation changes」信息；只有正式提交允许推送。
 - `git_push` 把该 SHA（或显式给出的完整 SHA）快进推到指定远端分支，省略 `sha` 时会先创建带真实信息的正式提交；推送成功后由 hook 清理存档与正式提交 ref 并推进同步基线。
 - 保存改动后 worktree 会 detached 到存档提交，`git_rebase` / `git_merge` 面对干净工作区。只 commit 时改动仍显示在「更改」里，push 成功后该列表清空。
 - Git 工具不会创建合并请求；用户要求发起 MR 时，先用 `list_merge_requests` 查重，再调用 `create_merge_request`。

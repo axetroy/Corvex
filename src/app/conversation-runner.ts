@@ -650,7 +650,10 @@ export class ConversationRunner {
         if (!changes) return undefined;
         const resolved = message?.trim()
           || await this.generatePublishCommitMessage(workspace, conversationId, userRequest, signal, language);
-        return this.repo.createPublishCommit(workspace.projectId, conversationId, resolved, signal);
+        const published = await this.repo.createPublishCommit(workspace.projectId, conversationId, resolved, signal);
+        // 采纳正式提交到会话 ref 与工作区 HEAD：占位存档提交不再出现在 Git 图谱和 git log 里。
+        await this.repo.adoptPublishCommit(workspace, conversationId, published.sha, turnId, archiveSignal);
+        return published;
       },
       /**
        * 对应 `git push`：把本项目的提交快进推到 GitLab 具名分支。
@@ -665,6 +668,7 @@ export class ConversationRunner {
         if (!targetSha) {
           await this.repo.saveConversationChanges(workspace, conversationId, archiveSignal, undefined, turnId);
           targetSha = await this.ensurePublishCommit(workspace, conversationId, userRequest, archiveSignal, language);
+          await this.repo.adoptPublishCommit(workspace, conversationId, targetSha, turnId, archiveSignal);
         }
         const result = await this.repo.pushBranchToGitLab(
           workspace.projectId, targetSha, branch, signal, authToken(), newBranch,

@@ -1190,7 +1190,74 @@ export class GitManager {
   }
 
   /**
-   * 基于会话存档 ref 的 tree 和 parent，用真实信息创建一个正式提交并写入发布 ref。
+   * 从存档提交向上找第一条非占位提交作为正式提交的父提交。
+   * 轮末自动保存会在会话 ref 上叠加多个 "Corvex conversation changes ..." 提交，
+   * 若直接以存档提交为父，这些占位信息就会进入 GitLab 的推送历史。
+   */
+  private async publishParent(mirror: string, sha: string, signal?: AbortSignal): Promise<string | undefined> {
+    let current = sha;
+    for (let depth = 0; depth < 100; depth += 1) {
+      const [subjectResult, parentsResult] = await Promise.all([
+        this.run(mirror, ["--git-dir", mirror, "log", "-1", "--format=%s", current], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+        this.run(mirror, ["--git-dir", mirror, "rev-list", "--parents", "-n", "1", current], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
+      ]);
+      const subject = subjectResult.stdout.toString().trim();
+      if (!isAutoConversationCommit(subject)) return current;
+      const parent = parentsResult.stdout.toString().trim().split(" ")[1];
+      if (!parent || !shaPattern.test(parent)) return undefined;
+      current = parent;
+    }
+    throw new Error("conversation archive history is too deep to publish");
+  }
+
+  /**
+   * 显式提交后把正式提交采纳为当前会话存档：更新会话/轮次 ref 并让工作区 HEAD 指向它。
+   * 这样 Git 图谱与工作区 git log 都显示真实提交信息，而非轮末自动保存的占位提交。
+   * 只在 tree 一致时采纳，避免把无关提交挂到当前会话。
+   */
+  async adoptPublishCommit(
+    workspace: Workspace,
+    conversationId: string,
+    sha: string,
+    turnId?: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.validateWorkspace(workspace);
+    if (!shaPattern.test(sha)) throw new Error("adopted commit must be a full SHA");
+    const mirror = join(this.mirrorRoot, `${workspace.projectId}.git`);
+    if (!(await this.pathExists(mirror))) throw new Error("project mirror is not available");
+    const ref = conversationChangesRef(conversationId);
+    const currentResult = await this.run(
+      mirror, ["--git-dir", mirror, "rev-parse", "--verify", "--quiet", ref],
+      undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] },
+    );
+    const currentSha = currentResult.exitCode === 0 ? currentResult.stdout.toString().trim() : undefined;
+    if (currentSha && shaPattern.test(currentSha) && currentSha !== sha) {
+      const [currentTree, publishTree] = await Promise.all([
+        this.getCommitTree(workspace.projectId, currentSha, signal),
+        this.getCommitTree(workspace.projectId, sha, signal),
+      ]);
+      if (!currentTree || !publishTree || currentTree !== publishTree) {
+        throw new Error("publish commit tree does not match conversation changes; refusing to adopt");
+      }
+    }
+    if (currentSha !== sha) {
+      await this.run(mirror, ["--git-dir", mirror, "update-ref", ref, sha], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 });
+      if (turnId) {
+        await this.run(
+          mirror, ["--git-dir", mirror, "update-ref", conversationTurnRef(conversationId, turnId), sha],
+          undefined, maxErrorOutput, signal, { timeoutMs: 10_000 },
+        );
+      }
+    }
+    const branch = await this.currentBranch(workspace, signal);
+    if (!branch) {
+      await this.run(workspace.path, ["checkout", "--detach", sha], undefined, maxErrorOutput, signal, { timeoutMs: 30_000 });
+    }
+  }
+
+  /**
+   * 基于会话存档 ref 的 tree，用真实信息创建一个正式提交并写入发布 ref。
    * 存档 ref 保持原样（它相当于 stash，永不发布）；同一 tree 与信息重复调用会复用已有提交。
    */
   async createPublishCommit(
@@ -1213,14 +1280,14 @@ export class GitManager {
     const composed = withCommitTrailer(requested, this.policy().trailer);
     const publishRef = conversationPublishRef(conversationId);
 
-    const [treeResult, parentsResult, existingResult] = await Promise.all([
+    const [treeResult, existingResult] = await Promise.all([
       this.run(mirror, ["rev-parse", `${changes.sha}^{tree}`], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
-      this.run(mirror, ["rev-list", "--parents", "-n", "1", changes.sha], undefined, maxErrorOutput, signal, { timeoutMs: 10_000 }),
       this.run(mirror, ["rev-parse", "--verify", "--quiet", publishRef], undefined, maxErrorOutput, signal, { timeoutMs: 10_000, allowExitCodes: [0, 1] }),
     ]);
     const tree = treeResult.stdout.toString().trim();
     if (!shaPattern.test(tree)) throw new Error("conversation archive has an invalid tree");
-    const parentShas = parentsResult.stdout.toString().trim().split(" ").slice(1);
+    // 多轮轮末自动保存会叠加占位提交；正式提交必须跳过它们，否则无意义信息进入推送历史。
+    const parentSha = await this.publishParent(mirror, changes.sha, signal);
 
     if (existingResult.exitCode === 0) {
       const existing = existingResult.stdout.toString().trim();
@@ -1242,7 +1309,7 @@ export class GitManager {
       mirror,
       [
         ...commitTreeArgs(this.commitAuthor(conversationId), [
-          tree, ...parentShas.flatMap((parent) => ["-p", parent]),
+          tree, ...(parentSha ? ["-p", parentSha] : []),
           "-m", composed,
         ]),
       ],
