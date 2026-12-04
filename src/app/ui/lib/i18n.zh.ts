@@ -997,7 +997,7 @@ export const zhCN: Copy = {
   modelManagerActive: "当前使用",
   modelManagerVision: "视觉",
   modelManagerVisionHint: "模型可在对话附件中接收图片；勾选前建议先用「测试模型」验证",
-  modelTestVisionFailed: "视觉未通过：模型拒绝了图片输入",
+  modelTestVisionFailed: "视觉测试失败 —— 请结合下方 HTTP 状态判断。5xx 且错误含 decode / speculative-batch 字样，通常是供应商推理管线拒绝了图片载荷，不代表模型不支持视觉。",
   modelManagerName: "模型名称",
   modelManagerSaved: "已保存",
   settingsTabWorkflow: "工作流",

@@ -77,20 +77,26 @@ export async function testModelConnection(
       stream: false,
     };
     if (supportsVision) {
-      // 视觉模型额外验证图片输入：1x1 透明 PNG 的 Base64，最小字节数。
+      // 视觉验证：1x1 透明 PNG 的 Base64（约 68 字节），最小可解码尺寸。
+      // OpenAI 兼容端点用 image_url 多模态块；视觉推理管线（speculative decoding）
+      // 在 max_tokens=1 时可能报 "speculative batch" 错误，故视觉请求放宽到 32 tokens。
+      // 超时从 15s 放宽到 60s：视觉推理首包耗时显著高于纯文本。
+      const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBkAAAABQABh+Lu1AAAAABJRU5ErkJggg==";
       body.messages = [{
         role: "user",
         content: [
           { type: "text", text: "Reply with OK" },
-          { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBkAAAABQABh+Lu1AAAAABJRU5ErkJggg==" } },
+          { type: "image_url", image_url: { url: `data:image/png;base64,${tinyPng}` } },
         ],
       }];
+      body.max_tokens = 32;
+      body.stream = false;
     }
     const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", ...authHeaders(apiKey) },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(60_000),
     });
     const latencyMs = Date.now() - started;
     if (!response.ok) {

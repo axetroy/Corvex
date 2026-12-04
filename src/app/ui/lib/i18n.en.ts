@@ -994,7 +994,7 @@ export const en = {
   modelManagerActive: "Active",
   modelManagerVision: "Vision",
   modelManagerVisionHint: "Model accepts images in conversation attachments; use Test model to verify before enabling",
-  modelTestVisionFailed: "Vision not supported: model rejected image input",
+  modelTestVisionFailed: "Vision test failed — check the HTTP status below. 5xx with a decode/speculative-batch error usually means the provider's inference pipeline rejected the image payload, not that the model lacks vision.",
   modelManagerName: "Model name",
   modelManagerSaved: "Saved",
   settingsTabWorkflow: "Workflow",
