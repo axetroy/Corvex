@@ -74,6 +74,14 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: OpsContext): void
         }
       });
 
+      // 运行中会话：管理员用它判断是否可以安全重启 Server（重启会中断 queued/running 轮次）。
+      admin.get("/active-conversations", async (_request, reply) => {
+        sendJson(reply, 200, {
+          generatedAt: new Date().toISOString(),
+          items: ctx.store.listActiveConversations(),
+        });
+      });
+
       // Global skills are admin-only; disk storage and lock file come from the shared routes.
       registerSkillManagementRoutes(admin, {
         storeForRequest: () => ctx.skills,

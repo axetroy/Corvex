@@ -12,6 +12,7 @@ import { SettingsPage, type SettingsSection } from "./SettingsPage.js";
 import { ExecutionConfigPanel } from "./ExecutionConfigPanel.js";
 import { AdminDashboard } from "./AdminDashboard.js";
 import { AdminFeedbackPage } from "./AdminFeedbackPage.js";
+import { AdminActiveConversationsPage } from "./AdminActiveConversationsPage.js";
 import { SubagentDefinitionsPage } from "./SubagentDefinitionsPage.js";
 import "./AdminConsole.css";
 
@@ -55,6 +56,7 @@ export function AdminConsole({
   const dashboardActive = route === "admin" || route === "admin/dashboard";
   const usersActive = route === "admin/users";
   const executionsActive = route === "admin/executions";
+  const activeConversationsActive = route === "admin/active-conversations";
   const feedbackActive = route === "admin/feedback";
   const subagentsActive = route === "admin/subagents";
   const settingsActive = sections.some((item) => route === `admin/settings/${item.key}`);
@@ -111,6 +113,9 @@ export function AdminConsole({
           </div>
           <div className="admin-console-nav-group">
             <div className="admin-console-nav-label">{copy.adminNavGroupOperations}</div>
+            <Link className={activeConversationsActive ? "active" : ""} to={adminPath("active-conversations")}>
+              {copy.adminActiveTitle}
+            </Link>
             <Link className={executionsActive ? "active" : ""} to={adminPath("executions")}>
               {copy.adminExecutionsTitle}
             </Link>
@@ -133,6 +138,8 @@ export function AdminConsole({
           </AdminPage>
         ) : executionsActive ? (
           <ExecutionConfigPanel copy={copy} onUpdated={onUpdated} />
+        ) : activeConversationsActive ? (
+          <AdminActiveConversationsPage copy={copy} locale={locale} />
         ) : feedbackActive ? (
           <AdminFeedbackPage copy={copy} locale={locale} />
         ) : subagentsActive ? (

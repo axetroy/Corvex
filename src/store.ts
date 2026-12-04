@@ -68,6 +68,7 @@ import {
   type ContextMetric,
   type ModelCallMetric,
   type ModelTaskType,
+  type ActiveConversation,
   type OperationsOverview,
   type StatusTransition,
   type TraceScope,
@@ -228,6 +229,46 @@ export class AppStore {
       oldestQueuedAt: oldest?.created_at ?? null,
       conversationCount,
     };
+  }
+
+  /**
+   * 管理中心「运行中会话」：每条 queued/running 的助手轮次一项，按开始时间升序。
+   * 请求原文属于外部数据，先脱敏再有界截断，避免把密钥或整段长文带回管理界面。
+   */
+  listActiveConversations(): ActiveConversation[] {
+    const rows = this.db.prepare(
+      `SELECT c.id AS conversation_id, c.title, c.project_name, c.target_branch, c.owner_user_id,
+              u.username AS owner_username,
+              t.id AS turn_id, t.status, t.request, t.created_at, t.updated_at, t.attempt_count
+       FROM conversation_turns t
+       JOIN conversations c ON c.id = t.conversation_id
+       LEFT JOIN users u ON u.id = c.owner_user_id
+       WHERE t.role='assistant' AND t.status IN ('queued','running')
+       ORDER BY t.created_at ASC, t.id ASC`,
+    ).all() as Record<string, unknown>[];
+    return rows.map((row) => {
+      const status = stringColumn(row, "status");
+      if (status !== "queued" && status !== "running") {
+        throw new Error(`SQLite conversation turn status "${status}" is invalid`);
+      }
+      const request = redactSensitiveText(stringColumn(row, "request")).replace(/\s+/g, " ").trim();
+      // owner 可能已被删除（历史会话），LEFT JOIN 结果为 NULL，展示用留空即可。
+      const ownerUsername = row.owner_username;
+      return {
+        conversationId: stringColumn(row, "conversation_id"),
+        title: stringColumn(row, "title"),
+        projectName: stringColumn(row, "project_name"),
+        targetBranch: stringColumn(row, "target_branch"),
+        ownerUserId: stringColumn(row, "owner_user_id"),
+        ownerUsername: typeof ownerUsername === "string" ? ownerUsername : "",
+        turnId: stringColumn(row, "turn_id"),
+        status,
+        request: request.slice(0, 240),
+        createdAt: stringColumn(row, "created_at"),
+        updatedAt: stringColumn(row, "updated_at"),
+        attemptCount: numberColumn(row, "attempt_count"),
+      };
+    });
   }
 
   modelCallMetrics(): ModelCallMetric[] {

@@ -1176,6 +1176,34 @@ export interface OperationsOverview {
   conversationCount: number;
 }
 
+/** 管理中心「运行中会话」的一项：每条排队或执行中的轮次对应一条。 */
+export interface ActiveConversation {
+  /** 会话 ID。 */
+  conversationId: string;
+  /** 会话标题（可能为空）。 */
+  title: string;
+  /** 项目名称，展示用。 */
+  projectName: string;
+  /** 目标分支。 */
+  targetBranch: string;
+  /** 会话拥有者 ID。 */
+  ownerUserId: string;
+  /** 会话拥有者用户名；用户已删除时为空。 */
+  ownerUsername: string;
+  /** 当前轮次 ID。 */
+  turnId: string;
+  /** 当前轮次状态。 */
+  status: "queued" | "running";
+  /** 用户请求原文（已脱敏并有界截断）。 */
+  request: string;
+  /** 轮次开始时间。 */
+  createdAt: string;
+  /** 轮次最近更新时间。 */
+  updatedAt: string;
+  /** 已被领取执行的次数。 */
+  attemptCount: number;
+}
+
 /** 按任务类型与结果聚合的模型调用指标。 */
 export interface ModelCallMetric {
   /** 任务类型。 */

@@ -1,4 +1,5 @@
 import type {
+  ActiveConversation,
   Conversation,
   ConversationDetail,
   ConversationFeedback,
@@ -45,6 +46,7 @@ import type {
  * 这里只做 HTTP 边界的重新导出，避免前端重复声明。
  */
 export type {
+  ActiveConversation,
   Conversation,
   ConversationDetail,
   ConversationFeedback,
@@ -103,6 +105,12 @@ export interface OverviewResponse extends OperationsOverview {
   mirrorTotalBytes: number;
   /** 单个最大 worktree 的字节数；上限针对单个 worktree，总量不受限。 */
   largestWorkspaceBytes: number;
+}
+
+/** `GET /api/ops/admin/active-conversations` 的响应体。 */
+export interface ActiveConversationsResponse {
+  generatedAt: string;
+  items: ActiveConversation[];
 }
 
 /** 分页默认单页大小。 */
