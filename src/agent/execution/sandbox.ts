@@ -11,7 +11,8 @@ import type { ExecChunkCallback, ExecutionBackend, ExecutionRequest, ExecutionRe
  * 沙箱后端：通过容器运行时（docker / podman）执行自由命令。
  *
  * 安全边界来自容器：网络命名空间与宿主隔离（默认 bridge 允许外网以安装依赖）、
- * 非 root、丢能力、只读 rootfs、只挂 worktree、资源限额。
+ * 进程 uid/gid 跟随运行 Corvex 的用户（避免 bind mount 目录 owner 不匹配报 EACCES）、
+ * 丢能力、只读 rootfs、只挂 worktree、资源限额。
  * 容器不可用时明确报错，绝不静默回退到本地后端（fail-closed）。
  *
  * 命令通过 `bash -o pipefail -c` 执行，镜像必须提供 bash；管道中上游失败会成为整条命令的退出码。
@@ -127,6 +128,16 @@ export function buildContainerArgs(
       : []),
     ...(request.cachePath
       ? ["--mount", `type=bind,source=${hostPath(request.cachePath)},target=${cacheMount}`]
+      : []),
+    // 沙箱进程必须与运行 Corvex 的用户同 uid/gid：bind mount 进来的目录/文件由 Corvex
+    // 进程创建，owner 就是它的 uid。若 Corvex 以 root 运行而沙箱沿用镜像的 node（uid 1000），
+    // 连 /tmp 挂载点都进不去（yarn 读 /tmp/.config/yarn 报 EACCES），worktree 也无法写。
+    // 跟随当前 uid/gid 同时兼容 root 与 node 部署；隔离仍由 cap-drop、只读 rootfs、
+    // 网络与资源限额保证（容器外不可见宿主其它路径）。
+    ...(typeof process.getuid === "function"
+      ? ["--user", typeof process.getgid === "function"
+        ? `${process.getuid()}:${process.getgid()}`
+        : String(process.getuid())]
       : []),
     "--workdir", workspaceMount,
     "--env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",

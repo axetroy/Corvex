@@ -199,7 +199,7 @@ pnpm start              # equivalent to `pnpm start -- server`
 
 ## Execution sandbox (run_command in a container)
 
-When execution is enabled, the agent can run free-form commands (`pnpm test`, `tsc --noEmit`, …) through the `run_command` tool. The **sandbox** backend runs each command in a throwaway container (`corvex-exec:latest` by default) with a non-root user, read-only rootfs, dropped capabilities, CPU/memory/PID limits and a json-file log cap. The sandbox is a **reduced** blast radius, not an absolute boundary — see [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md).
+When execution is enabled, the agent can run free-form commands (`pnpm test`, `tsc --noEmit`, …) through the `run_command` tool. The **sandbox** backend runs each command in a throwaway container (`corvex-exec:latest` by default) with the same uid/gid as the Corvex process, read-only rootfs, dropped capabilities, CPU/memory/PID limits and a json-file log cap. Matching the uid avoids EACCES on bind-mounted directories (which are owned by whoever runs Corvex). The sandbox is a **reduced** blast radius, not an absolute boundary — see [execution-design.md](https://github.com/axetroy/Corvex/blob/main/execution-design.md).
 
 The sandbox image is published to GHCR as `ghcr.io/axetroy/corvex-exec`, with the same tag strategy as the server image: `main` on `main`, plus the version and `latest` on each `v*` release. Pull it instead of building locally:
 

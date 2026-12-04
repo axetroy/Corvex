@@ -61,6 +61,19 @@ describe("sandbox container args", () => {
     expect(args.at(-1)).toBe("echo hello");
   });
 
+  it("runs as the same uid/gid as the Corvex process so bind mounts are writable", () => {
+    const args = buildContainerArgs(sandboxConfig, request, "c");
+    if (typeof process.getuid === "function") {
+      const expected = typeof process.getgid === "function"
+        ? `${process.getuid()}:${process.getgid()}`
+        : String(process.getuid());
+      expect(args[args.indexOf("--user") + 1]).toBe(expected);
+    } else {
+      // Windows: process.getuid 不存在，不注入 --user。
+      expect(args).not.toContain("--user");
+    }
+  });
+
   it("supports a fully network-isolated mode when configured", () => {
     const args = buildContainerArgs({ ...sandboxConfig, network: "none" }, request, "c");
     expect(args[args.indexOf("--network") + 1]).toBe("none");
