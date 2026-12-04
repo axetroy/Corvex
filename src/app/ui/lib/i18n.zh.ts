@@ -997,7 +997,7 @@ export const zhCN: Copy = {
   modelManagerActive: "当前使用",
   modelManagerVision: "视觉",
   modelManagerVisionHint: "模型可在对话附件中接收图片；勾选前建议先用「测试模型」验证",
-  modelTestVisionFailed: "视觉测试失败 —— 请结合下方 HTTP 状态判断。5xx 且错误含 decode / speculative-batch 字样，通常是供应商推理管线拒绝了图片载荷，不代表模型不支持视觉。",
+  modelTestVisionFailed: "视觉测试失败 —— 请看下方的 HTTP 状态。5xx 且含 speculative batch 字样是 llama.cpp 已知问题：投机解码（--spec-type draft-*）会破坏多模态请求。请在模型服务端关闭它，这并非模型不支持视觉。",
   modelManagerName: "模型名称",
   modelManagerSaved: "已保存",
   settingsTabWorkflow: "工作流",

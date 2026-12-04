@@ -65,18 +65,12 @@ async function encodeCanvas(canvas: CanvasLike, mime: string, quality: number): 
   });
 }
 
-/** WebP 探测只用一个 detached 的 1×1 canvas，不进入 DOM。 */
-function supportsWebp(): boolean {
-  if (typeof document === "undefined") return false;
-  const probe = document.createElement("canvas");
-  probe.width = 1;
-  probe.height = 1;
-  return probe.toDataURL("image/webp").startsWith("data:image/webp");
-}
-
-function replaceExtension(filename: string, mime: string): string {
-  const extension = mime === "image/webp" ? "webp" : "jpg";
-  return filename.replace(/\.[^.]+$/, "") + `.${extension}`;
+/**
+ * 统一编码为 JPEG：OpenAI 兼容端点（尤其 llama.cpp 的 STB 解码器）普遍不支持 WebP，
+ * base64 data URL 会被拒为 400 "Failed to load image or audio file"。JPEG 兼容性最好。
+ */
+function replaceExtension(filename: string): string {
+  return filename.replace(/\.[^.]+$/, "") + ".jpg";
 }
 
 /** 压缩到目标字节数内；GIF（可能是动图）原样返回，避免丢帧。 */
@@ -93,7 +87,7 @@ export async function compressImageForUpload(file: File): Promise<CompressedImag
     let scale = Math.min(1, maxImageEdge / Math.max(original.width, original.height, 1));
     let quality = 0.82;
     const canvas = createCanvas();
-    const mime = supportsWebp() ? "image/webp" : "image/jpeg";
+    const mime = "image/jpeg";
     let blob: Blob | undefined;
     for (let attempt = 0; attempt < 12; attempt += 1) {
       const width = Math.max(1, Math.round(original.width * scale));
@@ -102,7 +96,7 @@ export async function compressImageForUpload(file: File): Promise<CompressedImag
       canvas.height = height;
       const context = canvas.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
       if (!context) throw new Error("canvas is unavailable");
-      // WebP 保留透明通道且体积更小；不支持时退回 JPEG（透明区域填白）。
+      // JPEG 无透明通道，先填白底再绘制，避免透明区域变成黑块。
       context.fillStyle = "#ffffff";
       context.fillRect(0, 0, width, height);
       context.drawImage(source, 0, 0, width, height);
@@ -116,7 +110,7 @@ export async function compressImageForUpload(file: File): Promise<CompressedImag
     return {
       data: await blob.arrayBuffer(),
       mime: blob.type || "image/jpeg",
-      filename: replaceExtension(file.name, blob.type || "image/jpeg"),
+      filename: replaceExtension(file.name),
       originalBytes: file.size,
       width: canvas.width,
       height: canvas.height,

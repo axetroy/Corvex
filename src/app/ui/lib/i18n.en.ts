@@ -994,7 +994,7 @@ export const en = {
   modelManagerActive: "Active",
   modelManagerVision: "Vision",
   modelManagerVisionHint: "Model accepts images in conversation attachments; use Test model to verify before enabling",
-  modelTestVisionFailed: "Vision test failed — check the HTTP status below. 5xx with a decode/speculative-batch error usually means the provider's inference pipeline rejected the image payload, not that the model lacks vision.",
+  modelTestVisionFailed: "Vision test failed — see the HTTP status below. A 5xx with 'speculative batch' is a known llama.cpp issue: speculative decoding (--spec-type draft-*) breaks multimodal requests. Disable it on the model server; it is not a lack of vision support.",
   modelManagerName: "Model name",
   modelManagerSaved: "Saved",
   settingsTabWorkflow: "Workflow",
