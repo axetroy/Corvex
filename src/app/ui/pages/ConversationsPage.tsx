@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import type { Layout } from "react-resizable-panels";
 import { Button, Modal, Space, Tabs, Tag, Typography } from "antd";
@@ -275,8 +275,42 @@ function SubagentCard({
   );
 }
 
+/**
+ * 单条助手正文的 Markdown 渲染。单独抽成 memo 组件：文本不变时跳过重渲染，
+ * 避免流式刷新 / 轮询时把历史轮次的 Markdown 全部重新解析。
+ */
+const AssistantMarkdown = memo(function AssistantMarkdown({
+  text, codeComponentsProps,
+}: {
+  text: string;
+  codeComponentsProps: ReturnType<typeof buildCodeComponentsProps>;
+}) {
+  return (
+    <XMarkdown
+      content={text}
+      escapeRawHtml
+      openLinksInNewTab
+      components={markdownCodeComponents}
+      componentsProps={codeComponentsProps}
+    />
+  );
+});
+
+/** 构造传给 Markdown 代码组件的稳定 props；仅在 copy 变化时重建。 */
+function buildCodeComponentsProps(copy: Copy) {
+  return {
+    code: {
+      copy,
+      copiedLabel: copy.codeCopied,
+      failedLabel: copy.codeCopyFailed,
+      diagramLoadingLabel: copy.diagramLoading,
+      diagramFailedLabel: copy.diagramFailed,
+    },
+  };
+}
+
 /** 单条消息的正文：助手回复按 Markdown 渲染并提供复制，用户消息保持纯文本。 */
-function MessageContent({
+const MessageContent = memo(function MessageContent({
   message,
   copy,
   streaming,
@@ -321,23 +355,9 @@ function MessageContent({
   showSuggestions?: boolean;
 }) {
   const [messageExpanded, setMessageExpanded] = useState(false);
-  const codeComponentsProps = useMemo(() => ({
-    code: {
-      copy,
-      copiedLabel: copy.codeCopied,
-      failedLabel: copy.codeCopyFailed,
-      diagramLoadingLabel: copy.diagramLoading,
-      diagramFailedLabel: copy.diagramFailed,
-    },
-  }), [copy]);
+  const codeComponentsProps = useMemo(() => buildCodeComponentsProps(copy), [copy]);
   const renderAssistantText = useCallback((text: string) => (
-    <XMarkdown
-      content={text}
-      escapeRawHtml
-      openLinksInNewTab
-      components={markdownCodeComponents}
-      componentsProps={codeComponentsProps}
-    />
+    <AssistantMarkdown text={text} codeComponentsProps={codeComponentsProps} />
   ), [codeComponentsProps]);
   if (message.role === "user") {
     const isLong = message.content.split("\n").length > 8 || message.content.length > 800;
@@ -500,7 +520,7 @@ function MessageContent({
       ) : null}
     </div>
   );
-}
+});
 
 export function ConversationsPage({
   conversationId, copy, locale, refreshToken, stickyQuestion = true,
@@ -678,6 +698,16 @@ export function ConversationsPage({
     if (hasActiveTurn) for (const item of subagents) byId.set(item.id, item);
     return [...byId.values()];
   }, [conversation?.subagentRuns, subagents, hasActiveTurn]);
+  // 按轮次预分组：气泡循环里直接按 turnId 查表，避免对每条消息重复 filter 全部子代理。
+  const subagentsByTurn = useMemo(() => {
+    const byTurn = new Map<string, Array<Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>>();
+    for (const item of allSubagents) {
+      const list = byTurn.get(item.turnId) ?? [];
+      list.push(item);
+      byTurn.set(item.turnId, list);
+    }
+    return byTurn;
+  }, [allSubagents]);
   useEffect(() => {
     let active = true;
     if (!selectedConversationId) {
@@ -1509,16 +1539,16 @@ export function ConversationsPage({
   }
 
   // 插话显示在所属轮次的过程时间线里，不再作为顶层用户气泡出现，避免看起来像另开了一段对话。
-  const transcriptMessages = (currentConversation?.messages ?? [])
+  const transcriptMessages = useMemo(() => (currentConversation?.messages ?? [])
     .filter((message) => message.kind !== "interjection")
     .map((message) =>
     message.role === "assistant" && message.status === "running" && streamedReply?.turnId === message.turnId
       ? { ...message, content: streamedReply.text }
       : message,
-  );
+  ), [currentConversation?.messages, streamedReply]);
   // 只有最后一条消息（最新一轮）的建议才有效；用户继续提问后旧建议隐藏。
   const lastMessageId = transcriptMessages.at(-1)?.id;
-  const bubbleItems: BubbleItemType[] = transcriptMessages.flatMap((message, index) => {
+  const bubbleItems: BubbleItemType[] = useMemo(() => transcriptMessages.flatMap((message, index) => {
     const streaming = message.role === "assistant" && message.status === "running" &&
       streamedReply?.turnId === message.turnId;
     // 分割项必须独立于用户气泡，否则会挤在消息文本里。
@@ -1635,7 +1665,7 @@ export function ConversationsPage({
         waitingSince={streaming ? waitingSince : null}
         progress={streaming ? progress : undefined}
         deadline={streaming ? deadline : undefined}
-        subagents={allSubagents.filter((item) => item.turnId === message.turnId)}
+        subagents={message.turnId ? subagentsByTurn.get(message.turnId) : undefined}
         onSubagentSteer={streaming ? steerSubagent : undefined}
         onSubagentCancel={streaming ? cancelSubagent : undefined}
         execs={execs}
@@ -1652,34 +1682,49 @@ export function ConversationsPage({
       status: message.status === "failed" ? "error" : message.status === "completed" ? "success" : undefined,
     };
     return [...checkpointItem, bubble];
-  });
+  }), [transcriptMessages, streamedReply, selectedConversationId, timelineByTurn, scheduleCardsByTurn, execsByTurn, copy, locale, refreshToken, onConversationChange, onRefresh, stickyQuestion, activeTurnNavId, waitingSince, progress, deadline, subagentsByTurn]);
 
-  let userTurnNumber = 0;
-  const turnNavItems = transcriptMessages.flatMap((message) => {
-    if (message.role !== "user") return [];
-    userTurnNumber += 1;
-    return [{
-      id: message.id,
-      index: userTurnNumber,
-      summary: message.content.trim().replace(/\s+/g, " ").slice(0, 120) || copy.none,
-      createdAt: message.createdAt,
-    }];
-  });
+  const turnNavItems = useMemo(() => {
+    let userTurnNumber = 0;
+    return transcriptMessages.flatMap((message) => {
+      if (message.role !== "user") return [];
+      userTurnNumber += 1;
+      return [{
+        id: message.id,
+        index: userTurnNumber,
+        summary: message.content.trim().replace(/\s+/g, " ").slice(0, 120) || copy.none,
+        createdAt: message.createdAt,
+      }];
+    });
+  }, [transcriptMessages, copy]);
 
-  function handleTranscriptScroll() {
+  // 滚动事件用 rAF 节流：每帧最多测量一次，避免长会话滚动时每事件 O(turns) 次强制 reflow。
+  const scrollRafRef = useRef<number | null>(null);
+  const measureTranscriptScroll = useCallback(() => {
+    scrollRafRef.current = null;
     const pane = transcriptPaneRef.current;
     if (!pane) return;
     const distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
     pinnedToBottom.current = distance < 72;
-    setShowScrollBottom(distance > 160);
+    setShowScrollBottom((current) => {
+      const next = distance > 160;
+      return current === next ? current : next;
+    });
     const paneTop = pane.getBoundingClientRect().top;
     let active = turnNavItems[0]?.id ?? "";
     for (const item of turnNavItems) {
       const element = pane.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(item.id)}"]`);
       if (element && element.getBoundingClientRect().top - paneTop <= 80) active = item.id;
     }
-    setActiveTurnNavId(active);
-  }
+    setActiveTurnNavId((current) => (current === active ? current : active));
+  }, [turnNavItems]);
+  const handleTranscriptScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(measureTranscriptScroll);
+  }, [measureTranscriptScroll]);
+  useEffect(() => () => {
+    if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
+  }, []);
 
   function scrollToTurn(turnId: string) {
     const pane = transcriptPaneRef.current;
