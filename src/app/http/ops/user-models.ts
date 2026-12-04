@@ -143,10 +143,11 @@ export function registerUserModelRoutes(app: FastifyInstance, ctx: OpsContext): 
           return;
         }
         const name = typeof body.name === "string" ? body.name.trim() : "";
+        const supportsVision = body.supportsVision === true;
         const apiKey = typeof body.apiKey === "string" && body.apiKey && body.apiKey !== secretSettingPlaceholder
           ? body.apiKey
           : provider.apiKey;
-        sendJson(reply, 200, await testModelConnection(provider.baseUrl, apiKey, name));
+        sendJson(reply, 200, await testModelConnection(provider.baseUrl, apiKey, name, supportsVision));
       });
 
       me.post("/model-providers", async (request, reply) => {

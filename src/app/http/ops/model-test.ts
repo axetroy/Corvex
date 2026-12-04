@@ -60,20 +60,36 @@ export async function testProviderConnection(baseUrl: string, apiKey: string): P
 }
 
 /** 模型测试：用该模型发一次最小 chat 请求，验证名称、凭据与输出预算。 */
-export async function testModelConnection(baseUrl: string, apiKey: string, modelName: string): Promise<ModelTestResult> {
+export async function testModelConnection(
+  baseUrl: string,
+  apiKey: string,
+  modelName: string,
+  supportsVision?: boolean,
+): Promise<ModelTestResult> {
   if (!validHttpUrl(baseUrl)) return { ok: false, message: "invalid base url", latencyMs: 0 };
   if (!modelName.trim()) return { ok: false, message: "model name is required", latencyMs: 0 };
   const started = Date.now();
   try {
+    const body: Record<string, unknown> = {
+      model: modelName.trim(),
+      messages: [{ role: "user", content: "Reply with OK" }],
+      max_tokens: 1,
+      stream: false,
+    };
+    if (supportsVision) {
+      // 视觉模型额外验证图片输入：1x1 透明 PNG 的 Base64，最小字节数。
+      body.messages = [{
+        role: "user",
+        content: [
+          { type: "text", text: "Reply with OK" },
+          { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBkAAAABQABh+Lu1AAAAABJRU5ErkJggg==" } },
+        ],
+      }];
+    }
     const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", ...authHeaders(apiKey) },
-      body: JSON.stringify({
-        model: modelName.trim(),
-        messages: [{ role: "user", content: "Reply with OK" }],
-        max_tokens: 1,
-        stream: false,
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     });
     const latencyMs = Date.now() - started;

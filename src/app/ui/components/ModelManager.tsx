@@ -64,7 +64,7 @@ export function ModelManager({
   // 确认弹窗必须挂在 ConfigProvider 内，否则拿不到主题与 CSP nonce，样式会被浏览器拦掉。
   const [modal, modalContextHolder] = Modal.useModal();
 
-  function renderTestResult(result: TestResult | undefined) {
+  function renderTestResult(result: TestResult | undefined, isVisionTest: boolean) {
     if (!result) return null;
     const detail = [
       copy.modelTestLatency.replace("{value}", String(result.latencyMs)),
@@ -72,12 +72,13 @@ export function ModelManager({
       result.models !== undefined ? copy.modelTestModels.replace("{value}", String(result.models)) : "",
       result.ok ? "" : result.message,
     ].filter(Boolean).join(" · ");
+    const message = result.ok ? copy.modelTestSuccess : isVisionTest ? copy.modelTestVisionFailed : copy.modelTestFailed;
     return (
       <Alert
         className="settings-alert"
         type={result.ok ? "success" : "error"}
         showIcon
-        message={result.ok ? copy.modelTestSuccess : copy.modelTestFailed}
+        message={message}
         description={detail}
       />
     );
@@ -185,7 +186,7 @@ export function ModelManager({
     try {
       const result = await sendJson<TestResult>(
         `${apiBase}/${encodeURIComponent(modelTarget.provider.id)}/models/test`,
-        { name: modelDraft.name },
+        { name: modelDraft.name, supportsVision: modelDraft.supportsVision },
         copy,
         "POST",
       );
@@ -400,7 +401,7 @@ export function ModelManager({
         </div>
         <div className="settings-test-row">
           <Button loading={testingProvider} onClick={() => void testProviderDraft()}>{copy.modelTestConnection}</Button>
-          {renderTestResult(providerTest)}
+          {renderTestResult(providerTest, false)}
         </div>
       </Modal>
       <Modal
@@ -454,7 +455,7 @@ export function ModelManager({
         </div>
         <div className="settings-test-row">
           <Button loading={testingModel} onClick={() => void testModelDraft()}>{copy.modelTestModel}</Button>
-          {renderTestResult(modelTest)}
+          {renderTestResult(modelTest, modelDraft.supportsVision)}
         </div>
       </Modal>
     </Panel>
