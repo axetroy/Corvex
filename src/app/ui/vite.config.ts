@@ -5,11 +5,16 @@ import { defineConfig } from "vite";
 /**
  * Agent 控制台构建配置：源码在本目录，产物写入 dist/app/ui，
  * 由 Server 以 `/ops/` 前缀提供；`base` 必须与静态路由一致。
+ *
+ * React Compiler 默认开启：在构建期自动插入 memo 化，减少长会话的重复渲染。
+ * 出现异常时设 `CORVEX_REACT_COMPILER=0` 回退到手工 memo 版本。
  */
+const reactCompiler = process.env.CORVEX_REACT_COMPILER !== "0";
+
 export default defineConfig({
   root: "src/app/ui",
   base: "/ops/",
-  plugins: [react()],
+  plugins: [react(reactCompiler ? { compiler: true } : {})],
   // Vite 的 root 在 src/app/ui，显式指定 PostCSS 插件，避免配置查找路径歧义。
   css: { postcss: { plugins: [nesting()] } },
   build: {
