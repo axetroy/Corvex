@@ -77,20 +77,20 @@ export async function testModelConnection(
       stream: false,
     };
     if (supportsVision) {
-      // 视觉验证：1x1 透明 PNG 的 Base64（约 68 字节），最小可解码尺寸。
-      // OpenAI 兼容端点用 image_url 多模态块；视觉推理管线（speculative decoding）
-      // 在 max_tokens=1 时可能报 "speculative batch" 错误，故视觉请求放宽到 32 tokens。
-      // 超时从 15s 放宽到 60s：视觉推理首包耗时显著高于纯文本。
-      const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBkAAAABQABh+Lu1AAAAABJRU5ErkJggg==";
+      // 视觉验证：用 16x16 的不透明彩色 PNG（461 字节）。此前的 1x1 全透明 RGBA 图
+      // 对视觉编码器是退化输入，部分推理管线会报 "decode() failed: failed to process
+      // speculative batch"，即使模型本身支持视觉 —— 用它探测会让测试永远失败。
+      // image_url 的 data URL 格式与 Pi SDK 运行时一致（data:<mime>;base64,<data>）。
+      // 视觉请求放宽到 32 tokens、超时 60s：视觉推理首包耗时显著高于纯文本。
+      const testPng = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAABlElEQVR4nBWRURFEMQjEkFAJSKgEJFQCEiohEiqhEpCAhEpAAhLuHt87THYjIgxBhSmYsAQXtoBwhCuEkMITSmhBZDAGOpgDG6yBD/aAwRncQQxy8AY16IGIMhRVpmLKUlzZCspRrhJKKk8ppRWRyZjoZE5ssiY+2RMmZ3InMcnJm9SkJyLGMNSYhhnLcGMbGMe4RhhpPKOMNkQWY6GLubDFWvhiL1icxV3EIhdvUYteiDjDUWc65izHne3gHOc64aTznHLaEdmMjW7mxjZr45u9YXM2dxOb3LxNbXoj8g2IfiWxDwT/wt8duBCQ8KCg/3rkMA56mAc7rIMf9vni53APccjDO9Shz9/DZVz0Mi92WRe/7Ps9P5d7iUte3qUuff8eghFoMAMLVuDBjg/lBDeIIIMXVNDx95CMRJOZWLIST3Z+4Ce5SSSZvKSSzr+Hx3joYz7ssR7+2O+reR73EY98vEc9+v09FKPQYhZWrMKLXd8op7hFFFm8ooquv4dmNNrMxprVeLP7m/A0t4kmm9dU080PiAJwEDqK72wAAAAASUVORK5CYII=";
       body.messages = [{
         role: "user",
         content: [
           { type: "text", text: "Reply with OK" },
-          { type: "image_url", image_url: { url: `data:image/png;base64,${tinyPng}` } },
+          { type: "image_url", image_url: { url: `data:image/png;base64,${testPng}` } },
         ],
       }];
       body.max_tokens = 32;
-      body.stream = false;
     }
     const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
