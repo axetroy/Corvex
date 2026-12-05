@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { fetchJson } from "../lib/api.js";
+import { useEffect, useRef, useState } from "react";
 import { formatDate } from "../lib/format.js";
 import type { Copy, Locale } from "../lib/i18n.js";
 
@@ -37,23 +36,36 @@ export function ContextBrief({ conversationId, copy, locale, refreshToken, onOpe
   const [cacheStats, setCacheStats] = useState<CacheStats>();
   const [count, setCount] = useState(0);
 
+  // 每次刷新先取 ETag：会话上下文不变（常见：用户停在某轮等下一条消息时）则跳过
+  // 全部 setState，避免 15s tick 在简讯上制造空转重渲染；内容变化才写状态。
+  const etagRef = useRef<string | null>(null);
+  useEffect(() => {
+    etagRef.current = null;
+  }, [conversationId, copy]);
   useEffect(() => {
     let active = true;
-    fetchJson<{ snapshots: SnapshotSummary[]; cacheStats?: CacheStats }>(
-      `/api/ops/conversations/${encodeURIComponent(conversationId)}/context`, copy,
-    ).then((result) => {
-      if (!active) return;
-      setLatest(result.snapshots?.[0]);
-      setCacheStats(result.cacheStats);
-      setCount(result.snapshots?.length ?? 0);
-    }).catch(() => {
-      // 简讯是可选信息；读取失败时静默隐藏，不影响输入与发送。
-      if (active) {
-        setLatest(undefined);
-        setCacheStats(undefined);
-        setCount(0);
-      }
-    });
+    const init: RequestInit = { cache: "no-store", headers: { accept: "application/json" } };
+    if (etagRef.current) init.headers = { accept: "application/json", "if-none-match": etagRef.current };
+    fetch(`/api/ops/conversations/${encodeURIComponent(conversationId)}/context`, init)
+      .then(async (response) => {
+        if (!active) return;
+        if (response.status === 304) return; // 内容未变：保持旧简讯，不触发重渲染。
+        if (!response.ok) throw new Error(String(response.status));
+        const etag = response.headers.get("etag");
+        if (etag) etagRef.current = etag;
+        const result = (await response.json()) as { snapshots: SnapshotSummary[]; cacheStats?: CacheStats };
+        setLatest(result.snapshots?.[0]);
+        setCacheStats(result.cacheStats);
+        setCount(result.snapshots?.length ?? 0);
+      }).catch(() => {
+        // 简讯是可选信息；读取失败时静默隐藏，不影响输入与发送。
+        if (active) {
+          etagRef.current = null;
+          setLatest(undefined);
+          setCacheStats(undefined);
+          setCount(0);
+        }
+      });
     return () => { active = false; };
   }, [conversationId, copy, refreshToken]);
 

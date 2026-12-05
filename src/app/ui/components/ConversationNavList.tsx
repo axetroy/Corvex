@@ -67,12 +67,26 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
 
   useEffect(() => {
     let active = true;
+    const isPoll = refreshToken !== 0 && offset === 0 && !showArchived;
     fetchJson<ConversationPage>(
       `/api/ops/conversations?limit=${conversationPageSize}&offset=${offset}&archived=${showArchived}`,
       copy,
     )
       .then((page) => {
         if (!active) return;
+        if (isPoll) {
+          // 轮询刷新：只有条目或总数真正变化才写状态，避免每次 tick 重建
+          // 列表项的 useMemo 缓存（15s 空转重渲染的来源）。
+          setConversations((current) => {
+            const sameLength = current.length === page.items.length;
+            const sameContent = sameLength && current.every((item, index) =>
+              JSON.stringify(item) === JSON.stringify(page.items[index]));
+            if (sameContent) return current;
+            return page.items;
+          });
+          setTotal((current) => (current === page.total ? current : page.total));
+          return;
+        }
         setConversations((current) => {
           if (offset === 0) return page.items;
           const byId = new Map(current.map((item) => [item.id, item]));

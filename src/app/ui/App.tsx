@@ -231,9 +231,23 @@ export function App() {
     return () => window.removeEventListener("languagechange", update);
   }, []);
 
+  // 15s 轮询 tick 在标签页不可见时跳过：后台重渲染没有意义，回到前台补一次。
   useEffect(() => {
-    const timer = window.setInterval(() => setRefreshToken((value) => value + 1), refreshIntervalMs);
-    return () => window.clearInterval(timer);
+    let lastTick = Date.now();
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      lastTick = Date.now();
+      setRefreshToken((value) => value + 1);
+    }, refreshIntervalMs);
+    const onVisibilityChange = () => {
+      // 回到前台且距上次刷新已隔一个周期时，立即补一次，而不是等到下一个 tick。
+      if (!document.hidden && Date.now() - lastTick >= refreshIntervalMs) setRefreshToken((value) => value + 1);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
 
   // 未知路由回到对话页，避免停留在空白页。
