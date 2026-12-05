@@ -16,13 +16,17 @@ describe("conversation render performance", () => {
   });
 
   it("splits streaming and history bubbles so a 60ms flush only re-renders the active turn", () => {
-    // 历史气泡与流式气泡各自 memo 化；流式 60ms 刷新只重建正在输出的那一条。
-    expect(page).toContain("const MessageBubble = memo(");
-    expect(page).toContain("const historyBubbleItems: ReactElement[] = useMemo(");
-    expect(page).toContain("const streamingBubbleItems: ReactElement[] = useMemo(");
-    expect(page).toContain("const bubbleItems: ReactElement[] = useMemo(");
+    // 历史气泡与流式气泡各自构造；流式 60ms 刷新只重建正在输出的那一条。
+    // 每条正文走 memo 组件 MessageContent，文本不变时跳过重渲染。
+    expect(page).toContain("function buildMessageBubble(");
+    expect(page).toContain("const MessageContent = memo(");
+    expect(page).toContain("const historyBubbleItems: BubbleItemType[] = useMemo(");
+    expect(page).toContain("const streamingBubbleItems: BubbleItemType[] = useMemo(");
+    expect(page).toContain("const bubbleItems: BubbleItemType[] = useMemo(");
     expect(page).toContain("const baseTranscript = useMemo(");
     expect(page).toContain("const turnNavItems = useMemo(");
+    // 气泡描述项直接交给 Bubble.List，不能再包一层组件元素（否则 content 为空）。
+    expect(page).toContain("items={bubbleItems}");
   });
 
   it("keeps the history memo stable during streaming by reading SSE maps through refs", () => {

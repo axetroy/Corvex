@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import type { Layout } from "react-resizable-panels";
 import { Button, Modal, Space, Tabs, Tag, Typography } from "antd";
@@ -527,12 +527,11 @@ const MessageContent = memo(function MessageContent({
 
 
 /**
- * 单条消息气泡（含其检查点分隔项）：memo 化后流式 60ms 刷新 / 15s 轮询只重渲
- * 内容真正变化的气泡，长历史转录保持引用稳定、不进入 reconcile 热路径。
- * 返回 JSX 数组而非 BubbleItemType[]：子项靠 React key 去重，memo 浅比较看的是
- * 子元素引用，历史项引用稳定时整段直接跳过。
+ * 构造单条消息的气泡描述项（含其检查点分隔项），返回 BubbleItemType[] 供 Bubble.List 消费。
+ * 每条消息正文走 memo 组件 MessageContent：文本不变时跳过重渲染，避免流式刷新 / 轮询时
+ * 把历史轮次的 Markdown 全部重新解析。历史段数组引用在流式期间保持稳定（见 historyBubbleItems）。
  */
-const MessageBubble = memo(function MessageBubble({
+function buildMessageBubble({
   message,
   previousTurnId,
   conversationId,
@@ -631,25 +630,8 @@ const MessageBubble = memo(function MessageBubble({
     // 首 token 前的等待提示由 MessageContent 自己渲染，避免与 Bubble 的 loading 重复。
     loading: false,
   };
-  return [
-    ...checkpointItems.map((item, index) => (
-      <Bubble
-        key={item.key}
-        role="divider"
-        content={item.content}
-        data-index={index}
-      />
-    )),
-    <Bubble
-      key={bubble.key}
-      role={bubble.role}
-      header={bubble.header}
-      content={bubble.content}
-      classNames={bubble.classNames}
-      loading={false}
-    />,
-  ];
-});
+  return [...checkpointItems, bubble];
+}
 
 export function ConversationsPage({
   conversationId, copy, locale, refreshToken, stickyQuestion = true,
@@ -1782,7 +1764,7 @@ export function ConversationsPage({
   }
 
   /** 历史气泡：只依赖详情、语言与 15s tick，流式 60ms 刷新完全不参与。 */
-  const historyBubbleItems: ReactElement[] = useMemo(() => baseTranscript.flatMap((message, index) => {
+  const historyBubbleItems: BubbleItemType[] = useMemo(() => baseTranscript.flatMap((message, index) => {
     const previousTurnId = baseTranscript[index - 1]?.turnId ?? undefined;
     const persisted = persistedTimelineFor(message);
     // 历史段读 ref 里的实时 map（正在流式的轮次其历史副本会被丢弃）；依赖不含 map 本身。
@@ -1793,30 +1775,29 @@ export function ConversationsPage({
     // 已结束轮次从落库输出回放 exec；运行中轮次走流式分支。
     const execs = replayExecsFromProcess(message.process);
     const cards = scheduledCardsFor(message);
-    return <MessageBubble
-      key={`history-${message.id}`}
-      message={message}
-      previousTurnId={previousTurnId}
-      conversationId={selectedConversationId}
-      timeline={timeline}
-      execs={execs}
-      cards={cards}
-      streaming={false}
-      sticky={stickyQuestion && message.role === "user" && message.id === activeTurnNavId}
-      lastMessage={message.id === baseTranscript[baseTranscript.length - 1]?.id}
-      copy={copy}
-      locale={locale}
-      refreshToken={refreshToken}
-      onConversationChange={onConversationChange}
-      onCheckpointChanged={checkpointChanged}
-      onPreviewAttachment={stableOnPreviewAttachment}
-      onSuggestion={stableOnSuggestion}
-    />;
+    return buildMessageBubble({
+      message,
+      previousTurnId,
+      conversationId: selectedConversationId,
+      timeline,
+      execs,
+      cards,
+      streaming: false,
+      sticky: stickyQuestion && message.role === "user" && message.id === activeTurnNavId,
+      lastMessage: message.id === baseTranscript[baseTranscript.length - 1]?.id,
+      copy,
+      locale,
+      refreshToken,
+      onConversationChange,
+      onCheckpointChanged: checkpointChanged,
+      onPreviewAttachment: stableOnPreviewAttachment,
+      onSuggestion: stableOnSuggestion,
+    });
   // 历史段只关心落库数据；SSE 派生 map 通过 ref 读取，不进依赖，流式 60ms 刷新不触发重建。
   }), [baseTranscript, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
 
   /** 正在流式输出的气泡：60ms 刷新只重建这一条，历史段保持引用稳定。 */
-  const streamingBubbleItems: ReactElement[] = useMemo(() => {
+  const streamingBubbleItems: BubbleItemType[] = useMemo(() => {
     const turnId = streamedReply?.turnId;
     if (!turnId) return [];
     const index = baseTranscript.findIndex((message) => message.role === "assistant"
@@ -1834,34 +1815,33 @@ export function ConversationsPage({
     // 运行中展示实时 exec 流；已结束则从落库输出回放，刷新后终端仍在。
     const execs = message.turnId ? execsByTurn[message.turnId] : undefined;
     const cards = scheduledCardsFor(message);
-    return [<MessageBubble
-      key={`streaming-${message.id}`}
-      message={streamed}
-      previousTurnId={baseTranscript[index - 1]?.turnId ?? undefined}
-      conversationId={selectedConversationId}
-      timeline={timeline}
-      execs={execs}
-      cards={cards}
-      streaming
-      sticky={false}
-      lastMessage
-      copy={copy}
-      locale={locale}
-      refreshToken={refreshToken}
-      waitingSince={waitingSince ?? undefined}
-      progress={progress}
-      deadline={deadline}
-      subagents={message.turnId ? subagentsByTurn.get(message.turnId) : undefined}
-      onConversationChange={onConversationChange}
-      onCheckpointChanged={checkpointChanged}
-      onPreviewAttachment={stableOnPreviewAttachment}
-      onSuggestion={stableOnSuggestion}
-      onSubagentSteer={stableOnSubagentSteer}
-      onSubagentCancel={stableOnSubagentCancel}
-    />];
+    return buildMessageBubble({
+      message: streamed,
+      previousTurnId: baseTranscript[index - 1]?.turnId ?? undefined,
+      conversationId: selectedConversationId,
+      timeline,
+      execs,
+      cards,
+      streaming: true,
+      sticky: false,
+      lastMessage: true,
+      copy,
+      locale,
+      refreshToken,
+      waitingSince: waitingSince ?? undefined,
+      progress,
+      deadline,
+      subagents: message.turnId ? subagentsByTurn.get(message.turnId) : undefined,
+      onConversationChange,
+      onCheckpointChanged: checkpointChanged,
+      onPreviewAttachment: stableOnPreviewAttachment,
+      onSuggestion: stableOnSuggestion,
+      onSubagentSteer: stableOnSubagentSteer,
+      onSubagentCancel: stableOnSubagentCancel,
+    });
   }, [streamedReply, baseTranscript, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, waitingSince, progress, deadline, subagentsByTurn, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion, stableOnSubagentSteer, stableOnSubagentCancel]);
 
-  const bubbleItems: ReactElement[] = useMemo(() => {
+  const bubbleItems: BubbleItemType[] = useMemo(() => {
     const turnId = streamedReply?.turnId;
     if (!turnId) return historyBubbleItems;
     const index = baseTranscript.findIndex((message) => message.turnId === turnId);
@@ -2151,7 +2131,7 @@ export function ConversationsPage({
                       ) : currentConversation && bubbleItems.length ? (
                         <Bubble.List
                           className="conversation-transcript"
-                          items={bubbleItems as unknown as BubbleItemType[]}
+                          items={bubbleItems}
                           role={{
                             user: { placement: "end", variant: "filled" },
                             ai: { placement: "start", variant: "outlined" },
