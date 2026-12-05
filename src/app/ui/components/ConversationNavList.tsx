@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dropdown, Modal, Typography } from "antd";
 import { Conversations } from "@ant-design/x";
 import type { ConversationItemType } from "@ant-design/x";
@@ -49,6 +49,54 @@ interface Props {
   onRefresh: () => void;
 }
 
+interface ConversationListProps {
+  items: ConversationItemType[];
+  projectNames: Map<string, string>;
+  activeKey: string | undefined;
+  expandedGroups: string[];
+  onActiveChange: (key: string) => void;
+  onExpandChange: (keys: string[]) => void;
+}
+
+/**
+ * 纯展示的会话列表：只在条目、选中项、展开状态变化时重渲染。
+ *
+ * 外壳每 15s 的刷新 tick 会带着新 props 重渲染父组件，而列表每行都包含一个
+ * Dropdown 与若干 rc 组件；把这一层拆成 memo，避免空闲时重建全部行。
+ */
+const ConversationList = memo(function ConversationList({
+  items, projectNames, activeKey, expandedGroups, onActiveChange, onExpandChange,
+}: ConversationListProps) {
+  // groupable 保持稳定引用：否则 Conversations 每次渲染都会重新分组。
+  const groupable = useMemo(() => ({
+    label: (group: string) => {
+      const projectName = projectNames.get(String(group)) ?? String(group);
+      return (
+        <span className="conversation-group-label" title={projectName}>
+          <span
+            className="conversation-group-dot"
+            style={{ backgroundColor: conversationGroupColor(String(group)) }}
+            aria-hidden="true"
+          />
+          <span className="conversation-group-name">{projectName}</span>
+        </span>
+      );
+    },
+    collapsible: true,
+    expandedKeys: expandedGroups,
+    onExpand: onExpandChange,
+  }), [projectNames, expandedGroups, onExpandChange]);
+
+  return (
+    <Conversations
+      items={items}
+      activeKey={activeKey}
+      onActiveChange={onActiveChange}
+      groupable={groupable}
+    />
+  );
+});
+
 /**
  * 左侧导航里的会话列表：会话是侧栏的主对象，选中即切换路由。
  * 列表数据、归档与删除都在这里自持，右侧工作区只负责当前会话的内容。
@@ -64,6 +112,9 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
   /** 加载更多时记住视口顶部的会话，新页到达后滚回同一条，避免列表跳动。 */
   const listRef = useRef<HTMLDivElement>(null);
   const scrollAnchorRef = useRef<string | null>(null);
+  // 列表项 JSX 被缓存，删除确认里读 ref 才能拿到当前选中的会话，而不是缓存时的值。
+  const conversationIdRef = useRef(conversationId);
+  conversationIdRef.current = conversationId;
 
   useEffect(() => {
     let active = true;
@@ -155,7 +206,19 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
     });
     return { items, groupKeys: [...new Set(items.map((item) => item.group!))], projectNames };
   }, [sorted, copy]);
-  const expandedGroups = groupKeys.filter((group) => !collapsedGroups.has(group));
+  // 展开的分组与两个回调都保持稳定引用，memo 的列表才不会随父组件重渲染。
+  const expandedGroups = useMemo(
+    () => groupKeys.filter((group) => !collapsedGroups.has(group)),
+    [groupKeys, collapsedGroups],
+  );
+  const handleActiveChange = useCallback((key: string) => {
+    if (key) onConversationChange(key);
+  }, [onConversationChange]);
+  const handleExpandChange = useCallback((keys: string[]) => {
+    const collapsed = new Set(groupKeys.filter((group) => !keys.includes(group)));
+    setCollapsedGroups(collapsed);
+    saveCollapsedGroups(collapsed);
+  }, [groupKeys]);
 
   async function changeArchived(item: ConversationSummary, archived: boolean) {
     setError("");
@@ -206,7 +269,7 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
               .replace("{status}", String(result.status))
               .replace("{message}", (await result.text()).trim() || result.statusText));
           }
-          if (conversationId === item.id) onConversationChange("");
+          if (conversationIdRef.current === item.id) onConversationChange("");
           onRefresh();
         } catch (cause) {
           setError(errorMessage(cause));
@@ -240,32 +303,13 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
       </div>
       <div className="conversation-sidebar-list" ref={listRef}>
         {items.length ? (
-          <Conversations
+          <ConversationList
             items={items}
+            projectNames={projectNames}
             activeKey={conversationId || undefined}
-            onActiveChange={(key) => { if (key) onConversationChange(key); }}
-            groupable={{
-              label: (group) => {
-                const projectName = projectNames.get(String(group)) ?? String(group);
-                return (
-                  <span className="conversation-group-label" title={projectName}>
-                    <span
-                      className="conversation-group-dot"
-                      style={{ backgroundColor: conversationGroupColor(String(group)) }}
-                      aria-hidden="true"
-                    />
-                    <span className="conversation-group-name">{projectName}</span>
-                  </span>
-                );
-              },
-              collapsible: true,
-              expandedKeys: expandedGroups,
-              onExpand: (keys) => {
-                const collapsed = new Set(groupKeys.filter((group) => !keys.includes(group)));
-                setCollapsedGroups(collapsed);
-                saveCollapsedGroups(collapsed);
-              },
-            }}
+            expandedGroups={expandedGroups}
+            onActiveChange={handleActiveChange}
+            onExpandChange={handleExpandChange}
           />
         ) : <Empty>{copy.noConversations}</Empty>}
         {conversations.length < total ? (

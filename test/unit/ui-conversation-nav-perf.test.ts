@@ -1,0 +1,33 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+function source(path: string): string {
+  return readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+}
+
+describe("sidebar conversation list rendering", () => {
+  const nav = source("src/app/ui/components/ConversationNavList.tsx");
+
+  it("isolates the list rows in a memoized component", () => {
+    // 外壳每 15s 的刷新 tick 不应重建全部行（每行含 Dropdown）。
+    expect(nav).toContain("const ConversationList = memo(function ConversationList(");
+    expect(nav).toContain("<ConversationList");
+  });
+
+  it("passes stable callbacks and grouping props", () => {
+    // 内联 groupable / onActiveChange 会让分组与所有行重新渲染。
+    expect(nav).toContain("groupable={groupable}");
+    expect(nav).toContain("onActiveChange={onActiveChange}");
+    expect(nav).toContain("const handleActiveChange = useCallback(");
+    expect(nav).toContain("const handleExpandChange = useCallback(");
+    expect(nav).toContain("const expandedGroups = useMemo(");
+    expect(nav).not.toContain("onActiveChange={(key) =>");
+    expect(nav).not.toContain("groupable={{");
+  });
+
+  it("reads the selected conversation through a ref inside cached rows", () => {
+    // 列表项 JSX 被缓存后，删除确认必须读 ref 才不会用切换前的会话 id。
+    expect(nav).toContain("const conversationIdRef = useRef(conversationId);");
+    expect(nav).toContain("if (conversationIdRef.current === item.id)");
+  });
+});
