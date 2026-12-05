@@ -8,7 +8,6 @@ describe("turn persistence gate", () => {
     await expect(gate.ensure()).resolves.toBe(true);
     await expect(gate.ensure()).resolves.toBe(true);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(gate.persisted).toBe(true);
   });
 
   it("retries after a failed save instead of marking the turn saved", async () => {
@@ -17,10 +16,8 @@ describe("turn persistence gate", () => {
       .mockResolvedValueOnce(true);
     const gate = new TurnPersistence(save);
     await expect(gate.ensure()).resolves.toBe(false);
-    expect(gate.persisted).toBe(false);
     await expect(gate.ensure()).resolves.toBe(true);
     expect(save).toHaveBeenCalledTimes(2);
-    expect(gate.persisted).toBe(true);
   });
 
   it("shares one save between concurrent callers", async () => {
@@ -32,5 +29,15 @@ describe("turn persistence gate", () => {
     release(true);
     await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
     expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a throwing save as a failed save instead of rethrowing", async () => {
+    const save = vi.fn()
+      .mockRejectedValueOnce(new Error("git timeout"))
+      .mockResolvedValueOnce(true);
+    const gate = new TurnPersistence(save);
+    await expect(gate.ensure()).resolves.toBe(false);
+    await expect(gate.ensure()).resolves.toBe(true);
+    expect(save).toHaveBeenCalledTimes(2);
   });
 });

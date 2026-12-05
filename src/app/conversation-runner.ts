@@ -2504,7 +2504,7 @@ export class ConversationRunner {
         });
       }
       // 保存失败不把已经产出回答的轮次判死：persistChanges 已经推送了可见告警，
-      // 改动仍留在工作区，收尾阶段的兜底保存还会再试一次。
+      // 改动仍留在会话工作区，只有工作区被下一轮淘汰时才真的丢失。
       await persistTurn.ensure();
       const parsed = followupsResult && followupsSource === answer.content
         ? followupsResult
