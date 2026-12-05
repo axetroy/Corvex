@@ -6,9 +6,6 @@ import enUSLocale from "antd/locale/en_US";
 import zhCNLocale from "antd/locale/zh_CN";
 import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { Loading } from "./components/common.js";
-import { LandingPage } from "./pages/LandingPage.js";
-import { AdminConsole } from "./pages/AdminConsole.js";
-import { SetupPage } from "./pages/SetupPage.js";
 import { UserAvatar } from "./components/UserAvatar.js";
 import { ThemeToggle } from "./components/ThemeToggle.js";
 import { NotificationToggle } from "./components/NotificationToggle.js";
@@ -34,6 +31,10 @@ import { prefersDark, readThemeMode, resolveTheme, resolveThemeMode, saveThemeMo
 import { readThemeColor } from "./lib/themeColor.js";
 
 // 各路由页面按需加载，让首屏只包含外壳，其余页面在导航时再取用。
+// 落地页、管理台与安装向导同样按需加载：它们各自很大，且只有对应入口才用得到。
+const LandingPage = lazy(() => import("./pages/LandingPage.js").then((module) => ({ default: module.LandingPage })));
+const AdminConsole = lazy(() => import("./pages/AdminConsole.js").then((module) => ({ default: module.AdminConsole })));
+const SetupPage = lazy(() => import("./pages/SetupPage.js").then((module) => ({ default: module.SetupPage })));
 const ConversationsPage = lazy(() => import("./pages/ConversationsPage.js").then((module) => ({ default: module.ConversationsPage })));
 const UserSettingsPage = lazy(() => import("./pages/UserSettingsPage.js").then((module) => ({ default: module.UserSettingsPage })));
 const ScheduledTasksPage = lazy(() => import("./pages/ScheduledTasksPage.js").then((module) => ({ default: module.ScheduledTasksPage })));
@@ -335,7 +336,9 @@ export function App() {
   if (window.location.pathname === "/") {
     return (
       <ConfigProvider locale={locale === "zh-CN" ? zhCNLocale : enUSLocale} csp={cspNonce ? { nonce: cspNonce } : undefined} theme={theme}>
-        <LandingPage copy={copy} locale={locale} onLocaleChange={changeLocale} />
+        <Suspense fallback={<div style={{ display: "grid", minHeight: "100vh", placeItems: "center" }}><Loading>{copy.loading}</Loading></div>}>
+          <LandingPage copy={copy} locale={locale} onLocaleChange={changeLocale} />
+        </Suspense>
       </ConfigProvider>
     );
   }
@@ -355,7 +358,7 @@ export function App() {
   if (route.startsWith("admin")) {
     return (
       <ConfigProvider locale={locale === "zh-CN" ? zhCNLocale : enUSLocale} csp={cspNonce ? { nonce: cspNonce } : undefined} theme={theme}>
-        <>
+        <Suspense fallback={<div style={{ display: "grid", minHeight: "100vh", placeItems: "center" }}><Loading>{copy.loading}</Loading></div>}>
           <AdminConsole
             copy={copy}
             locale={locale}
@@ -367,7 +370,7 @@ export function App() {
             onRefresh={refresh}
           />
           <FeedbackWidget copy={copy} />
-        </>
+        </Suspense>
       </ConfigProvider>
     );
   }
@@ -375,7 +378,9 @@ export function App() {
   if (route === "setup") {
     return (
       <ConfigProvider locale={locale === "zh-CN" ? zhCNLocale : enUSLocale} csp={cspNonce ? { nonce: cspNonce } : undefined} theme={theme}>
-        <SetupPage copy={copy} />
+        <Suspense fallback={<div style={{ display: "grid", minHeight: "100vh", placeItems: "center" }}><Loading>{copy.loading}</Loading></div>}>
+          <SetupPage copy={copy} />
+        </Suspense>
       </ConfigProvider>
     );
   }
