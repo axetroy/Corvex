@@ -11,6 +11,7 @@ import type { Copy, Locale } from "../lib/i18n.js";
 import type { ActiveConversation, ActiveConversationsResponse } from "../lib/types.js";
 import { AdminPage } from "../components/AdminPage.js";
 import { ErrorBanner } from "../components/common.js";
+import { useVisibilityGatedInterval } from "../lib/useVisibilityGatedInterval.js";
 import "./AdminActiveConversationsPage.css";
 
 interface Props {
@@ -44,13 +45,11 @@ export function AdminActiveConversationsPage({ copy, locale }: Props) {
     return () => { active = false; };
   }, [copy, token]);
 
+  // 3s 数据轮询在后台标签页暂停，回前台补一次；1s 时钟只驱动相对时间文案。
+  useVisibilityGatedInterval(() => setToken((value) => value + 1), refreshIntervalMs, true);
   useEffect(() => {
-    const timer = window.setInterval(() => setToken((value) => value + 1), refreshIntervalMs);
     const clock = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => {
-      window.clearInterval(timer);
-      window.clearInterval(clock);
-    };
+    return () => window.clearInterval(clock);
   }, []);
 
   /** 已运行时长由开始时间推导；非法时间戳显示占位，不抛异常打断整页。 */

@@ -1893,7 +1893,23 @@ export function ConversationsPage({
     });
   }, [baseTranscript, copy]);
 
-  // 滚动事件用 rAF 节流：每帧最多测量一次，避免长会话滚动时每事件 O(turns) 次强制 reflow。
+  // 缓存每轮的用户气泡锚点节点，避免滚动时每帧对每个轮次做 querySelector。
+  // 首次渲染时 pane 可能尚未挂载，故缓存构建放在测量回调里按需进行：
+  // turnNavItems 变化或缓存尚未绑定 pane 时重建，流式期间 turnNavItems 引用稳定则复用。
+  const turnNodeCacheRef = useRef<{ items: typeof turnNavItems; pane: HTMLElement | null; nodes: Map<string, HTMLElement> } | undefined>(undefined);
+  const ensureTurnNodeCache = useCallback((pane: HTMLElement) => {
+    const cache = turnNodeCacheRef.current;
+    if (cache && cache.items === turnNavItems && cache.pane === pane) return cache.nodes;
+    const nodes = new Map<string, HTMLElement>();
+    for (const item of turnNavItems) {
+      const element = pane.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(item.id)}"]`);
+      if (element) nodes.set(item.id, element);
+    }
+    turnNodeCacheRef.current = { items: turnNavItems, pane, nodes };
+    return nodes;
+  }, [turnNavItems]);
+
+  // 滚动事件用 rAF 节流：每帧最多测量一次，从缓存节点批量读取，避免长会话滚动时每帧 O(turns) 次 querySelector。
   const scrollRafRef = useRef<number | null>(null);
   const measureTranscriptScroll = useCallback(() => {
     scrollRafRef.current = null;
@@ -1905,14 +1921,16 @@ export function ConversationsPage({
       const next = distance > 160;
       return current === next ? current : next;
     });
+    const nodes = ensureTurnNodeCache(pane);
     const paneTop = pane.getBoundingClientRect().top;
     let active = turnNavItems[0]?.id ?? "";
+    // 从缓存节点读取（批量读、无写穿插，每帧仅一次布局）；不再每轮 querySelector。
     for (const item of turnNavItems) {
-      const element = pane.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(item.id)}"]`);
+      const element = nodes.get(item.id);
       if (element && element.getBoundingClientRect().top - paneTop <= 80) active = item.id;
     }
     setActiveTurnNavId((current) => (current === active ? current : active));
-  }, [turnNavItems]);
+  }, [turnNavItems, ensureTurnNodeCache]);
   const handleTranscriptScroll = useCallback(() => {
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(measureTranscriptScroll);

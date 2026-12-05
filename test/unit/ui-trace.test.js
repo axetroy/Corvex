@@ -291,4 +291,14 @@ describe("operations UI trace reconstruction", () => {
     expect(source).toContain("copy.conversationInterjection");
   });
 
+  it("mutates the selection rect directly during drag instead of setState per pointermove", () => {
+    const source = readFileSync("src/app/ui/components/TraceDiagram.tsx", "utf8");
+    // 拖拽期间直接改 DOM style，不再 setDrag 触发整图重渲。
+    expect(source).toContain("dragStartRef");
+    expect(source).toContain("selectionRectRef");
+    expect(source).not.toContain("setDrag(");
+    // pointermove 只改 style，不 setState。
+    expect(source).toContain("rect.style.width");
+  });
+
 });

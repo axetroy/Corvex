@@ -56,4 +56,12 @@ describe("conversation render performance", () => {
     expect(page).toContain("window.requestAnimationFrame(measureTranscriptScroll)");
     expect(page).toContain("window.cancelAnimationFrame(scrollRafRef.current)");
   });
+
+  it("caches turn anchor nodes so scrolling does not querySelector per turn per frame", () => {
+    // 滚动测量从缓存节点读取，不再每帧对每个轮次 querySelector。
+    expect(page).toContain("ensureTurnNodeCache");
+    expect(page).toContain("turnNodeCacheRef");
+    // 测量循环里用缓存 Map.get，而不是 querySelector。
+    expect(page).toContain("nodes.get(item.id)");
+  });
 });

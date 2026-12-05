@@ -207,7 +207,6 @@ interface DiagramProps {
 /** 轨迹视图：时间轴概览、活动列表与事件详情面板。 */
 export const TraceDiagram = memo(function TraceDiagram({ traces, turns, copy, locale, selection, onSelectionChange }: DiagramProps) {
   const [zoom, setZoom] = useState(1);
-  const [drag, setDrag] = useState<{ start: number; current: number }>();
   const [activeTab, setActiveTab] = useState<InspectorTab>("overview");
   const plot = useRef<HTMLDivElement | null>(null);
   const scroll = useRef<HTMLDivElement | null>(null);
@@ -300,6 +299,11 @@ export const TraceDiagram = memo(function TraceDiagram({ traces, turns, copy, lo
 
   const ticks = timelineTickCount(zoom);
 
+  // 拖拽框选期间直接改选择框 DOM 的 style，不 setState，避免每次 pointermove
+  // 重渲全部事件行与时间条；只在 pointerup 时提交选择。
+  const dragStartRef = useRef<number | null>(null);
+  const selectionRectRef = useRef<HTMLDivElement>(null);
+
   const plotLocalX = (event: ReactPointerEvent<HTMLDivElement>): number => {
     const node = plot.current;
     return node ? event.clientX - node.getBoundingClientRect().left : 0;
@@ -308,23 +312,39 @@ export const TraceDiagram = memo(function TraceDiagram({ traces, turns, copy, lo
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
     const point = plotLocalX(event);
-    setDrag({ start: point, current: point });
+    dragStartRef.current = point;
+    const rect = selectionRectRef.current;
+    if (rect) {
+      rect.style.display = "block";
+      rect.style.left = `${labelWidth + point}px`;
+      rect.style.width = "0px";
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!drag) return;
-    setDrag({ ...drag, current: plotLocalX(event) });
+    const start = dragStartRef.current;
+    if (start === null) return;
+    const current = plotLocalX(event);
+    const rect = selectionRectRef.current;
+    if (rect) {
+      rect.style.left = `${labelWidth + Math.min(start, current)}px`;
+      rect.style.width = `${Math.abs(current - start)}px`;
+    }
   };
 
   const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!drag) return;
+    const start = dragStartRef.current;
+    if (start === null) return;
+    dragStartRef.current = null;
+    const rect = selectionRectRef.current;
+    if (rect) rect.style.display = "none";
     const endX = Math.max(0, Math.min(plotWidth, plotLocalX(event)));
     const selected = new Set<number>();
     // 拖动距离过小视为点击空白处，清空选择。
-    if (Math.abs(endX - drag.start) > 5) {
-      const fromX = Math.min(drag.start, endX);
-      const toX = Math.max(drag.start, endX);
+    if (Math.abs(endX - start) > 5) {
+      const fromX = Math.min(start, endX);
+      const toX = Math.max(start, endX);
       // 按像素判定：轮次分段各自压缩过空档，比例坐标无法跨段比较。
       for (const band of bands) {
         for (const { entry, startRatio, widthRatio } of layout.segments.find((segment) => segment.key === band.key)?.positions ?? []) {
@@ -334,7 +354,6 @@ export const TraceDiagram = memo(function TraceDiagram({ traces, turns, copy, lo
         }
       }
     }
-    setDrag(undefined);
     onSelectionChange(selected);
   };
 
@@ -469,7 +488,10 @@ export const TraceDiagram = memo(function TraceDiagram({ traces, turns, copy, lo
                   onPointerDown={handlePointerDown}
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
-                  onPointerCancel={() => setDrag(undefined)}
+                  onPointerCancel={() => {
+                    dragStartRef.current = null;
+                    if (selectionRectRef.current) selectionRectRef.current.style.display = "none";
+                  }}
                 >
                   {/* 轮次分隔线：每轮各占一段，段间空档被压缩后仍能一眼看出轮次边界。 */}
                   {grouped
@@ -507,15 +529,11 @@ export const TraceDiagram = memo(function TraceDiagram({ traces, turns, copy, lo
                 </div>
               </div>
             ))}
-            {drag ? (
-              <div
-                className="trace-overview-selection"
-                style={{
-                  left: `${labelWidth + Math.min(drag.start, drag.current)}px`,
-                  width: `${Math.abs(drag.current - drag.start)}px`,
-                }}
-              />
-            ) : null}
+            <div
+              ref={selectionRectRef}
+              className="trace-overview-selection"
+              style={{ display: "none", left: `${labelWidth}px`, width: "0px" }}
+            />
           </div>
         </div>
       </section>

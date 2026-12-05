@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVisibilityGatedInterval } from "../lib/useVisibilityGatedInterval.js";
 import { Alert, Button, Input, InputNumber, Modal, Select, Switch, Tag, Typography } from "antd";
 import { fetchJson, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
@@ -99,9 +100,10 @@ export function SearchSettingsPage({ copy, onUpdated }: { copy: Copy; onUpdated:
 
   useEffect(() => {
     loadScores();
-    const timer = window.setInterval(loadScores, 15_000);
-    return () => window.clearInterval(timer);
   }, [loadScores]);
+
+  // 15s 评分轮询在后台标签页暂停，回前台补一次。
+  useVisibilityGatedInterval(loadScores, 15_000, true);
 
   const scoreById = useMemo(
     () => new Map(scores.map((entry) => [entry.id, entry])),
