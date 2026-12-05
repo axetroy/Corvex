@@ -107,9 +107,20 @@ describe("conversation render performance", () => {
 
   it("keeps following the bottom when content grows instead of treating it as a scroll up", () => {
     // 内容变高会让「距底距离」变大，但它不是用户上翻；只看 scrollTop 是否向上移动。
-    expect(page).toContain("if (pane.scrollTop < lastScrollTopRef.current - 2) pinnedToBottom.current = false;");
+    expect(page).toContain("if (!shrank && pane.scrollTop < lastScrollTopRef.current - 2) pinnedToBottom.current = false;");
     expect(page).toContain("else if (distance < 72) pinnedToBottom.current = true;");
     expect(page).not.toContain("pinnedToBottom.current = distance < 72;");
+  });
+
+  it("does not treat shrinking content or a fresh pane as a scroll up", () => {
+    // 内容变矮时浏览器会把 scrollTop 往前 clamp；新 pane 从顶部开始；两者都不是用户上翻。
+    expect(page).toContain("const shrank = pane.scrollHeight < lastScrollHeightRef.current - 2;");
+    expect(page).toContain("lastScrollTopRef.current = node?.scrollTop ?? 0;");
+    expect(page).toContain("lastScrollHeightRef.current = node?.scrollHeight ?? 0;");
+    expect(page).toContain("lastScrollTopRef.current = 0;");
+    // 程序化贴底必须同步基准，否则被节流的测量会把这次向后滚动误判成上翻。
+    expect(page).toContain("const pinTranscriptToBottom = useCallback((pane: HTMLDivElement) => {");
+    expect(page).toContain("lastScrollHeightRef.current = pane.scrollHeight;");
   });
 
   it("re-pins the transcript when late content grows it", () => {
@@ -128,7 +139,7 @@ describe("conversation render performance", () => {
     expect(page).toContain("const childList = new MutationObserver(observeContent);");
     // 后台标签页不派发 ResizeObserver，首屏贴底还要靠几拍定时补齐。
     expect(page).toContain("const settle = [0, 120, 400].map((delay) => window.setTimeout(pinToBottom, delay));");
-    expect(page).toContain("[showCreate, transcriptPaneNode, baseTranscript.length]");
+    expect(page).toContain("[showCreate, transcriptPaneNode, baseTranscript.length, pinTranscriptToBottom]");
   });
 
   it("throttles the transcript scroll handler with requestAnimationFrame", () => {

@@ -706,6 +706,19 @@ export function ConversationsPage({
   const pinnedToBottom = useRef(true);
   /** 上一次测量到的 scrollTop：只有向上滚动才算用户离开底部。 */
   const lastScrollTopRef = useRef(0);
+  /** 上一次测量到的 scrollHeight：内容变矮造成的 scrollTop 回退不是用户上翻。 */
+  const lastScrollHeightRef = useRef(0);
+  /**
+   * 贴底并同步方向基准。
+   * 基准必须跟着程序化滚动一起更新：后台标签页里测量被节流时，旧基准会把这次
+   * 向后滚动或下一条会话的短内容误判成「用户上翻」，跟随就永久关掉了。
+   */
+  const pinTranscriptToBottom = useCallback((pane: HTMLDivElement) => {
+    pane.scrollTop = pane.scrollHeight;
+    pinnedToBottom.current = true;
+    lastScrollTopRef.current = pane.scrollTop;
+    lastScrollHeightRef.current = pane.scrollHeight;
+  }, []);
   /** 记录上一次的对话与标签，用于识别「切换」并在切换时回到最新消息。 */
   const lastTranscriptNav = useRef({ conversationId: "", tab: "" as ConversationDetailTab });
   /** 切换导航后等待新 transcript 挂载再强制滚到底部的标记。 */
@@ -719,12 +732,14 @@ export function ConversationsPage({
   const attachTranscriptPane = useCallback((node: HTMLDivElement | null) => {
     transcriptPaneRef.current = node;
     setTranscriptPaneNode(node);
+    // 新 pane 从顶部开始：方向上翻的基准必须重算，不能拿上一份内容的滚动位置比较。
+    lastScrollTopRef.current = node?.scrollTop ?? 0;
+    lastScrollHeightRef.current = node?.scrollHeight ?? 0;
     if (!node || !forceScrollToLatest.current || detailTab !== "chat") return;
     forceScrollToLatest.current = false;
-    node.scrollTop = node.scrollHeight;
-    pinnedToBottom.current = true;
+    pinTranscriptToBottom(node);
     setShowScrollBottom(false);
-  }, [detailTab]);
+  }, [detailTab, pinTranscriptToBottom]);
   /** 离开底部一段距离后显示「滚动到底部」，避免刚打开对话就弹出按钮。 */
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [activeTurnNavId, setActiveTurnNavId] = useState("");
@@ -1961,9 +1976,12 @@ export function ConversationsPage({
     const distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
     // 「离开底部」只由向上滚动判定：内容变高（晚到的图片、代码块）与程序化贴底都会
     // 让「距底距离」突然变大，拿它当唯一依据会把跟随关掉，页面就停在离底几十像素处。
-    if (pane.scrollTop < lastScrollTopRef.current - 2) pinnedToBottom.current = false;
+    // 内容变矮（收起工具输出）时浏览器会把 scrollTop 往前 clamp，那不是用户上翻。
+    const shrank = pane.scrollHeight < lastScrollHeightRef.current - 2;
+    if (!shrank && pane.scrollTop < lastScrollTopRef.current - 2) pinnedToBottom.current = false;
     else if (distance < 72) pinnedToBottom.current = true;
     lastScrollTopRef.current = pane.scrollTop;
+    lastScrollHeightRef.current = pane.scrollHeight;
     setShowScrollBottom((current) => {
       const next = distance > 160;
       return current === next ? current : next;
@@ -2029,6 +2047,9 @@ export function ConversationsPage({
     if (!pane) return;
     pane.scrollTo({ top: pane.scrollHeight, behavior: "smooth" });
     pinnedToBottom.current = true;
+    // 平滑滚动期间的位移由滚动事件逐帧更新基准，这里只把当前值对齐。
+    lastScrollTopRef.current = pane.scrollTop;
+    lastScrollHeightRef.current = pane.scrollHeight;
     setShowScrollBottom(false);
   }
 
@@ -2053,6 +2074,9 @@ export function ConversationsPage({
     if (!switched) return;
     lastTranscriptNav.current = { conversationId: selectedConversationId, tab: detailTab };
     pinnedToBottom.current = true;
+    // 新会话的方向基准从头算，避免旧会话的滚动位置让下一帧测量误判成上翻。
+    lastScrollTopRef.current = 0;
+    lastScrollHeightRef.current = 0;
     forceScrollToLatest.current = true;
     setShowScrollBottom(false);
   }, [showCreate, selectedConversationId, detailTab]);
@@ -2065,15 +2089,14 @@ export function ConversationsPage({
     // 只在 Chat 标签真正挂载时消费：切走的那一帧旧 pane 可能还在，提前消费会丢掉标记。
     if (forceScrollToLatest.current && detailTab === "chat") {
       forceScrollToLatest.current = false;
-      pane.scrollTop = pane.scrollHeight;
-      pinnedToBottom.current = true;
+      pinTranscriptToBottom(pane);
       setShowScrollBottom(false);
       return;
     }
     if (!pinnedToBottom.current) return;
-    pane.scrollTop = pane.scrollHeight;
+    pinTranscriptToBottom(pane);
   // 消息总数变化才需要重新判断是否滚底；baseTranscript 引用稳定，流式刷新不触发。
-  }, [showCreate, selectedConversationId, detailTab, baseTranscript.length, streamedReply?.text, timelineByTurn, execsByTurn]);
+  }, [showCreate, selectedConversationId, detailTab, baseTranscript.length, streamedReply?.text, timelineByTurn, execsByTurn, pinTranscriptToBottom]);
 
   /**
    * 内容高度晚到时重新贴底：图片、代码高亮 CSS、字体与 Markdown 布局都在首帧之后才定高，
@@ -2087,7 +2110,7 @@ export function ConversationsPage({
     const pinToBottom = () => {
       if (!pinnedToBottom.current) return;
       // 直接赋值而不是平滑滚动：晚到的内容会让动画一直追不上。
-      if (pane.scrollTop + pane.clientHeight < pane.scrollHeight) pane.scrollTop = pane.scrollHeight;
+      if (pane.scrollTop + pane.clientHeight < pane.scrollHeight) pinTranscriptToBottom(pane);
     };
     const observeContent = () => {
       observer?.disconnect();
@@ -2108,7 +2131,7 @@ export function ConversationsPage({
       childList.disconnect();
       observer?.disconnect();
     };
-  }, [showCreate, transcriptPaneNode, baseTranscript.length]);
+  }, [showCreate, transcriptPaneNode, baseTranscript.length, pinTranscriptToBottom]);
 
   const composerSetup = showCreate ? (
     <div className="conversation-composer-setup">
