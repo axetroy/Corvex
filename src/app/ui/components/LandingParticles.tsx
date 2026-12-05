@@ -11,6 +11,30 @@ interface Particle {
   phase: number;
 }
 
+/**
+ * 预渲染一种色相的发光精灵。
+ *
+ * 原先每个粒子每帧都设置 shadowBlur（96 个粒子 × 25fps 的模糊计算非常昂贵），
+ * 改成用径向渐变画一次精灵、之后只做 drawImage 缩放。
+ */
+function createGlowSprite(hue: number): HTMLCanvasElement {
+  const size = 24;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (context) {
+    const center = size / 2;
+    const gradient = context.createRadialGradient(center, center, 0, center, center, center);
+    gradient.addColorStop(0, `hsla(${hue}, 100%, 92%, 1)`);
+    gradient.addColorStop(0.3, `hsla(${hue}, 100%, 76%, 0.8)`);
+    gradient.addColorStop(1, `hsla(${hue}, 100%, 70%, 0)`);
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, size, size);
+  }
+  return canvas;
+}
+
 /** 首页背景粒子层：缓慢漂浮的发光粒子与邻近连线，纯装饰且不影响交互。 */
 export function LandingParticles() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -27,6 +51,11 @@ export function LandingParticles() {
     let particles: Particle[] = [];
     let width = 0;
     let height = 0;
+    // 两种色相的发光精灵复用一生，避免每帧构造渐变。
+    const sprites = new Map<number, HTMLCanvasElement>([
+      [212, createGlowSprite(212)],
+      [268, createGlowSprite(268)],
+    ]);
 
     const resize = () => {
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
@@ -86,14 +115,13 @@ export function LandingParticles() {
 
       for (const particle of particles) {
         const pulse = 0.78 + 0.22 * Math.sin(now / 900 + particle.phase);
-        context.beginPath();
-        context.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2);
-        context.fillStyle = `hsla(${particle.hue}, 100%, 76%, ${particle.alpha * pulse})`;
-        context.shadowColor = `hsla(${particle.hue}, 100%, 70%, 1)`;
-        context.shadowBlur = 16;
-        context.fill();
+        const sprite = sprites.get(particle.hue) ?? sprites.get(212)!;
+        // 精灵尺寸按粒子半径成比例缩放，保持原来的光晕大小观感。
+        const size = particle.radius * 6;
+        context.globalAlpha = Math.min(1, particle.alpha * pulse);
+        context.drawImage(sprite, particle.x - size / 2, particle.y - size / 2, size, size);
       }
-      context.shadowBlur = 0;
+      context.globalAlpha = 1;
     };
 
     // 用定时器驱动而不是 requestAnimationFrame：未获得焦点的标签页里 rAF 会被浏览器
