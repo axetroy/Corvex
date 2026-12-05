@@ -152,9 +152,9 @@ Each endpoint below is one line. Expand it to see the request **input** and resp
 <details>
 <summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;</code> — Conversation detail.</summary>
 
-**Input:** path `id`.
+**Input:** path `id`; optionally `If-None-Match` carrying the `ETag` of a previous response.
 
-**Output:** the conversation, its messages and the derived system prompt.
+**Output:** the conversation, its messages and the derived system prompt, with an `ETag`. A matching `If-None-Match` returns `304` with no body, so the console can poll without re-reading and re-rendering unchanged history.
 </details>
 
 <details>

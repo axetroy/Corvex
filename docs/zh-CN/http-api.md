@@ -152,9 +152,9 @@ Corvex 只暴露一组 HTTP 服务：健康与指标探测、GitLab OAuth2 安�
 <details>
 <summary><code>GET</code> <code>/api/ops/conversations/&lt;id&gt;</code> — 对话详情。</summary>
 
-**输入：** 路径 `id`。
+**输入：** 路径 `id`；可选 `If-None-Match` 携带上次响应的 `ETag`。
 
-**输出：** 对话、消息与派生的系统提示词。
+**输出：** 对话、消息与派生的系统提示词，并带 `ETag`。命中 `If-None-Match` 时返回无响应体的 `304`，控制台轮询无需重读并重渲染未变化的历史。
 </details>
 
 <details>

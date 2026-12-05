@@ -16,7 +16,7 @@ Click the robot button in the bottom-right corner to **Report a bug** from any p
 
 The workspace fills the viewport and offers several views:
 
-- **Chat** — the Markdown transcript. Assistant replies fill in token by token while a turn runs, with the model's thinking and each tool call shown separately in a process block above the final reply. The conversation's system prompt appears as a collapsible block above the transcript, and every settled reply shows its copy action, generation speed, duration and producing model.
+- **Chat** — the Markdown transcript. Assistant replies fill in token by token while a turn runs, with the model's thinking and each tool call shown separately in a process block above the final reply. The conversation's system prompt appears as a collapsible block above the transcript, and every settled reply shows its copy action, generation speed, duration and producing model. Long conversations mount only the most recent messages by default; **Show earlier messages** at the top of the transcript expands the window, and jumping to an older turn from the turn navigator expands far enough to include it.
 - **Activity records** (`records`) — the execution records of the turns in this conversation.
 - **Trace** — one merged timeline of every turn's model, tool and context activity, switchable to a single turn. Context compaction and trimming notices carry bounded before/after snapshots.
 - **Context** — a per-request inspection: window usage, a composition bar for system / tools / user / injected / assistant / tool-result tokens, a request timeline, a per-item browser with redacted previews and context events. Selecting a request updates every section; collection can be disabled in Settings → Budget.
