@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import type { Layout } from "react-resizable-panels";
-import { Button, Modal, Space, Tabs, Tag, Typography } from "antd";
+import { Alert, Button, Modal, Space, Tabs, Tag, Typography } from "antd";
 import { Actions, Bubble, Prompts, Sender, Welcome } from "@ant-design/x";
 import type { BubbleItemType, PromptsItemType } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
@@ -15,6 +15,7 @@ import { streamConversationTurn } from "../lib/stream.js";
 import { resolveWaitingSince, resolveWaitingStage } from "../lib/conversationWaiting.js";
 import { mergeContextNotice } from "../lib/conversationTimelineMerge.js";
 import { transcriptWindowSize, transcriptWindowStart } from "../lib/transcriptWindow.js";
+import { expiredPendingReplies, type PendingReply } from "../lib/pendingReplies.js";
 import { normalizeAssistantText } from "../lib/message-text.js";
 import { useTurnNotifications } from "../lib/useTurnNotifications.js";
 import { useVisibilityGatedInterval } from "../lib/useVisibilityGatedInterval.js";
@@ -638,8 +639,13 @@ export function ConversationsPage({
   const [selectedConversationId, setSelectedConversationId] = useState(conversationId);
   const selectedConversationIdRef = useRef(conversationId);
   const [conversation, setConversation] = useState<ConversationDetail>();
-  const pendingReplyTurns = useRef(new Map<string, string>());
+  /** 刚发出、详情里还没出现的轮次：会话 id → 轮次。超时后释放并给一条可重试的提示。 */
+  const pendingReplyTurns = useRef(new Map<string, PendingReply>());
   const [pendingReplyConversations, setPendingReplyConversations] = useState<Set<string>>(() => new Set());
+  /** 超时仍未出现的消息：保留原文供用户重发，轮次若迟到出现则自动收起提示。 */
+  const [stalledReply, setStalledReply] = useState<{ conversationId: string; turnId: string; message: string } | null>(null);
+  const stalledReplyRef = useRef(stalledReply);
+  stalledReplyRef.current = stalledReply;
   const [pollToken, setPollToken] = useState(0);
   /** 插话送达状态提示：queued 等待模型处理，delivered 已进入上下文，短暂展示后消失。 */
   const [interjectNotice, setInterjectNotice] = useState<"queued" | "delivered" | null>(null);
@@ -757,6 +763,7 @@ export function ConversationsPage({
     setDetailTab("chat");
     setError("");
     setTimelineByTurn({});
+    setStalledReply(null);
     pinnedToBottom.current = true;
   }, [conversationId]);
 
@@ -785,14 +792,20 @@ export function ConversationsPage({
         detailEtagRef.current = result.etag;
         const value = result.value;
         setConversation(value);
-        const pendingTurnId = pendingReplyTurns.current.get(value.id);
-        if (pendingTurnId && value.messages.some((message) => message.turnId === pendingTurnId)) {
+        const pendingTurn = pendingReplyTurns.current.get(value.id);
+        if (pendingTurn && value.messages.some((message) => message.turnId === pendingTurn.turnId)) {
           pendingReplyTurns.current.delete(value.id);
           setPendingReplyConversations((current) => {
             const next = new Set(current);
             next.delete(value.id);
             return next;
           });
+        }
+        // 超时提示可能等来迟到的轮次：它真出现了就收起「可能没有开始」的告警。
+        const stalled = stalledReplyRef.current;
+        if (stalled && stalled.conversationId === value.id &&
+          value.messages.some((message) => message.turnId === stalled.turnId)) {
+          setStalledReply(null);
         }
         setError("");
         onUpdated(new Date().toISOString());
@@ -802,6 +815,36 @@ export function ConversationsPage({
       active = false;
     };
   }, [copy, selectedConversationId, refreshToken, pollToken, onUpdated]);
+
+  /**
+   * 刚发出的轮次迟迟不出现：回执可能丢了，或轮次已被服务端清理。
+   * 超时后解除「正在发送」的阻塞，并在当前会话给出可重试的提示；
+   * 否则用户既发不出新消息，也停不掉一个并不存在的轮次。
+   */
+  useEffect(() => {
+    if (pendingReplyConversations.size === 0) return;
+    const check = () => {
+      const expired = expiredPendingReplies(pendingReplyTurns.current, Date.now());
+      if (expired.length === 0) return;
+      for (const conversationId of expired) {
+        const item = pendingReplyTurns.current.get(conversationId);
+        pendingReplyTurns.current.delete(conversationId);
+        // 只提示当前打开的会话；其它会话下次打开时已经不再阻塞。
+        if (item && conversationId === selectedConversationIdRef.current) {
+          setStalledReply({ conversationId, turnId: item.turnId, message: item.message });
+        }
+      }
+      setPendingReplyConversations((current) => {
+        const next = new Set(current);
+        for (const conversationId of expired) next.delete(conversationId);
+        return next;
+      });
+    };
+    // 进入页面时先查一次，之后按秒级粒度轮询即可。
+    check();
+    const timer = window.setInterval(check, 5_000);
+    return () => window.clearInterval(timer);
+  }, [pendingReplyConversations]);
 
   const currentConversation = conversation?.id === selectedConversationId && selectedConversationId === conversationId ? conversation : undefined;
   const hasActiveTurn = currentConversation?.messages.some((message) => message.role === "assistant" &&
@@ -1329,6 +1372,18 @@ export function ConversationsPage({
       .catch((cause: unknown) => setPreviewError(errorMessage(cause)));
   }
 
+  /**
+   * 超时后原样重发那条消息。
+   * 附件不随重试再绑一次：上一轮可能已经在服务端吃掉了这些上传，重绑只会拿到 409。
+   */
+  function retryStalledReply() {
+    const stalled = stalledReply;
+    if (!stalled) return;
+    setStalledReply(null);
+    if (stalled.conversationId !== selectedConversationIdRef.current) return;
+    void sendReply(stalled.message);
+  }
+
   async function sendReply(message: string, delivery?: "steer" | "queue" | "interrupt") {
     if (!currentConversation || !message.trim() || busy || replySubmitting.current || pendingReplyConversations.has(currentConversation.id)) return;
     const replyConversationId = currentConversation.id;
@@ -1395,8 +1450,13 @@ export function ConversationsPage({
         onRefresh();
         return;
       }
-      pendingReplyTurns.current.set(replyConversationId, queued.turnId);
+      pendingReplyTurns.current.set(replyConversationId, {
+        turnId: queued.turnId,
+        since: Date.now(),
+        message,
+      });
       setPendingReplyConversations((current) => new Set(current).add(replyConversationId));
+      setStalledReply(null);
       if (selectedConversationIdRef.current === replyConversationId) setDraftMessage("");
       setPollToken((value) => value + 1);
       onRefresh();
@@ -1654,7 +1714,7 @@ export function ConversationsPage({
   const isTurnActive = hasActiveTurn || pendingReplyConversations.has(selectedConversationId);
 
   async function cancelActiveTurn() {
-    const turnId = activeTurnId ?? pendingReplyTurns.current.get(selectedConversationId);
+    const turnId = activeTurnId ?? pendingReplyTurns.current.get(selectedConversationId)?.turnId;
     if (!turnId || !currentConversation) {
       setError(copy.cancelTurnUnavailable);
       return;
@@ -1683,7 +1743,7 @@ export function ConversationsPage({
 
   /** 子代理干预始终绑定当前活跃轮次；轮次刚结束时服务端返回 409，由卡片提示刷新。 */
   function subagentApi(runId: string, action: "steer" | "cancel"): string {
-    const turnId = activeTurnId ?? pendingReplyTurns.current.get(selectedConversationId);
+    const turnId = activeTurnId ?? pendingReplyTurns.current.get(selectedConversationId)?.turnId;
     if (!turnId || !currentConversation) throw new Error(copy.cancelTurnUnavailable);
     return `/api/ops/conversations/${encodeURIComponent(currentConversation.id)}/turns/${encodeURIComponent(turnId)}/subagents/${encodeURIComponent(runId)}/${action}`;
   }
@@ -2331,6 +2391,24 @@ export function ConversationsPage({
                       }}
                     >
                     {draggingAttachment ? <div className="conversation-drop-overlay">{copy.dropFileHint}</div> : null}
+                    {stalledReply && stalledReply.conversationId === selectedConversationId ? (
+                      <Alert
+                        className="conversation-stalled-reply"
+                        type="warning"
+                        showIcon
+                        title={copy.conversationReplyStalled}
+                        action={(
+                          <Space size={4}>
+                            <Button size="small" type="primary" disabled={busy} onClick={retryStalledReply}>
+                              {copy.conversationReplyStalledRetry}
+                            </Button>
+                            <Button size="small" type="text" onClick={() => setStalledReply(null)}>
+                              {copy.conversationReplyStalledDismiss}
+                            </Button>
+                          </Space>
+                        )}
+                      />
+                    ) : null}
                     {interjectNotice ? (
                       <div className={`conversation-interject-notice${interjectNotice === "delivered" ? " is-delivered" : ""}`} role="status">
                         {interjectNotice === "queued" ? copy.interjectQueued : copy.interjectDelivered}

@@ -55,6 +55,20 @@ describe("conversation render performance", () => {
     expect(page).toContain("placed ? items : [...items, ...streamingBubbleItems]");
   });
 
+  it("releases a stuck pending reply after the timeout and offers a retry", () => {
+    // 发出去的轮次迟迟不出现在详情里时，不能永久卡住发送：超时后清掉 pending 并提示重发。
+    expect(page).toContain("const pendingReplyTurns = useRef(new Map<string, PendingReply>());");
+    expect(page).toContain("const expired = expiredPendingReplies(pendingReplyTurns.current, Date.now());");
+    expect(page).toContain("setStalledReply({ conversationId, turnId: item.turnId, message: item.message });");
+    // 轮次迟到出现时收起告警，不再误报「可能没有开始」。
+    expect(page).toContain("value.messages.some((message) => message.turnId === stalled.turnId)");
+    expect(page).toContain("void sendReply(stalled.message);");
+    expect(page).toContain("copy.conversationReplyStalledRetry");
+    // 提示文案必须中英文都有。
+    expect(source("src/app/ui/lib/i18n.en.ts")).toContain("conversationReplyStalledRetry:");
+    expect(source("src/app/ui/lib/i18n.zh.ts")).toContain("conversationReplyStalledRetry:");
+  });
+
   it("gates followup and detail polling on active turns and tab visibility", () => {
     // 空闲会话与后台标签页不再每 2.5s / 3s 拉取。
     expect(page).toContain("useVisibilityGatedInterval");
