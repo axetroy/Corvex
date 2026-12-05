@@ -1177,6 +1177,9 @@ export class AppStore {
       }
       this.db.prepare("UPDATE conversation_sessions SET entries='[]',updated_at=? WHERE conversation_id=?")
         .run(new Date().toISOString(), conversationId);
+      // 压缩状态指向的块与引用来自被截断的轮次，还原后必须一并清空，
+      // 否则下一轮会把已经不存在的历史摘要重新注入模型。
+      this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
       if (removedMessageIds.length) {
         this.db.prepare(
           `UPDATE conversations SET summary='',summary_message_id='',updated_at=?

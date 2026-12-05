@@ -1320,8 +1320,11 @@ describe("restore conversation to a turn", () => {
     opened.claimConversationTurn(second.turnId);
     opened.finishConversationTurn(second.turnId, "second answer");
     opened.enqueueFollowUp(first.conversationId, "queued later");
+    // 压缩状态引用的是即将被截断的轮次，还原后必须消失。
+    opened.saveAcpState(first.conversationId, JSON.stringify({ blocks: [] }), JSON.stringify({ byHash: {} }), "m", 100_000);
 
     const result = await opened.restoreConversationToTurn(first.conversationId, first.turnId);
+    expect(opened.getAcpState(first.conversationId)).toBeUndefined();
     expect(result).toEqual({ removedTurns: 1, removedMessages: 2, removedUploads: 0 });
     expect(opened.getConversationTurns(first.conversationId)?.turns.map((turn) => turn.turnId))
       .toEqual([first.turnId]);
