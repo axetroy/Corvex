@@ -105,6 +105,32 @@ describe("conversation render performance", () => {
     expect(page).toContain("schedule({ exec: true });");
   });
 
+  it("keeps following the bottom when content grows instead of treating it as a scroll up", () => {
+    // 内容变高会让「距底距离」变大，但它不是用户上翻；只看 scrollTop 是否向上移动。
+    expect(page).toContain("if (pane.scrollTop < lastScrollTopRef.current - 2) pinnedToBottom.current = false;");
+    expect(page).toContain("else if (distance < 72) pinnedToBottom.current = true;");
+    expect(page).not.toContain("pinnedToBottom.current = distance < 72;");
+  });
+
+  it("re-pins the transcript when late content grows it", () => {
+    // 一次性的 scrollTop 赋值会停在离底部几十像素处：图片、代码高亮、字体在首帧后才定高。
+    expect(page).toContain("const pinToBottom = () => {");
+    // rc-tabs 会在 effect 之后才挂载 pane，观察必须绑定在 ref 回调交出的节点上。
+    expect(page).toContain("const [transcriptPaneNode, setTranscriptPaneNode] = useState<HTMLDivElement | null>(null);");
+    expect(page).toContain("setTranscriptPaneNode(node);");
+    expect(page).toContain("const pane = transcriptPaneNode;");
+    expect(page).toContain("observer = new ResizeObserver(pinToBottom);");
+    expect(page).toContain("observer.observe(pane);");
+    expect(page).toContain("for (const child of Array.from(pane.children)) observer.observe(child);");
+    // 用户已经上翻时不得抢回滚动位置。
+    expect(page).toContain("if (!pinnedToBottom.current) return;");
+    // 系统提示、气泡列表增删后重新绑定观察目标。
+    expect(page).toContain("const childList = new MutationObserver(observeContent);");
+    // 后台标签页不派发 ResizeObserver，首屏贴底还要靠几拍定时补齐。
+    expect(page).toContain("const settle = [0, 120, 400].map((delay) => window.setTimeout(pinToBottom, delay));");
+    expect(page).toContain("[showCreate, transcriptPaneNode, baseTranscript.length]");
+  });
+
   it("throttles the transcript scroll handler with requestAnimationFrame", () => {
     expect(page).toContain("scrollRafRef");
     expect(page).toContain("window.requestAnimationFrame(measureTranscriptScroll)");

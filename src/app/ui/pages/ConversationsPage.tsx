@@ -704,16 +704,21 @@ export function ConversationsPage({
   /** 对话流滚动容器：未滚离底部时跟随新内容，向上翻阅时不打断阅读。 */
   const transcriptPaneRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
+  /** 上一次测量到的 scrollTop：只有向上滚动才算用户离开底部。 */
+  const lastScrollTopRef = useRef(0);
   /** 记录上一次的对话与标签，用于识别「切换」并在切换时回到最新消息。 */
   const lastTranscriptNav = useRef({ conversationId: "", tab: "" as ConversationDetailTab });
   /** 切换导航后等待新 transcript 挂载再强制滚到底部的标记。 */
   const forceScrollToLatest = useRef(false);
+  /** 已挂载的滚动容器节点：贴底观察要等 rc-tabs 真正挂载后才能绑定。 */
+  const [transcriptPaneNode, setTranscriptPaneNode] = useState<HTMLDivElement | null>(null);
   /**
    * 切回 Chat 时 rc-tabs 会先跑 effect、后挂载 pane，普通 effect 看不到节点；
    * 用 ref 回调在新节点挂载的瞬间消费标记并滚到底部。
    */
   const attachTranscriptPane = useCallback((node: HTMLDivElement | null) => {
     transcriptPaneRef.current = node;
+    setTranscriptPaneNode(node);
     if (!node || !forceScrollToLatest.current || detailTab !== "chat") return;
     forceScrollToLatest.current = false;
     node.scrollTop = node.scrollHeight;
@@ -1954,7 +1959,11 @@ export function ConversationsPage({
     const pane = transcriptPaneRef.current;
     if (!pane) return;
     const distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
-    pinnedToBottom.current = distance < 72;
+    // 「离开底部」只由向上滚动判定：内容变高（晚到的图片、代码块）与程序化贴底都会
+    // 让「距底距离」突然变大，拿它当唯一依据会把跟随关掉，页面就停在离底几十像素处。
+    if (pane.scrollTop < lastScrollTopRef.current - 2) pinnedToBottom.current = false;
+    else if (distance < 72) pinnedToBottom.current = true;
+    lastScrollTopRef.current = pane.scrollTop;
     setShowScrollBottom((current) => {
       const next = distance > 160;
       return current === next ? current : next;
@@ -2065,6 +2074,41 @@ export function ConversationsPage({
     pane.scrollTop = pane.scrollHeight;
   // 消息总数变化才需要重新判断是否滚底；baseTranscript 引用稳定，流式刷新不触发。
   }, [showCreate, selectedConversationId, detailTab, baseTranscript.length, streamedReply?.text, timelineByTurn, execsByTurn]);
+
+  /**
+   * 内容高度晚到时重新贴底：图片、代码高亮 CSS、字体与 Markdown 布局都在首帧之后才定高，
+   * 一次性的 scrollTop 赋值会停在离底部几十像素的位置。
+   * 只观察滚动容器的内容层，用户已经上翻（pinnedToBottom 为 false）时不打扰阅读。
+   */
+  useEffect(() => {
+    const pane = transcriptPaneNode;
+    if (showCreate || !pane || typeof ResizeObserver === "undefined") return;
+    let observer: ResizeObserver | undefined;
+    const pinToBottom = () => {
+      if (!pinnedToBottom.current) return;
+      // 直接赋值而不是平滑滚动：晚到的内容会让动画一直追不上。
+      if (pane.scrollTop + pane.clientHeight < pane.scrollHeight) pane.scrollTop = pane.scrollHeight;
+    };
+    const observeContent = () => {
+      observer?.disconnect();
+      observer = new ResizeObserver(pinToBottom);
+      // 窗格自身尺寸变化（窗口缩放、侧栏收起）也要重新贴底。
+      observer.observe(pane);
+      for (const child of Array.from(pane.children)) observer.observe(child);
+    };
+    observeContent();
+    // 系统提示与气泡列表会随数据增删，重新绑定观察目标。
+    const childList = new MutationObserver(observeContent);
+    childList.observe(pane, { childList: true });
+    // 首屏排版要等字体、代码高亮与气泡挂载完成，后台标签页不派发 ResizeObserver，
+    // 所以再在后续几拍里补齐贴底（定时器在后台页依然会跑）。
+    const settle = [0, 120, 400].map((delay) => window.setTimeout(pinToBottom, delay));
+    return () => {
+      for (const timer of settle) window.clearTimeout(timer);
+      childList.disconnect();
+      observer?.disconnect();
+    };
+  }, [showCreate, transcriptPaneNode, baseTranscript.length]);
 
   const composerSetup = showCreate ? (
     <div className="conversation-composer-setup">
