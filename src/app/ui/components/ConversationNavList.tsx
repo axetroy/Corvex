@@ -45,6 +45,8 @@ interface Props {
   copy: Copy;
   locale: Locale;
   refreshToken: number;
+  /** 侧栏是否收起；收起时列表不可见，不再轮询。 */
+  collapsed?: boolean;
   onConversationChange: (conversationId: string) => void;
   onRefresh: () => void;
 }
@@ -101,7 +103,7 @@ const ConversationList = memo(function ConversationList({
  * 左侧导航里的会话列表：会话是侧栏的主对象，选中即切换路由。
  * 列表数据、归档与删除都在这里自持，右侧工作区只负责当前会话的内容。
  */
-export function ConversationNavList({ conversationId, copy, refreshToken, onConversationChange, onRefresh }: Props) {
+export function ConversationNavList({ conversationId, copy, refreshToken, collapsed = false, onConversationChange, onRefresh }: Props) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -123,6 +125,9 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
   }, [offset, showArchived, copy]);
 
   useEffect(() => {
+    // 侧栏收起时只是 display: none，组件仍挂载；这里直接跳过轮询，
+    // 展开会让 effect 重新运行，立即补一次最新列表。
+    if (collapsed) return;
     let active = true;
     const isPoll = refreshToken !== 0 && offset === 0 && !showArchived;
     fetchJsonIfNoneMatch<ConversationPage>(
@@ -152,7 +157,7 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
       })
       .catch((cause: unknown) => active && setError(errorMessage(cause)));
     return () => { active = false; };
-  }, [copy, offset, refreshToken, showArchived]);
+  }, [copy, offset, refreshToken, showArchived, collapsed]);
 
   // 新页合并后把锚点会话滚回顶部，让「加载更多」不改变用户正在看的位置。
   useEffect(() => {

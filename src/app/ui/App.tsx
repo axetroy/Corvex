@@ -470,6 +470,7 @@ export function App() {
               copy={copy}
               locale={locale}
               refreshToken={refreshToken}
+              collapsed={navigationCollapsed}
               onConversationChange={updateConversationRoute}
               onRefresh={refresh}
             />

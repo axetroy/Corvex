@@ -40,6 +40,14 @@ describe("sidebar conversation list rendering", () => {
     expect(nav).toContain("setConversations(page.items);");
   });
 
+  it("stops polling while the sidebar is collapsed", () => {
+    // 收起只是 display: none，不能继续每 15s 拉取并渲染。
+    expect(nav).toContain("collapsed?: boolean;");
+    expect(nav).toContain("if (collapsed) return;");
+    expect(nav).toContain("showArchived, collapsed]);");
+    expect(source("src/app/ui/App.tsx")).toContain("collapsed={navigationCollapsed}");
+  });
+
   it("reads the selected conversation through a ref inside cached rows", () => {
     // 列表项 JSX 被缓存后，删除确认必须读 ref 才不会用切换前的会话 id。
     expect(nav).toContain("const conversationIdRef = useRef(conversationId);");
