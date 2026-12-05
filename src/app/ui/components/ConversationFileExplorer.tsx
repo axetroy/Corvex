@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dropdown, Input, Modal, Spin, Tree, Typography } from "antd";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import type { Layout } from "react-resizable-panels";
@@ -67,6 +67,19 @@ export function ConversationFileExplorer({ conversationId, copy }: Props) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; node: FileTreeNode } | null>(null);
   // 确认弹窗要拿到 ConfigProvider 的主题与 CSP nonce，不能用静态 Modal.confirm。
   const [modal, modalContextHolder] = Modal.useModal();
+  // 文件树容器高度：传给 <Tree height> 开启虚拟滚动，避免大目录一次性渲染全部节点。
+  const treeContainerRef = useRef<HTMLDivElement>(null);
+  const [treeHeight, setTreeHeight] = useState(0);
+  useEffect(() => {
+    const node = treeContainerRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const height = entries[0]?.contentRect.height ?? 0;
+      setTreeHeight(Math.floor(height));
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const loadDirectory = useCallback(async (path: string): Promise<FileListResult> => {
     const query = new URLSearchParams({ path });
@@ -255,7 +268,9 @@ export function ConversationFileExplorer({ conversationId, copy }: Props) {
     return undefined;
   };
 
-  const withIcons = (nodes: readonly FileTreeNode[]): TreeDataNode[] => nodes.map((node) => ({
+  // 树节点 JSX 只在数据/展开态/右键目标变化时重建，避免搜索、展开、右键开关等每次渲染
+  // 都为整棵树生成新对象与新 JSX 让 antd Tree 全量 diff。
+  const withIcons = useCallback((nodes: readonly FileTreeNode[]): TreeDataNode[] => nodes.map((node) => ({
     ...node,
     title: (
       <span
@@ -267,8 +282,8 @@ export function ConversationFileExplorer({ conversationId, copy }: Props) {
       </span>
     ),
     ...(node.children ? { children: withIcons(node.children as FileTreeNode[]) } : {}),
-  }));
-  const renderedTree: TreeDataNode[] = withIcons(filteredTree);
+  })), [contextMenu?.node.path, expandedKeys]);
+  const renderedTree: TreeDataNode[] = useMemo(() => withIcons(filteredTree), [withIcons, filteredTree]);
 
   const active = activeFile ? contents[activeFile] : undefined;
   const imageSrc = useMemo(() => activeFile && isImagePath(activeFile)
@@ -299,6 +314,7 @@ export function ConversationFileExplorer({ conversationId, copy }: Props) {
             {treeError ? <Typography.Text type="danger" className="conversation-file-error">{treeError}</Typography.Text> : null}
             <div
               className="conversation-file-tree"
+              ref={treeContainerRef}
               onContextMenu={(event) => {
                 // rc-tree 只给内容区绑了右键事件；这里在容器上代理整行（含展开箭头与空白）。
                 const row = (event.target as HTMLElement).closest(".ant-tree-treenode");
@@ -312,6 +328,7 @@ export function ConversationFileExplorer({ conversationId, copy }: Props) {
               {loadingRoot ? <Spin size="small" /> : renderedTree.length ? (
                 <Tree
                   blockNode
+                  height={treeHeight || undefined}
                   treeData={renderedTree}
                   expandedKeys={expandedKeys}
                   onExpand={(keys) => setExpandedKeys(keys.map(String))}

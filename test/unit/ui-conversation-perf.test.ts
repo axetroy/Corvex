@@ -45,6 +45,24 @@ describe("conversation render performance", () => {
     expect(page).toContain("hasActiveTurn || pendingReplyConversations.has(selectedConversationId)");
   });
 
+  it("memoizes the file tree and enables virtual scrolling", () => {
+    const explorer = source("src/app/ui/components/ConversationFileExplorer.tsx");
+    // 树节点 JSX 只在数据/展开态/右键目标变化时重建。
+    expect(explorer).toContain("const renderedTree: TreeDataNode[] = useMemo(");
+    // <Tree height> 开启虚拟滚动，避免大目录一次性渲染全部节点。
+    expect(explorer).toContain("height={treeHeight || undefined}");
+  });
+
+  it("isolates the admin active-conversations clock into a leaf component", () => {
+    const admin = source("src/app/ui/pages/AdminActiveConversationsPage.tsx");
+    // 1s 时钟在 RelativeTime 叶子内，整页不再每秒重渲。
+    expect(admin).toContain("function RelativeTime(");
+    expect(admin).toContain("const columns: TableColumnsType<ActiveConversation> = useMemo(");
+    // 1s setInterval 只出现在 RelativeTime 内（页面级时钟已移除）。
+    const clockCount = (admin.match(/setInterval\(\(\) => setNow\(Date\.now\(\)\), 1_000\)/g) ?? []).length;
+    expect(clockCount).toBe(1);
+  });
+
   it("pre-groups subagents by turn instead of filtering per message", () => {
     expect(page).toContain("const subagentsByTurn = useMemo(");
     expect(page).toContain("subagentsByTurn.get(message.turnId)");

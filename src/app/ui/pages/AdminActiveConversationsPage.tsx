@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Alert, Button, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
@@ -21,6 +21,30 @@ interface Props {
 
 const refreshIntervalMs = 3_000;
 
+/**
+ * 「启动时间」单元格：自带 1s 时钟，只重渲这一小块相对时间/已运行时长，
+ * 不再让整页 Table 每秒重渲（此前页面级 now state 每秒触发全表 reconcile）。
+ */
+function RelativeTime({ value, copy, locale }: { value: string; copy: Copy; locale: Locale }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const started = Date.parse(value);
+  const elapsedText = Number.isFinite(started)
+    ? copy.adminActiveElapsed.replace("{seconds}", String(Math.max(0, Math.floor((now - started) / 1000))))
+    : copy.invalidDate;
+  return (
+    <div className="admin-active-meta">
+      <Typography.Text type="secondary" title={formatDate(value, copy, locale)}>
+        {formatRelativeTime(value, copy, now)}
+      </Typography.Text>
+      <Typography.Text type="secondary">{elapsedText}</Typography.Text>
+    </div>
+  );
+}
+
 /** 管理中心「运行中会话」：重启前确认没有还在排队或执行的轮次。 */
 export function AdminActiveConversationsPage({ copy, locale }: Props) {
   const [items, setItems] = useState<ActiveConversation[]>([]);
@@ -28,7 +52,6 @@ export function AdminActiveConversationsPage({ copy, locale }: Props) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState(0);
-  const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
     let active = true;
@@ -38,28 +61,16 @@ export function AdminActiveConversationsPage({ copy, locale }: Props) {
         setItems(result.items ?? []);
         setGeneratedAt(result.generatedAt ?? "");
         setError("");
-        setNow(Date.now());
       })
       .catch((cause: unknown) => { if (active) setError(errorMessage(cause)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [copy, token]);
 
-  // 3s 数据轮询在后台标签页暂停，回前台补一次；1s 时钟只驱动相对时间文案。
+  // 3s 数据轮询在后台标签页暂停，回前台补一次（相对时间/运行时长的 1s 刷新在 RelativeTime 叶子内）。
   useVisibilityGatedInterval(() => setToken((value) => value + 1), refreshIntervalMs, true);
-  useEffect(() => {
-    const clock = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(clock);
-  }, []);
 
-  /** 已运行时长由开始时间推导；非法时间戳显示占位，不抛异常打断整页。 */
-  function elapsed(item: ActiveConversation): string {
-    const started = Date.parse(item.createdAt);
-    if (!Number.isFinite(started)) return copy.invalidDate;
-    return copy.adminActiveElapsed.replace("{seconds}", String(Math.max(0, Math.floor((now - started) / 1000))));
-  }
-
-  const columns: TableColumnsType<ActiveConversation> = [
+  const columns: TableColumnsType<ActiveConversation> = useMemo(() => [
     {
       title: copy.adminActiveColumnStatus,
       dataIndex: "status",
@@ -114,16 +125,9 @@ export function AdminActiveConversationsPage({ copy, locale }: Props) {
       title: copy.adminActiveColumnStarted,
       dataIndex: "createdAt",
       width: 140,
-      render: (value: string, item) => (
-        <div className="admin-active-meta">
-          <Typography.Text type="secondary" title={formatDate(value, copy, locale)}>
-            {formatRelativeTime(value, copy, now)}
-          </Typography.Text>
-          <Typography.Text type="secondary">{elapsed(item)}</Typography.Text>
-        </div>
-      ),
+      render: (value: string) => <RelativeTime value={value} copy={copy} locale={locale} />,
     },
-  ];
+  ], [copy, locale]);
 
   return (
     <AdminPage
