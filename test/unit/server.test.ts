@@ -383,6 +383,18 @@ describe("CorvexServer", () => {
       );
       expect(staleEtagResponse.status).toBe(200);
       expect(staleEtagResponse.headers.get("etag")).toBe(detailEtag);
+      // 列表接口同样支持条件请求：侧栏轮询未变化时只回 304。
+      const listResponse = await fetch(
+        `${base}/api/ops/conversations?limit=50&offset=0&archived=false`,
+        { headers: authHeaders },
+      );
+      const listEtag = listResponse.headers.get("etag");
+      expect(listEtag).toBeTruthy();
+      const listNotModified = await fetch(
+        `${base}/api/ops/conversations?limit=50&offset=0&archived=false`,
+        { headers: { ...authHeaders, "if-none-match": listEtag! } },
+      );
+      expect(listNotModified.status).toBe(304);
       // 单轮对话记录端点返回该轮的轨迹与执行步骤，并拒绝跨对话或未知轮次。
       const conversationTurnResponse = await fetch(
         `${base}/api/ops/conversations/${createdConversation.conversationId}/turns/${createdConversation.turnId}`,

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dropdown, Modal, Typography } from "antd";
 import { Conversations } from "@ant-design/x";
 import type { ConversationItemType } from "@ant-design/x";
-import { fetchJson, handleUnauthorized } from "../lib/api.js";
+import { fetchJsonIfNoneMatch, handleUnauthorized } from "../lib/api.js";
 import { ArchiveIcon } from "./icons.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy, Locale } from "../lib/i18n.js";
@@ -116,15 +116,25 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
   const conversationIdRef = useRef(conversationId);
   conversationIdRef.current = conversationId;
 
+  /** 列表 ETag：只对轮询的第一页有效，翻页或切换归档时必须重新取整份。 */
+  const listEtagRef = useRef<string | null>(null);
+  useEffect(() => {
+    listEtagRef.current = null;
+  }, [offset, showArchived, copy]);
+
   useEffect(() => {
     let active = true;
     const isPoll = refreshToken !== 0 && offset === 0 && !showArchived;
-    fetchJson<ConversationPage>(
+    fetchJsonIfNoneMatch<ConversationPage>(
       `/api/ops/conversations?limit=${conversationPageSize}&offset=${offset}&archived=${showArchived}`,
       copy,
+      isPoll ? listEtagRef.current : null,
     )
-      .then((page) => {
-        if (!active) return;
+      .then((result) => {
+        // 304：列表没有变化，直接保留现有状态，连比较带重渲染一起省掉。
+        if (!active || result.notModified) return;
+        listEtagRef.current = result.etag;
+        const page = result.value;
         if (isPoll) {
           // 轮询刷新：只有条目或总数真正变化才写状态，避免每次 tick 重建
           // 列表项的 useMemo 缓存（15s 空转重渲染的来源）。

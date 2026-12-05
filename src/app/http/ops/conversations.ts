@@ -150,7 +150,14 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       sendJson(reply, 400, { error: "invalid conversation list filter" });
       return;
     }
-    sendJson(reply, 200, ctx.store.listConversations(limit, offset, archived, user.id));
+    const body = JSON.stringify(ctx.store.listConversations(limit, offset, archived, user.id));
+    // 侧栏每 15s 轮询一页列表；内容未变时只回 304，前端不必反序列化后再逐条比对。
+    const etag = jsonEtag(body);
+    if (etagMatches(headerValue(request.headers, "if-none-match"), etag)) {
+      void reply.code(304).header("etag", etag).header("cache-control", "no-store").send();
+      return;
+    }
+    sendJsonText(reply, 200, body, { etag });
   });
 
   /** 创建并启动一轮对话；派生时先在镜像里复制检查点，再按正常流程启动首轮。 */
