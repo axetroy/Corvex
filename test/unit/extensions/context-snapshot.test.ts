@@ -140,6 +140,25 @@ describe("context extension compaction", () => {
     expect(events.filter((event) => event.type === "compact-start").at(-1)).toMatchObject({ id: "context-2" });
   });
 
+  it("takes event ids from the host generator so notices and events share one id", async () => {
+    let seq = 0;
+    const events: ContextExtensionEvent[] = [];
+    const factory = createContextExtension({
+      ids: { conversationId: "conv-1", turnId: "turn-1" },
+      contextWindow: 8000,
+      reservedOutput: 1024,
+      threshold: 85,
+      nextId: () => `host-${++seq}`,
+      emit: (event) => { events.push(event); },
+    });
+    const { pi, handlers } = fakePi();
+    factory(pi);
+    await handlers.get("session_before_compact")?.({ preparation, reason: "overflow" });
+    handlers.get("session_compact_failed")?.({ errorMessage: "boom" });
+    expect(events.filter((event) => event.type === "compact-start" || event.type === "compact-failed")
+      .map((event) => event.id)).toEqual(["host-1", "host-1"]);
+  });
+
   it("prefers the supplied summarizer and reports its failures as an event", async () => {
     const summarize = vi.fn(async () => ({
       summary: "domain summary",

@@ -293,6 +293,11 @@ export interface ContextExtensionOptions {
   signal?: AbortSignal;
   /** 自定义压缩摘要；返回 undefined 表示交给 SDK 自己压缩。 */
   summarize?: DomainSummarizer;
+  /**
+   * 事件 id 生成器。宿主也用它给自己的兜底提示取号，保证一次压缩的开始与失败
+   * 共用一个 id；不传则用自己的计数器。
+   */
+  nextId?: () => string;
   emit: (event: ContextExtensionEvent) => void;
 }
 
@@ -317,7 +322,7 @@ export function createContextExtension(options: ContextExtensionOptions): (pi: E
   };
   /** 当前这次压缩的事件 id：同一次压缩的开始/失败共用一个 id，界面上就是同一条气泡。 */
   const openEventId = (): string => {
-    if (!eventId) eventId = `context-${++sequence}`;
+    if (!eventId) eventId = options.nextId?.() ?? `context-${++sequence}`;
     return eventId;
   };
 

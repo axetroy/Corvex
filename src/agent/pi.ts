@@ -1173,6 +1173,8 @@ export class PiAgent {
           threshold: selfCompactThreshold,
           signal,
           tokenCounter,
+          // 宿主给兜底提示取号时用同一序列，保证一次压缩只有一个事件 id。
+          nextId: () => `context-${++contextEventSeq}`,
           // 关闭时完全不注册快照钩子，避免每次请求多做一次 token 计数调用；
           // 子代理复用父轮的 conversationId/turnId 做审计关联，但其快照不能混进父会话
           // 的「上下文」页：否则会挤占 300 条上限并让父轮看到另一个会话的上下文。
