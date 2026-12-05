@@ -5,6 +5,7 @@ import type { ConversationItemType } from "@ant-design/x";
 import { fetchJsonIfNoneMatch, handleUnauthorized } from "../lib/api.js";
 import { ArchiveIcon } from "./icons.js";
 import { errorMessage } from "../../../errors.js";
+import { conversationRowLimit, loadedRowWindow } from "../lib/listWindow.js";
 import type { Copy, Locale } from "../lib/i18n.js";
 import type { ConversationPage, ConversationSummary } from "../lib/types.js";
 import { Empty, ErrorBanner } from "./common.js";
@@ -110,6 +111,12 @@ export function ConversationNavList({ conversationId, copy, refreshToken, collap
   const [showArchived, setShowArchived] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState(readCollapsedGroups);
   const [error, setError] = useState("");
+  /** 已加载但尚未挂载的行数上限：翻很多页后不必让每行都参与布局与绘制。 */
+  const [mountedRows, setMountedRows] = useState(conversationRowLimit);
+  // 切换归档视图等于换了一份列表，重新从头挂载。
+  useEffect(() => {
+    setMountedRows(conversationRowLimit);
+  }, [showArchived]);
   const [modal, modalContextHolder] = Modal.useModal();
   /** 加载更多时记住视口顶部的会话，新页到达后滚回同一条，避免列表跳动。 */
   const listRef = useRef<HTMLDivElement>(null);
@@ -212,6 +219,12 @@ export function ConversationNavList({ conversationId, copy, refreshToken, collap
     });
     return { items, groupKeys: [...new Set(items.map((item) => item.group!))], projectNames };
   }, [conversations, copy]);
+  const { mounted, hidden } = loadedRowWindow(items.length, mountedRows);
+  // 未超过上限时直接复用 items 引用，memo 的列表组件才不会因新数组而重渲染。
+  const visibleItems = useMemo(
+    () => (mounted >= items.length ? items : items.slice(0, mounted)),
+    [items, mounted],
+  );
   // 展开的分组与两个回调都保持稳定引用，memo 的列表才不会随父组件重渲染。
   const expandedGroups = useMemo(
     () => groupKeys.filter((group) => !collapsedGroups.has(group)),
@@ -310,7 +323,7 @@ export function ConversationNavList({ conversationId, copy, refreshToken, collap
       <div className="conversation-sidebar-list" ref={listRef}>
         {items.length ? (
           <ConversationList
-            items={items}
+            items={visibleItems}
             projectNames={projectNames}
             activeKey={conversationId || undefined}
             expandedGroups={expandedGroups}
@@ -318,7 +331,16 @@ export function ConversationNavList({ conversationId, copy, refreshToken, collap
             onExpandChange={handleExpandChange}
           />
         ) : <Empty>{copy.noConversations}</Empty>}
-        {conversations.length < total ? (
+        {/* 先展开已加载但未挂载的行，全部展开后才是向服务端取下一页。 */}
+        {hidden > 0 ? (
+          <Button
+            className="conversation-load-more"
+            type="text"
+            onClick={() => setMountedRows((current) => current + conversationRowLimit)}
+          >
+            {copy.conversationShowMoreRows.replace("{count}", String(hidden))}
+          </Button>
+        ) : conversations.length < total ? (
           <Button
             className="conversation-load-more"
             type="text"

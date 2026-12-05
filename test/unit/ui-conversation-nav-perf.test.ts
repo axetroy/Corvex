@@ -40,6 +40,15 @@ describe("sidebar conversation list rendering", () => {
     expect(nav).toContain("setConversations(page.items);");
   });
 
+  it("caps the mounted rows and reveals loaded ones on demand", () => {
+    expect(nav).toContain("const { mounted, hidden } = loadedRowWindow(items.length, mountedRows);");
+    expect(nav).toContain("setMountedRows((current) => current + conversationRowLimit)");
+    expect(nav).toContain("items={visibleItems}");
+    expect(nav).toContain("copy.conversationShowMoreRows");
+    // 没有超过上限时保持 items 引用，memo 列表不会因为新数组重渲染。
+    expect(nav).toContain("mounted >= items.length ? items : items.slice(0, mounted)");
+  });
+
   it("stops polling while the sidebar is collapsed", () => {
     // 收起只是 display: none，不能继续每 15s 拉取并渲染。
     expect(nav).toContain("collapsed?: boolean;");

@@ -661,6 +661,7 @@ export const zhCN: Copy = {
   conversationMessageExpand: "展开全文",
   conversationMessageCollapse: "收起",
   conversationLoadEarlier: "显示更早的 {count} 条消息",
+  conversationShowMoreRows: "显示更多已加载的 {count} 条会话",
   execCollapse: "收起输出",
   execCopyCommand: "复制命令",
   interjectQueued: "补充已发送，将在当前工具轮结束后送达模型…",
