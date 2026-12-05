@@ -131,36 +131,54 @@ export function ConversationNavList({ conversationId, copy, refreshToken, collap
     listEtagRef.current = null;
   }, [offset, showArchived, copy]);
 
+  /** 上一次请求的 offset：变化说明用户刚换页（加载更多 / 切换归档），这次必须按它取页。 */
+  const lastFetchedOffsetRef = useRef<number | null>(null);
+
   useEffect(() => {
     // 侧栏收起时只是 display: none，组件仍挂载；这里直接跳过轮询，
     // 展开会让 effect 重新运行，立即补一次最新列表。
     if (collapsed) return;
     let active = true;
-    const isPoll = refreshToken !== 0 && offset === 0 && !showArchived;
+    // 换页（加载更多 / 切换归档 / 删除后回到第一页）按当前 offset 取页；
+    // 其余情况（15s 轮询、发送后刷新）固定刷新第一页。
+    // 否则翻过页之后 offset 指向更早的一页，最新会话永远不会更新。
+    const paging = lastFetchedOffsetRef.current !== offset;
+    const requestOffset = paging ? offset : 0;
     fetchJsonIfNoneMatch<ConversationPage>(
-      `/api/ops/conversations?limit=${conversationPageSize}&offset=${offset}&archived=${showArchived}`,
+      `/api/ops/conversations?limit=${conversationPageSize}&offset=${requestOffset}&archived=${showArchived}`,
       copy,
-      isPoll ? listEtagRef.current : null,
+      paging ? null : listEtagRef.current,
     )
       .then((result) => {
         // 304：列表没有变化，直接保留现有状态，连比较带重渲染一起省掉。
         if (!active || result.notModified) return;
-        listEtagRef.current = result.etag;
+        // 只有请求真正落地才记住 offset：被打断的翻页会在下一次刷新时重试。
+        lastFetchedOffsetRef.current = offset;
+        if (requestOffset === 0) listEtagRef.current = result.etag;
         const page = result.value;
-        if (isPoll) {
-          // 未变化的轮询已经被 304 挡在解析之前；能走到这里就是内容变了，
-          // 直接替换即可，无需再逐条序列化比对。服务端已按 updated_at 倒序排好。
-          setConversations(page.items);
-          setTotal((current) => (current === page.total ? current : page.total));
+        if (paging) {
+          // 换页：回到第一页就整份替换（丢弃已经翻过的页），加载更多则并入尾部。
+          if (requestOffset === 0) {
+            setConversations(page.items);
+            setTotal((current) => (current === page.total ? current : page.total));
+            return;
+          }
+          setConversations((current) => {
+            const byId = new Map(current.map((item) => [item.id, item]));
+            for (const item of page.items) byId.set(item.id, item);
+            return [...byId.values()];
+          });
+          setTotal(page.total);
           return;
         }
+        // 刷新：把新到的第一页放到最前，其余已加载的会话保持原顺序并去重；
+        // 只加载了一页时直接替换，这样别处删掉的会话也会消失。
         setConversations((current) => {
           if (offset === 0) return page.items;
-          const byId = new Map(current.map((item) => [item.id, item]));
-          for (const item of page.items) byId.set(item.id, item);
-          return [...byId.values()];
+          const fresh = new Set(page.items.map((item) => item.id));
+          return [...page.items, ...current.filter((item) => !fresh.has(item.id))];
         });
-        setTotal(page.total);
+        setTotal((current) => (current === page.total ? current : page.total));
       })
       .catch((cause: unknown) => active && setError(errorMessage(cause)));
     return () => { active = false; };
@@ -289,6 +307,11 @@ export function ConversationNavList({ conversationId, copy, refreshToken, collap
               .replace("{message}", (await result.text()).trim() || result.statusText));
           }
           if (conversationIdRef.current === item.id) onConversationChange("");
+          // 本地先移除：已翻页的列表刷新时只取当前页，删掉的会话会一直留在尾部。
+          // offset 归零让刷新回到第一页，顺带清掉 etag。
+          setConversations((current) => current.filter((entry) => entry.id !== item.id));
+          setTotal((current) => Math.max(0, current - 1));
+          setOffset(0);
           onRefresh();
         } catch (cause) {
           setError(errorMessage(cause));

@@ -37,7 +37,26 @@ describe("sidebar conversation list rendering", () => {
     // 服务端已按 updated_at DESC 排序；304 也已挡住未变化的轮询。
     expect(nav).not.toContain("JSON.stringify(item) === JSON.stringify");
     expect(nav).not.toContain(".sort((a, b) => Date.parse(b.updatedAt)");
-    expect(nav).toContain("setConversations(page.items);");
+    expect(nav).toContain("if (offset === 0) return page.items;");
+  });
+
+  it("refreshes the first page even after loading more pages", () => {
+    // 翻页后 offset 已被改大；轮询仍必须请求第一页，否则最新会话永远不会更新。
+    expect(nav).toContain("const paging = lastFetchedOffsetRef.current !== offset;");
+    expect(nav).toContain("const requestOffset = paging ? offset : 0;");
+    expect(nav).toContain("offset=${requestOffset}");
+    // 刷新时把新到的第一页放到最前，其余已加载会话保持原顺序并去重。
+    expect(nav).toContain("const fresh = new Set(page.items.map((item) => item.id));");
+    expect(nav).toContain("return [...page.items, ...current.filter((item) => !fresh.has(item.id))];");
+    // 翻页请求不能用第一页的 ETag，否则会拿到 304 而丢掉这一页。
+    expect(nav).toContain("paging ? null : listEtagRef.current");
+  });
+
+  it("removes a deleted conversation locally and returns to the first page", () => {
+    // 删除后必须本地移除，并且 offset 归零；否则已翻页的列表会一直留着这一行。
+    expect(nav).toContain("setConversations((current) => current.filter((entry) => entry.id !== item.id));");
+    expect(nav).toContain("setTotal((current) => Math.max(0, current - 1));");
+    expect(nav).toContain("setOffset(0);");
   });
 
   it("caps the mounted rows and reveals loaded ones on demand", () => {
