@@ -52,6 +52,11 @@ describe("sidebar conversation list rendering", () => {
     expect(nav).toContain("paging ? null : listEtagRef.current");
   });
 
+  it("ignores load-more clicks while the previous page is still in flight", () => {
+    // 连点会让在途请求被取消，offset 已跳过一页，中间那页就永远补不回来。
+    expect(nav).toContain("if (lastFetchedOffsetRef.current !== offset) return;");
+  });
+
   it("removes a deleted conversation locally and returns to the first page", () => {
     // 删除后必须本地移除，并且 offset 归零；否则已翻页的列表会一直留着这一行。
     expect(nav).toContain("setConversations((current) => current.filter((entry) => entry.id !== item.id));");

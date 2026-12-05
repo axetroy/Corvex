@@ -368,6 +368,8 @@ export function ConversationNavList({ conversationId, copy, refreshToken, collap
             className="conversation-load-more"
             type="text"
             onClick={() => {
+              // 上一页还没落地时忽略再次点击：在途请求会被 effect 取消，连点会跳过中间一页。
+              if (lastFetchedOffsetRef.current !== offset) return;
               // 取当前视口顶部第一条会话作为锚点；加载完成后由 effect 滚回它。
               const list = listRef.current?.querySelector<HTMLElement>(".ant-conversations");
               const top = list?.getBoundingClientRect().top ?? 0;
