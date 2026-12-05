@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import type { Layout } from "react-resizable-panels";
 import { Button, Modal, Space, Tabs, Tag, Typography } from "antd";
@@ -521,6 +521,133 @@ const MessageContent = memo(function MessageContent({
       ) : null}
     </div>
   );
+});
+
+
+
+/**
+ * 单条消息气泡（含其检查点分隔项）：memo 化后流式 60ms 刷新 / 15s 轮询只重渲
+ * 内容真正变化的气泡，长历史转录保持引用稳定、不进入 reconcile 热路径。
+ * 返回 JSX 数组而非 BubbleItemType[]：子项靠 React key 去重，memo 浅比较看的是
+ * 子元素引用，历史项引用稳定时整段直接跳过。
+ */
+const MessageBubble = memo(function MessageBubble({
+  message,
+  previousTurnId,
+  conversationId,
+  timeline,
+  execs,
+  cards,
+  streaming,
+  sticky,
+  lastMessage,
+  copy,
+  locale,
+  refreshToken,
+  waitingSince,
+  progress,
+  deadline,
+  subagents,
+  onConversationChange,
+  onCheckpointChanged,
+  onPreviewAttachment,
+  onSuggestion,
+  onSubagentSteer,
+  onSubagentCancel,
+}: {
+  message: ConversationMessage;
+  previousTurnId?: string;
+  conversationId?: string;
+  timeline: readonly ConversationTimelineSegment[];
+  execs: Map<string, ExecDisplay> | undefined;
+  cards: readonly ScheduledTaskCard[];
+  streaming: boolean;
+  sticky: boolean;
+  lastMessage: boolean;
+  copy: Copy;
+  locale: Locale;
+  refreshToken: number;
+  waitingSince?: number | null;
+  progress?: ConversationProgress;
+  deadline?: Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"];
+  subagents?: ReadonlyArray<Extract<ConversationStreamEvent, { type: "subagent" }>["subagent"]>;
+  onConversationChange: (conversationId: string) => void;
+  onCheckpointChanged: () => void;
+  onPreviewAttachment: (item: { id: string; filename: string; mime: string; draft?: boolean }) => void;
+  onSuggestion: (text: string) => void;
+  onSubagentSteer?: (runId: string, text: string) => Promise<"steered" | "buffered">;
+  onSubagentCancel?: (runId: string) => Promise<void>;
+}) {
+  // 分割项必须独立于用户气泡，否则会挤在消息文本里。
+  const checkpointItems: BubbleItemType[] = message.role === "user" && previousTurnId && conversationId
+    ? [{
+        key: `checkpoint-${message.id}`,
+        role: "divider",
+        content: (
+          <ConversationCheckpointMarker
+            key={`checkpoint-${message.id}`}
+            conversationId={conversationId}
+            turnId={previousTurnId}
+            copy={copy}
+            refreshToken={refreshToken}
+            onConversationChange={onConversationChange}
+            onChanged={onCheckpointChanged}
+          />
+        ),
+      }]
+    : [];
+  const bubble: BubbleItemType = {
+    key: message.id,
+    role: message.role === "user" ? "user" : "ai",
+    header: (
+      <Space size={8} wrap>
+        <Typography.Text strong>{message.role === "user" ? copy.userRole : copy.assistantRole}</Typography.Text>
+        <Typography.Text type="secondary">{formatDate(message.createdAt, copy, locale)}</Typography.Text>
+        {messageStatus(message, copy) ? <Tag>{messageStatus(message, copy)}</Tag> : null}
+      </Space>
+    ),
+    content: <MessageContent
+      message={message}
+      copy={copy}
+      locale={locale}
+      cards={cards}
+      onPreviewAttachment={onPreviewAttachment}
+      streaming={streaming}
+      timeline={timeline}
+      waitingSince={streaming ? waitingSince : null}
+      progress={streaming ? progress : undefined}
+      deadline={streaming ? deadline : undefined}
+      subagents={message.turnId ? subagents : undefined}
+      onSubagentSteer={streaming ? onSubagentSteer : undefined}
+      onSubagentCancel={streaming ? onSubagentCancel : undefined}
+      execs={execs}
+      conversationId={conversationId}
+      onSuggestion={onSuggestion}
+      showSuggestions={lastMessage}
+    />,
+    // 只让当前轮次对应的用户气泡吸顶：多个同时 sticky 会互相重叠成一团。
+    ...(sticky ? { classNames: { root: "conversation-sticky-user-bubble" } } : {}),
+    // 首 token 前的等待提示由 MessageContent 自己渲染，避免与 Bubble 的 loading 重复。
+    loading: false,
+  };
+  return [
+    ...checkpointItems.map((item, index) => (
+      <Bubble
+        key={item.key}
+        role="divider"
+        content={item.content}
+        data-index={index}
+      />
+    )),
+    <Bubble
+      key={bubble.key}
+      role={bubble.role}
+      header={bubble.header}
+      content={bubble.content}
+      classNames={bubble.classNames}
+      loading={false}
+    />,
+  ];
 });
 
 export function ConversationsPage({
@@ -1437,6 +1564,26 @@ export function ConversationsPage({
     setDraftMessage(text.slice(0, 20_000));
     composerRef.current?.focus();
   };
+  // 以下回调在每次渲染重新创建；包一层 ref 转发，让传给 memo 气泡的引用保持稳定，
+  // 否则 MessageContent 的浅比较每次渲染都失效，拆分出的历史子树仍会被强制重渲。
+  const previewAttachmentRef = useRef(openAttachmentPreview);
+  previewAttachmentRef.current = openAttachmentPreview;
+  const suggestionRef = useRef(applySuggestion);
+  suggestionRef.current = applySuggestion;
+  const subagentSteerRef = useRef(steerSubagent);
+  subagentSteerRef.current = steerSubagent;
+  const subagentCancelRef = useRef(cancelSubagent);
+  subagentCancelRef.current = cancelSubagent;
+  const stableOnPreviewAttachment = useCallback((item: { id: string; filename: string; mime: string; draft?: boolean }) => {
+    previewAttachmentRef.current(item);
+  }, []);
+  const stableOnSuggestion = useCallback((text: string) => suggestionRef.current(text), []);
+  const stableOnSubagentSteer = useCallback((runId: string, text: string) => subagentSteerRef.current(runId, text), []);
+  const stableOnSubagentCancel = useCallback((runId: string) => subagentCancelRef.current(runId), []);
+  const checkpointChanged = useCallback(() => {
+    setPollToken((value) => value + 1);
+    onRefresh();
+  }, [onRefresh]);
   // 输入 "/" 或 "/abc" 且尚未输入空格时展示技能补全；普通路径文本不会被误判。
   const commandQuery = /^\/(?:skill:)?(?:me:)?[a-z-]*$/.test(draftMessage)
     ? draftMessage.replace(/^\/(?:skill:)?(?:me:)?/, "").toLowerCase()
@@ -1539,41 +1686,11 @@ export function ConversationsPage({
     setFilesCollapsed((layout[filesPanelId] ?? 0) === 0);
   }
 
-  // 插话显示在所属轮次的过程时间线里，不再作为顶层用户气泡出现，避免看起来像另开了一段对话。
-  const transcriptMessages = useMemo(() => (currentConversation?.messages ?? [])
-    .filter((message) => message.kind !== "interjection")
-    .map((message) =>
-    message.role === "assistant" && message.status === "running" && streamedReply?.turnId === message.turnId
-      ? { ...message, content: streamedReply.text }
-      : message,
-  ), [currentConversation?.messages, streamedReply]);
-  // 只有最后一条消息（最新一轮）的建议才有效；用户继续提问后旧建议隐藏。
-  const lastMessageId = transcriptMessages.at(-1)?.id;
-  const bubbleItems: BubbleItemType[] = useMemo(() => transcriptMessages.flatMap((message, index) => {
-    const streaming = message.role === "assistant" && message.status === "running" &&
-      streamedReply?.turnId === message.turnId;
-    // 分割项必须独立于用户气泡，否则会挤在消息文本里。
-    const previousTurnId = transcriptMessages[index - 1]?.turnId;
-    const checkpointItem: BubbleItemType[] = message.role === "user" && previousTurnId && selectedConversationId
-      ? [{
-          key: `checkpoint-${message.id}`,
-          role: "divider",
-          content: (
-            <ConversationCheckpointMarker
-              conversationId={selectedConversationId}
-              turnId={previousTurnId}
-              copy={copy}
-              refreshToken={refreshToken}
-              onConversationChange={onConversationChange}
-              onChanged={() => {
-                setPollToken((value) => value + 1);
-                onRefresh();
-              }}
-            />
-          ),
-        }]
-      : [];
-    const streamedSegments = message.turnId ? timelineByTurn[message.turnId] ?? [] : [];
+  // 历史轮次的时间线只依赖落库数据：流式刷新 / 轮询 tick 不会重算，只有详情变化才重建。
+  const baseTranscript = useMemo(() => (currentConversation?.messages ?? []).filter((message) => message.kind !== "interjection"), [currentConversation?.messages]);
+
+  /** 把一条消息的过程快照还原为时间线段（历史轮次复用，流式轮次只在落库后用到）。 */
+  function persistedTimelineFor(message: ConversationMessage): ConversationTimelineSegment[] {
     // 刷新后用落库的过程快照还原每次思考、中间回复与工具调用；旧数据回退到工具摘要。
     const persistedSegments: ConversationTimelineSegment[] = [];
     if (message.process.length) {
@@ -1619,20 +1736,23 @@ export function ConversationsPage({
         call,
       }));
     }
-    const timeline = (streamedSegments.length ? streamedSegments : persistedSegments)
-      .filter((segment) => {
-        if (segment.kind === "tool") return true;
-        if (!segment.text.trim()) return false;
-        // 最终回答已在助手气泡里展示，平铺时间线里不再重复；中间回复照常保留。
-        if (segment.kind !== "text") return true;
-        const answer = normalizeAssistantText(message.content ?? "");
-        return !(answer && normalizeAssistantText(segment.text) === answer);
-      });
-    // 运行中展示实时 exec 流；已结束则从落库输出回放，刷新后终端仍在。
-    const execs = streaming
-      ? (message.turnId ? execsByTurn[message.turnId] : undefined)
-      : replayExecsFromProcess(message.process);
-    // 实时事件与刷新后的过程快照可能同时存在，按内容去重。
+    return persistedSegments;
+  }
+
+  /** 去掉空白段与已在气泡正文里展示的重复回答；历史轮次只在详情变化时重算。 */
+  function filterTimeline(segments: readonly ConversationTimelineSegment[], message: ConversationMessage): ConversationTimelineSegment[] {
+    return segments.filter((segment) => {
+      if (segment.kind === "tool") return true;
+      if (!segment.text.trim()) return false;
+      // 最终回答已在助手气泡里展示，平铺时间线里不再重复；中间回复照常保留。
+      if (segment.kind !== "text") return true;
+      const answer = normalizeAssistantText(message.content ?? "");
+      return !(answer && normalizeAssistantText(segment.text) === answer);
+    });
+  }
+
+  /** 实时事件与刷新后的过程快照可能同时存在，按内容去重。 */
+  function scheduledCardsFor(message: ConversationMessage): ScheduledTaskCard[] {
     const cards: ScheduledTaskCard[] = [];
     const seenCards = new Set<string>();
     const rawCards = [
@@ -1645,49 +1765,109 @@ export function ConversationsPage({
       seenCards.add(key);
       cards.push(card);
     }
-    const bubble: BubbleItemType = {
-      key: message.id,
-      role: message.role === "user" ? "user" : "ai",
-      header: (
-        <Space size={8} wrap>
-          <Typography.Text strong>{message.role === "user" ? copy.userRole : copy.assistantRole}</Typography.Text>
-          <Typography.Text type="secondary">{formatDate(message.createdAt, copy, locale)}</Typography.Text>
-          {messageStatus(message, copy) ? <Tag>{messageStatus(message, copy)}</Tag> : null}
-        </Space>
-      ),
-      content: <MessageContent
-        message={message}
-        copy={copy}
-        locale={locale}
-        cards={cards}
-        onPreviewAttachment={openAttachmentPreview}
-        streaming={streaming}
-        timeline={timeline}
-        waitingSince={streaming ? waitingSince : null}
-        progress={streaming ? progress : undefined}
-        deadline={streaming ? deadline : undefined}
-        subagents={message.turnId ? subagentsByTurn.get(message.turnId) : undefined}
-        onSubagentSteer={streaming ? steerSubagent : undefined}
-        onSubagentCancel={streaming ? cancelSubagent : undefined}
-        execs={execs}
-        conversationId={selectedConversationId}
-        onSuggestion={(text) => applySuggestion(text)}
-        showSuggestions={message.id === lastMessageId}
-      />,
-      // 只让当前轮次对应的用户气泡吸顶：多个同时 sticky 会互相重叠成一团。
-      ...(stickyQuestion && message.role === "user" && message.id === activeTurnNavId
-        ? { classNames: { root: "conversation-sticky-user-bubble" } }
-        : {}),
-      // 首 token 前的等待提示由 MessageContent 自己渲染，避免与 Bubble 的 loading 重复。
-      loading: false,
-      status: message.status === "failed" ? "error" : message.status === "completed" ? "success" : undefined,
-    };
-    return [...checkpointItem, bubble];
-  }), [transcriptMessages, streamedReply, selectedConversationId, timelineByTurn, scheduleCardsByTurn, execsByTurn, copy, locale, refreshToken, onConversationChange, onRefresh, stickyQuestion, activeTurnNavId, waitingSince, progress, deadline, subagentsByTurn]);
+    return cards;
+  }
+
+  /** 历史气泡：只依赖详情、语言与 15s tick，流式 60ms 刷新完全不参与。 */
+  const historyBubbleItems: ReactElement[] = useMemo(() => baseTranscript.flatMap((message, index) => {
+    const previousTurnId = baseTranscript[index - 1]?.turnId ?? undefined;
+    const persisted = persistedTimelineFor(message);
+    const timeline = filterTimeline(
+      message.turnId ? timelineByTurn[message.turnId] ?? persisted : persisted,
+      message,
+    );
+    // 已结束轮次从落库输出回放 exec；运行中轮次走流式分支。
+    const execs = replayExecsFromProcess(message.process);
+    const cards = scheduledCardsFor(message);
+    return <MessageBubble
+      key={`history-${message.id}`}
+      message={message}
+      previousTurnId={previousTurnId}
+      conversationId={selectedConversationId}
+      timeline={timeline}
+      execs={execs}
+      cards={cards}
+      streaming={false}
+      sticky={stickyQuestion && message.role === "user" && message.id === activeTurnNavId}
+      lastMessage={message.id === baseTranscript[baseTranscript.length - 1]?.id}
+      copy={copy}
+      locale={locale}
+      refreshToken={refreshToken}
+      onConversationChange={onConversationChange}
+      onCheckpointChanged={checkpointChanged}
+      onPreviewAttachment={stableOnPreviewAttachment}
+      onSuggestion={stableOnSuggestion}
+    />;
+  // 历史段只关心落库数据；SSE 派生状态（streamedReply）的变化不触发重建。
+  }), [baseTranscript, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
+
+  /** 正在流式输出的气泡：60ms 刷新只重建这一条，历史段保持引用稳定。 */
+  const streamingBubbleItems: ReactElement[] = useMemo(() => {
+    const turnId = streamedReply?.turnId;
+    if (!turnId) return [];
+    const index = baseTranscript.findIndex((message) => message.role === "assistant"
+      && message.status === "running"
+      && message.turnId === turnId);
+    if (index < 0) return [];
+    const message = baseTranscript[index];
+    const streamed: ConversationMessage = { ...message, content: streamedReply.text };
+    // 实时事件优先；落库后由历史段接管，这里只为运行中阶段服务。
+    const streamedSegments = message.turnId ? timelineByTurn[message.turnId] ?? [] : [];
+    const timeline = filterTimeline(
+      streamedSegments.length ? streamedSegments : persistedTimelineFor(message),
+      streamed,
+    );
+    // 运行中展示实时 exec 流；已结束则从落库输出回放，刷新后终端仍在。
+    const execs = message.turnId ? execsByTurn[message.turnId] : undefined;
+    const cards = scheduledCardsFor(message);
+    return [<MessageBubble
+      key={`streaming-${message.id}`}
+      message={streamed}
+      previousTurnId={baseTranscript[index - 1]?.turnId ?? undefined}
+      conversationId={selectedConversationId}
+      timeline={timeline}
+      execs={execs}
+      cards={cards}
+      streaming
+      sticky={false}
+      lastMessage
+      copy={copy}
+      locale={locale}
+      refreshToken={refreshToken}
+      waitingSince={waitingSince ?? undefined}
+      progress={progress}
+      deadline={deadline}
+      subagents={message.turnId ? subagentsByTurn.get(message.turnId) : undefined}
+      onConversationChange={onConversationChange}
+      onCheckpointChanged={checkpointChanged}
+      onPreviewAttachment={stableOnPreviewAttachment}
+      onSuggestion={stableOnSuggestion}
+      onSubagentSteer={stableOnSubagentSteer}
+      onSubagentCancel={stableOnSubagentCancel}
+    />];
+  }, [streamedReply, baseTranscript, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, waitingSince, progress, deadline, subagentsByTurn, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion, stableOnSubagentSteer, stableOnSubagentCancel]);
+
+  const bubbleItems: ReactElement[] = useMemo(() => {
+    const turnId = streamedReply?.turnId;
+    if (!turnId) return historyBubbleItems;
+    const index = baseTranscript.findIndex((message) => message.turnId === turnId);
+    if (index < 0) return [...historyBubbleItems, ...streamingBubbleItems];
+    // 正在流式的轮次只出现一次：历史段跳过它，实时段补在它原来的位置。
+    // 用户消息按 2（检查点 + 气泡）、助手消息按 1 计。
+    let offset = 0;
+    for (let position = 0; position < index; position += 1) {
+      const item = baseTranscript[position];
+      if (!item || item.role === "assistant") offset += 1;
+      else offset += 2;
+    }
+    const prior = historyBubbleItems.slice(0, offset);
+    const rest = historyBubbleItems.slice(offset);
+    return [...prior, ...streamingBubbleItems, ...rest];
+  }, [historyBubbleItems, streamingBubbleItems, baseTranscript, streamedReply?.turnId]);
 
   const turnNavItems = useMemo(() => {
     let userTurnNumber = 0;
-    return transcriptMessages.flatMap((message) => {
+    return baseTranscript.flatMap((message) => {
       if (message.role !== "user") return [];
       userTurnNumber += 1;
       return [{
@@ -1697,7 +1877,7 @@ export function ConversationsPage({
         createdAt: message.createdAt,
       }];
     });
-  }, [transcriptMessages, copy]);
+  }, [baseTranscript, copy]);
 
   // 滚动事件用 rAF 节流：每帧最多测量一次，避免长会话滚动时每事件 O(turns) 次强制 reflow。
   const scrollRafRef = useRef<number | null>(null);
@@ -1786,7 +1966,8 @@ export function ConversationsPage({
     }
     if (!pinnedToBottom.current) return;
     pane.scrollTop = pane.scrollHeight;
-  }, [showCreate, selectedConversationId, detailTab, currentConversation?.messages.length, streamedReply?.text, timelineByTurn]);
+  // 消息总数变化才需要重新判断是否滚底；baseTranscript 引用稳定，流式刷新不触发。
+  }, [showCreate, selectedConversationId, detailTab, baseTranscript.length, streamedReply?.text, timelineByTurn, execsByTurn]);
 
   const composerSetup = showCreate ? (
     <div className="conversation-composer-setup">
@@ -1938,7 +2119,7 @@ export function ConversationsPage({
                       ) : currentConversation && bubbleItems.length ? (
                         <Bubble.List
                           className="conversation-transcript"
-                          items={bubbleItems}
+                          items={bubbleItems as unknown as BubbleItemType[]}
                           role={{
                             user: { placement: "end", variant: "filled" },
                             ai: { placement: "start", variant: "outlined" },

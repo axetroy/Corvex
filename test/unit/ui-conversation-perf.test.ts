@@ -15,9 +15,13 @@ describe("conversation render performance", () => {
     expect(page).toContain("const MessageContent = memo(");
   });
 
-  it("memoizes the derived transcript arrays", () => {
-    expect(page).toContain("const transcriptMessages = useMemo(");
-    expect(page).toContain("const bubbleItems: BubbleItemType[] = useMemo(");
+  it("splits streaming and history bubbles so a 60ms flush only re-renders the active turn", () => {
+    // 历史气泡与流式气泡各自 memo 化；流式 60ms 刷新只重建正在输出的那一条。
+    expect(page).toContain("const MessageBubble = memo(");
+    expect(page).toContain("const historyBubbleItems: ReactElement[] = useMemo(");
+    expect(page).toContain("const streamingBubbleItems: ReactElement[] = useMemo(");
+    expect(page).toContain("const bubbleItems: ReactElement[] = useMemo(");
+    expect(page).toContain("const baseTranscript = useMemo(");
     expect(page).toContain("const turnNavItems = useMemo(");
   });
 

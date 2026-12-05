@@ -30,7 +30,7 @@ describe("conversation checkpoint marker", () => {
     const page = source("pages/ConversationsPage.tsx");
     expect(page).toContain('role: "divider"');
     expect(page).toContain("checkpoint-${message.id}");
-    expect(page).toContain("return [...checkpointItem, bubble];");
+    expect(page).toContain("...checkpointItems.map((item, index) => (");
     expect(page).toContain("refreshToken={refreshToken}");
     expect(page).toContain("setPollToken((value) => value + 1)");
     expect(page).toContain("onRefresh()");
