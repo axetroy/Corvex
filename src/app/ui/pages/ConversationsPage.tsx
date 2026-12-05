@@ -14,6 +14,7 @@ import { formatStorageBytes as formatBytes } from "../lib/storage.js";
 import { streamConversationTurn } from "../lib/stream.js";
 import { resolveWaitingSince, resolveWaitingStage } from "../lib/conversationWaiting.js";
 import { mergeContextNotice } from "../lib/conversationTimelineMerge.js";
+import { transcriptWindowSize, transcriptWindowStart } from "../lib/transcriptWindow.js";
 import { normalizeAssistantText } from "../lib/message-text.js";
 import { useTurnNotifications } from "../lib/useTurnNotifications.js";
 import { useVisibilityGatedInterval } from "../lib/useVisibilityGatedInterval.js";
@@ -932,17 +933,33 @@ export function ConversationsPage({
     const segments: ConversationTimelineSegment[] = [];
     const execs = new Map<string, ExecDisplay>();
     let flushTimer: number | undefined;
+    // 三类状态各自标记脏位：只有真正变化的部分才写回。工具执行期间没有新 token 时
+    // 不再每 60ms 复制整张 exec Map 与 timeline 数组，也避免下游 scroll 副作用重跑。
+    let textDirty = false;
+    let timelineDirty = false;
+    let execDirty = false;
     const flush = () => {
       flushTimer = undefined;
-      if (!closed) {
+      if (closed) return;
+      if (textDirty) {
         setStreamedReply({ turnId: activeTurnId, text: latestText });
+        textDirty = false;
+      }
+      if (timelineDirty) {
         setTimelineByTurn((current) => ({ ...current, [activeTurnId]: [...segments] }));
+        timelineDirty = false;
+      }
+      if (execDirty) {
         setExecsByTurn((current) => ({ ...current, [activeTurnId]: new Map(execs) }));
+        execDirty = false;
       }
     };
     // 合并高频 token 事件：约 60ms 刷新一次，保持逐字观感的同时避免整段
     // Markdown 被每个 token 重新解析。
-    const schedule = () => {
+    const schedule = (dirty: { text?: boolean; timeline?: boolean; exec?: boolean }) => {
+      if (dirty.text) textDirty = true;
+      if (dirty.timeline) timelineDirty = true;
+      if (dirty.exec) execDirty = true;
       if (flushTimer === undefined) flushTimer = window.setTimeout(flush, 60);
     };
     const updateLast = (kind: "thinking" | "text", text: string, durationMs?: number) => {
@@ -969,13 +986,13 @@ export function ConversationsPage({
         updateLast("thinking", text, durationMs);
         if (text.trim()) setWaitingSince((current) => resolveWaitingSince(current, { type: "content" }, Date.now()));
       }
-      schedule();
+      schedule({ timeline: true });
     };
     const onContext = (notice: ConversationStreamContext) => {
       // 等待提示由底部的 ModelWaiting 展示；放进时间线会把连续的步骤切开。
       if (isTransientContextNotice(notice.id)) return;
       mergeContextNotice(segments, notice.id, notice.text, (key, text): ConversationTimelineSegment => ({ kind: "context", key, text }));
-      schedule();
+      schedule({ timeline: true });
     };
     const onTool = (tool: ConversationStreamTool) => {
       // 工具返回值与入参一样来自脱敏后的流事件；漏掉它会让工具行只有参数、看不到结果。
@@ -999,12 +1016,12 @@ export function ConversationsPage({
         { type: tool.status === "running" ? "toolRunning" : "toolSettled" },
         Date.now(),
       ));
-      schedule();
+      schedule({ timeline: true, exec: true });
     };
     const onExec = (delta: Extract<ConversationStreamEvent, { type: "exec" }>) => {
       const entry = execs.get(delta.execId) ?? createExecDisplay(delta.execId, "");
       execs.set(delta.execId, applyExecDelta(entry, delta));
-      schedule();
+      schedule({ exec: true });
     };
     setStreamedReply({ turnId: activeTurnId, text: "" });
     setWaitingSince(Date.now());
@@ -1022,7 +1039,7 @@ export function ConversationsPage({
             updateLast("text", text);
             if (text.trim()) setWaitingSince((current) => resolveWaitingSince(current, { type: "content" }, Date.now()));
           }
-          schedule();
+          schedule({ text: true, timeline: true });
         },
         onThinking,
         onTool,
@@ -1689,6 +1706,18 @@ export function ConversationsPage({
   // 历史轮次的时间线只依赖落库数据：流式刷新 / 轮询 tick 不会重算，只有详情变化才重建。
   const baseTranscript = useMemo(() => (currentConversation?.messages ?? []).filter((message) => message.kind !== "interjection"), [currentConversation?.messages]);
 
+  /**
+   * 长会话只挂载最近若干条消息：历史越长，DOM 节点、布局与绘制成本越高，
+   * 而用户极少回看几十轮之前的内容。更早的消息通过顶部按钮按需展开。
+   */
+  const [visibleMessageCount, setVisibleMessageCount] = useState(transcriptWindowSize);
+  useEffect(() => {
+    setVisibleMessageCount(transcriptWindowSize);
+  }, [selectedConversationId]);
+  /** 当前挂载窗口的起始下标（含）；大于 0 时顶部显示「加载更早消息」。 */
+  const visibleFrom = transcriptWindowStart(baseTranscript, visibleMessageCount);
+  const visibleMessages = useMemo(() => baseTranscript.slice(visibleFrom), [baseTranscript, visibleFrom]);
+
   // 历史段通过 ref 读取实时 SSE map：正在流式的轮次其历史副本本就会被丢弃（bubbleItems
   // 用 streamingBubbleItems 覆盖它），所以历史段无需在每次 60ms flush 时跟着换引用重算。
   // ref 始终指向最新 map，但历史 useMemo 的依赖里不含它们，流式期间保持引用稳定。
@@ -1778,9 +1807,10 @@ export function ConversationsPage({
     return cards;
   }
 
-  /** 历史气泡：只依赖详情、语言与 15s tick，流式 60ms 刷新完全不参与。 */
-  const historyBubbleItems: BubbleItemType[] = useMemo(() => baseTranscript.flatMap((message, index) => {
-    const previousTurnId = baseTranscript[index - 1]?.turnId ?? undefined;
+  /** 历史气泡：只依赖挂载窗口与交互状态，流式 60ms 刷新完全不参与。 */
+  const historyBubbleItems: BubbleItemType[] = useMemo(() => visibleMessages.flatMap((message, index) => {
+    // 窗口第一条消息的上一轮可能在窗口之外，仍要从完整记录里取，检查点才对得上。
+    const previousTurnId = baseTranscript[visibleFrom + index - 1]?.turnId ?? undefined;
     const persisted = persistedTimelineFor(message);
     // 历史段读 ref 里的实时 map（正在流式的轮次其历史副本会被丢弃）；依赖不含 map 本身。
     const timeline = filterTimeline(
@@ -1810,17 +1840,17 @@ export function ConversationsPage({
   // 历史段只关心落库数据；SSE 派生 map 通过 ref 读取，不进依赖，流式 60ms 刷新不触发重建。
   // 依赖里不含 refreshToken / 实时 map：轮询 token 与流式刷新不应重建整段历史。
   // 检查点自身按可见性轮询刷新，见 ConversationCheckpointMarker。
-  }), [baseTranscript, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
+  }), [visibleMessages, baseTranscript, visibleFrom, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
 
   /** 正在流式输出的气泡：60ms 刷新只重建这一条，历史段保持引用稳定。 */
   const streamingBubbleItems: BubbleItemType[] = useMemo(() => {
     const turnId = streamedReply?.turnId;
     if (!turnId) return [];
-    const index = baseTranscript.findIndex((message) => message.role === "assistant"
+    const index = visibleMessages.findIndex((message) => message.role === "assistant"
       && message.status === "running"
       && message.turnId === turnId);
     if (index < 0) return [];
-    const message = baseTranscript[index];
+    const message = visibleMessages[index];
     const streamed: ConversationMessage = { ...message, content: streamedReply.text };
     // 实时事件优先；落库后由历史段接管，这里只为运行中阶段服务。
     const streamedSegments = message.turnId ? timelineByTurn[message.turnId] ?? [] : [];
@@ -1833,7 +1863,7 @@ export function ConversationsPage({
     const cards = scheduledCardsFor(message);
     return buildMessageBubble({
       message: streamed,
-      previousTurnId: baseTranscript[index - 1]?.turnId ?? undefined,
+      previousTurnId: baseTranscript[visibleFrom + index - 1]?.turnId ?? undefined,
       conversationId: selectedConversationId,
       timeline,
       execs,
@@ -1854,25 +1884,25 @@ export function ConversationsPage({
       onSubagentSteer: stableOnSubagentSteer,
       onSubagentCancel: stableOnSubagentCancel,
     });
-  }, [streamedReply, baseTranscript, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, waitingSince, progress, deadline, subagentsByTurn, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion, stableOnSubagentSteer, stableOnSubagentCancel]);
+  }, [streamedReply, visibleMessages, baseTranscript, visibleFrom, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, waitingSince, progress, deadline, subagentsByTurn, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion, stableOnSubagentSteer, stableOnSubagentCancel]);
 
   const bubbleItems: BubbleItemType[] = useMemo(() => {
     const turnId = streamedReply?.turnId;
     if (!turnId) return historyBubbleItems;
-    const index = baseTranscript.findIndex((message) => message.turnId === turnId);
+    const index = visibleMessages.findIndex((message) => message.turnId === turnId);
     if (index < 0) return [...historyBubbleItems, ...streamingBubbleItems];
     // 正在流式的轮次只出现一次：历史段跳过它，实时段补在它原来的位置。
     // 用户消息按 2（检查点 + 气泡）、助手消息按 1 计。
     let offset = 0;
     for (let position = 0; position < index; position += 1) {
-      const item = baseTranscript[position];
+      const item = visibleMessages[position];
       if (!item || item.role === "assistant") offset += 1;
       else offset += 2;
     }
     const prior = historyBubbleItems.slice(0, offset);
     const rest = historyBubbleItems.slice(offset);
     return [...prior, ...streamingBubbleItems, ...rest];
-  }, [historyBubbleItems, streamingBubbleItems, baseTranscript, streamedReply?.turnId]);
+  }, [historyBubbleItems, streamingBubbleItems, visibleMessages, streamedReply?.turnId]);
 
   const turnNavItems = useMemo(() => {
     let userTurnNumber = 0;
@@ -1891,18 +1921,24 @@ export function ConversationsPage({
   // 缓存每轮的用户气泡锚点节点，避免滚动时每帧对每个轮次做 querySelector。
   // 首次渲染时 pane 可能尚未挂载，故缓存构建放在测量回调里按需进行：
   // turnNavItems 变化或缓存尚未绑定 pane 时重建，流式期间 turnNavItems 引用稳定则复用。
-  const turnNodeCacheRef = useRef<{ items: typeof turnNavItems; pane: HTMLElement | null; nodes: Map<string, HTMLElement> } | undefined>(undefined);
+  const turnNodeCacheRef = useRef<{
+    items: typeof turnNavItems;
+    pane: HTMLElement | null;
+    nodes: Map<string, HTMLElement>;
+    /** 窗口起点：展开更早消息后需要重建缓存，否则新挂载的轮次找不到锚点。 */
+    from: number;
+  } | undefined>(undefined);
   const ensureTurnNodeCache = useCallback((pane: HTMLElement) => {
     const cache = turnNodeCacheRef.current;
-    if (cache && cache.items === turnNavItems && cache.pane === pane) return cache.nodes;
+    if (cache && cache.items === turnNavItems && cache.pane === pane && cache.from === visibleFrom) return cache.nodes;
     const nodes = new Map<string, HTMLElement>();
     for (const item of turnNavItems) {
       const element = pane.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(item.id)}"]`);
       if (element) nodes.set(item.id, element);
     }
-    turnNodeCacheRef.current = { items: turnNavItems, pane, nodes };
+    turnNodeCacheRef.current = { items: turnNavItems, pane, nodes, from: visibleFrom };
     return nodes;
-  }, [turnNavItems]);
+  }, [turnNavItems, visibleFrom]);
 
   // 滚动事件用 rAF 节流：每帧最多测量一次，从缓存节点批量读取，避免长会话滚动时每帧 O(turns) 次 querySelector。
   const scrollRafRef = useRef<number | null>(null);
@@ -1918,14 +1954,15 @@ export function ConversationsPage({
     });
     const nodes = ensureTurnNodeCache(pane);
     const paneTop = pane.getBoundingClientRect().top;
-    let active = turnNavItems[0]?.id ?? "";
+    // 窗口外的轮次没有锚点节点；默认高亮当前窗口里的第一轮，避免指向未挂载的轮次。
+    let active = visibleMessages.find((message) => message.role === "user")?.id ?? turnNavItems[0]?.id ?? "";
     // 从缓存节点读取（批量读、无写穿插，每帧仅一次布局）；不再每轮 querySelector。
     for (const item of turnNavItems) {
       const element = nodes.get(item.id);
       if (element && element.getBoundingClientRect().top - paneTop <= 80) active = item.id;
     }
     setActiveTurnNavId((current) => (current === active ? current : active));
-  }, [turnNavItems, ensureTurnNodeCache]);
+  }, [turnNavItems, visibleMessages, ensureTurnNodeCache]);
   const handleTranscriptScroll = useCallback(() => {
     if (scrollRafRef.current !== null) return;
     scrollRafRef.current = window.requestAnimationFrame(measureTranscriptScroll);
@@ -1934,16 +1971,42 @@ export function ConversationsPage({
     if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
   }, []);
 
+  /** 已请求滚动到窗口外的轮次；等窗口展开、气泡挂载后再执行。 */
+  const pendingTurnScrollRef = useRef<string | null>(null);
+
   function scrollToTurn(turnId: string) {
     const pane = transcriptPaneRef.current;
-    const target = pane?.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`);
-    if (!pane || !target) return;
+    if (!pane) return;
+    const target = pane.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`);
+    if (!target) {
+      // 目标轮次还没挂载：先把窗口扩到能包含它，渲染完成后再滚。
+      const index = baseTranscript.findIndex((message) => message.id === turnId);
+      if (index < 0) return;
+      pendingTurnScrollRef.current = turnId;
+      setVisibleMessageCount(Math.max(visibleMessageCount, baseTranscript.length - index));
+      return;
+    }
     const top = target.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - 12;
     pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     pinnedToBottom.current = false;
     setShowScrollBottom(true);
     setActiveTurnNavId(turnId);
   }
+
+  // 窗口展开后再滚动到目标轮次：新气泡已挂载，测量到的位置才真实。
+  useEffect(() => {
+    const turnId = pendingTurnScrollRef.current;
+    if (!turnId) return;
+    const pane = transcriptPaneRef.current;
+    const target = pane?.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`);
+    if (!pane || !target) return;
+    pendingTurnScrollRef.current = null;
+    const top = target.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - 12;
+    pane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    pinnedToBottom.current = false;
+    setShowScrollBottom(true);
+    setActiveTurnNavId(turnId);
+  }, [visibleFrom, visibleMessages]);
 
   function scrollTranscriptToBottom() {
     const pane = transcriptPaneRef.current;
@@ -2144,14 +2207,27 @@ export function ConversationsPage({
                           />
                         </div>
                       ) : currentConversation && bubbleItems.length ? (
-                        <Bubble.List
-                          className="conversation-transcript"
-                          items={bubbleItems}
-                          role={{
-                            user: { placement: "end", variant: "filled" },
-                            ai: { placement: "start", variant: "outlined" },
-                          }}
-                        />
+                        <>
+                          {/* 长会话默认只挂载最近若干轮；更早的消息按需展开。 */}
+                          {visibleFrom > 0 ? (
+                            <div className="conversation-earlier-messages">
+                              <button
+                                type="button"
+                                onClick={() => setVisibleMessageCount((current) => current + transcriptWindowSize)}
+                              >
+                                {copy.conversationLoadEarlier.replace("{count}", String(visibleFrom))}
+                              </button>
+                            </div>
+                          ) : null}
+                          <Bubble.List
+                            className="conversation-transcript"
+                            items={bubbleItems}
+                            role={{
+                              user: { placement: "end", variant: "filled" },
+                              ai: { placement: "start", variant: "outlined" },
+                            }}
+                          />
+                        </>
                       ) : <Welcome className="conversation-welcome conversation-welcome-empty" variant="borderless" title={copy.conversationPlaceholder} />}
                     </div>
                     {!showCreate ? (

@@ -653,6 +653,29 @@
   contain: layout style paint;
 }
 
+/* 长会话顶部的「加载更早消息」入口：低调的居中按钮，不偏离阅读流。 */
+.conversation-earlier-messages {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 10px;
+}
+
+.conversation-earlier-messages button {
+  padding: 4px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.conversation-earlier-messages button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+
 /* 平铺的一轮时间线：中间助手回复直接可见，连续工具调用压成一行可展开摘要。 */
 .conversation-flow {
   display: flex;

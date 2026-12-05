@@ -73,6 +73,26 @@ describe("conversation render performance", () => {
     expect(page).not.toContain("allSubagents.filter((item) => item.turnId === message.turnId)");
   });
 
+  it("mounts only a window of long transcripts and expands on demand", () => {
+    // 长会话只挂载最近若干条消息，更早的按需展开。
+    expect(page).toContain("const visibleMessages = useMemo(");
+    expect(page).toContain("setVisibleMessageCount((current) => current + transcriptWindowSize)");
+    // 点击窗口外的旧轮次：先展开窗口，渲染后再滚动。
+    expect(page).toContain("const pendingTurnScrollRef = useRef<string | null>(null);");
+    const css = source("src/app/ui/pages/ConversationsPage.css");
+    expect(css).toContain(".conversation-earlier-messages button");
+  });
+
+  it("writes streaming state only when the corresponding part changed", () => {
+    // 三类状态各自记脏位：工具执行间隙没有新 token 时，不再每 60ms 复制整张
+    // exec Map 与 timeline 数组，也不会重复触发依赖它们的滚动副作用。
+    expect(page).toContain("let textDirty = false;");
+    expect(page).toContain("let timelineDirty = false;");
+    expect(page).toContain("let execDirty = false;");
+    expect(page).toContain("if (dirty.exec) execDirty = true;");
+    expect(page).toContain("schedule({ exec: true });");
+  });
+
   it("throttles the transcript scroll handler with requestAnimationFrame", () => {
     expect(page).toContain("scrollRafRef");
     expect(page).toContain("window.requestAnimationFrame(measureTranscriptScroll)");

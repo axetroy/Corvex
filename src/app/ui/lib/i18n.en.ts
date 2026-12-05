@@ -657,6 +657,7 @@ export const en = {
   execExpand: "Expand output",
   conversationMessageExpand: "Show full message",
   conversationMessageCollapse: "Show less",
+  conversationLoadEarlier: "Show {count} earlier messages",
   execCollapse: "Collapse output",
   execCopyCommand: "Copy command",
   interjectQueued: "Supplement queued — it will reach the model after the current tool round…",
