@@ -1562,6 +1562,26 @@ export class AppStore {
     } : undefined;
   }
 
+  /**
+   * 只读轮次终态：SSE 探针每 5 秒查一次，只为判断轮次是否已经结束。
+   * 与 getConversationTurn 不同，这里不读轨迹、时间线与执行步骤——长轮次下的轨迹
+   * 实测可达单轮 600 KB 以上（约 1.2 ms），而只需要状态时那是纯浪费。
+   */
+  getConversationTurnStatus(
+    conversationId: string,
+    turnId: string,
+  ): { status: ConversationTurnStatus; lastError: string } | undefined {
+    const row = this.db.prepare(
+      "SELECT status,last_error FROM conversation_turns WHERE id=? AND conversation_id=? AND role='assistant'",
+    ).get(turnId, conversationId) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    const status = stringColumn(row, "status");
+    if (!isConversationTurnStatus(status)) {
+      throw new Error(`SQLite conversation turn status "${status}" is invalid`);
+    }
+    return { status, lastError: stringColumn(row, "last_error") };
+  }
+
   getConversationTurn(conversationId: string, turnId: string): ConversationTurn | undefined {
     const row = this.db.prepare(
       `SELECT * FROM conversation_turns WHERE id=? AND conversation_id=? AND role='assistant'`,
@@ -3795,6 +3815,9 @@ export class AppStore {
         id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL, action TEXT NOT NULL,
         resource TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL
       );
+      -- 轮次时间线按 (resource, action) 读审计记录并按 id 排序：没有索引时会全表扫描，
+      -- 且随审计表增长线性变慢；把 id 放进索引末列可直接有序读出，免掉临时排序。
+      CREATE INDEX IF NOT EXISTS audit_events_resource_action_idx ON audit_events(resource,action,id);
       CREATE TABLE IF NOT EXISTS conversation_trace (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         turn_id TEXT REFERENCES conversation_turns(id) ON DELETE CASCADE,

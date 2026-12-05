@@ -780,8 +780,9 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       return;
     }
     if (!ownedConversation(ctx, request, reply, conversationId)) return;
-    const turn = ctx.store.getConversationTurn(conversationId, turnId);
-    if (!turn) {
+    // 这条路径只需要站态，不需要整轮轨迹与执行步骤。
+    const turnState = ctx.store.getConversationTurnStatus(conversationId, turnId);
+    if (!turnState) {
       sendJson(reply, 404, { error: "conversation turn not found" });
       return;
     }
@@ -831,7 +832,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     heartbeat.unref();
     probe = setInterval(() => {
       try {
-        const current = ctx.store.getConversationTurn(conversationId, turnId);
+        const current = ctx.store.getConversationTurnStatus(conversationId, turnId);
         if (current && current.status !== "queued" && current.status !== "running") {
           finish({ type: "done", status: current.status, error: current.lastError || undefined });
         }
@@ -848,8 +849,8 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       closed = true;
       cleanup();
     });
-    if (turn.status !== "queued" && turn.status !== "running") {
-      finish({ type: "done", status: turn.status, error: turn.lastError || undefined });
+    if (turnState.status !== "queued" && turnState.status !== "running") {
+      finish({ type: "done", status: turnState.status, error: turnState.lastError || undefined });
     }
   });
 
