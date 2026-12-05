@@ -25,6 +25,14 @@ describe("sidebar conversation list rendering", () => {
     expect(nav).not.toContain("groupable={{");
   });
 
+  it("isolates row painting so long lists skip offscreen rows", () => {
+    const css = source("src/app/ui/components/ConversationNavList.css");
+    expect(css).toContain("content-visibility: auto;");
+    // 行高固定，40px 的占位与实际高度一致，不会造成滚动条跳动。
+    expect(css).toContain("contain-intrinsic-size: auto 40px;");
+    expect(css).toContain("contain: layout style paint;");
+  });
+
   it("relies on the server ordering instead of re-sorting or deep comparison", () => {
     // 服务端已按 updated_at DESC 排序；304 也已挡住未变化的轮询。
     expect(nav).not.toContain("JSON.stringify(item) === JSON.stringify");

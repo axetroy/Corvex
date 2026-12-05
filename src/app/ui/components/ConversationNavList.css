@@ -225,6 +225,11 @@
   min-height: 40px;
   margin-bottom: 2px;
   border-radius: 8px;
+  /* 行高固定（单行省略），可以安全地跳过视口外行的布局与绘制；
+     auto 记住上次高度，长列表滚动时不会因占位高度跳动。 */
+  contain: layout style paint;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
 }
 
 .conversation-sidebar-list .ant-conversations-item:hover {
