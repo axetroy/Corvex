@@ -16,6 +16,7 @@ import { resolveWaitingSince, resolveWaitingStage } from "../lib/conversationWai
 import { mergeContextNotice } from "../lib/conversationTimelineMerge.js";
 import { normalizeAssistantText } from "../lib/message-text.js";
 import { useTurnNotifications } from "../lib/useTurnNotifications.js";
+import { useVisibilityGatedInterval } from "../lib/useVisibilityGatedInterval.js";
 import { errorMessage } from "../../../errors.js";
 import { formatDate, formatOutputTps, formatTokenCount, formatTraceDuration } from "../lib/format.js";
 import type { Copy, Locale } from "../lib/i18n.js";
@@ -859,11 +860,12 @@ export function ConversationsPage({
     return () => { active = false; };
   }, [copy, selectedConversationId, refreshToken, pollToken]);
 
-  useEffect(() => {
-    if (!hasActiveTurn && !pendingReplyConversations.has(selectedConversationId)) return;
-    const timer = window.setInterval(() => setPollToken((value) => value + 1), 2_500);
-    return () => window.clearInterval(timer);
-  }, [hasActiveTurn, pendingReplyConversations, selectedConversationId]);
+  // 活跃轮次期间轮询详情/变更/followups 作为 SSE 的兜底；后台标签页暂停，回前台补一次。
+  useVisibilityGatedInterval(
+    () => setPollToken((value) => value + 1),
+    2_500,
+    hasActiveTurn || pendingReplyConversations.has(selectedConversationId),
+  );
 
   useEffect(() => {
     let active = true;
@@ -914,11 +916,12 @@ export function ConversationsPage({
     void loadFollowUps();
   }, [loadFollowUps, refreshToken, pollToken]);
 
-  useEffect(() => {
-    if (!selectedConversationId) return;
-    const timer = window.setInterval(() => void loadFollowUps(), 3_000);
-    return () => window.clearInterval(timer);
-  }, [loadFollowUps, selectedConversationId]);
+  // followups 只在有活跃轮次/排队消息时需要轮询；空闲会话与后台标签页不再每 3s 拉取。
+  useVisibilityGatedInterval(
+    () => void loadFollowUps(),
+    3_000,
+    hasActiveTurn || pendingReplyConversations.has(selectedConversationId),
+  );
 
   useEffect(() => {
     if (!selectedConversationId || !activeTurnId) {
@@ -1689,6 +1692,16 @@ export function ConversationsPage({
   // 历史轮次的时间线只依赖落库数据：流式刷新 / 轮询 tick 不会重算，只有详情变化才重建。
   const baseTranscript = useMemo(() => (currentConversation?.messages ?? []).filter((message) => message.kind !== "interjection"), [currentConversation?.messages]);
 
+  // 历史段通过 ref 读取实时 SSE map：正在流式的轮次其历史副本本就会被丢弃（bubbleItems
+  // 用 streamingBubbleItems 覆盖它），所以历史段无需在每次 60ms flush 时跟着换引用重算。
+  // ref 始终指向最新 map，但历史 useMemo 的依赖里不含它们，流式期间保持引用稳定。
+  const timelineByTurnRef = useRef(timelineByTurn);
+  timelineByTurnRef.current = timelineByTurn;
+  const execsByTurnRef = useRef(execsByTurn);
+  execsByTurnRef.current = execsByTurn;
+  const scheduleCardsByTurnRef = useRef(scheduleCardsByTurn);
+  scheduleCardsByTurnRef.current = scheduleCardsByTurn;
+
   /** 把一条消息的过程快照还原为时间线段（历史轮次复用，流式轮次只在落库后用到）。 */
   function persistedTimelineFor(message: ConversationMessage): ConversationTimelineSegment[] {
     // 刷新后用落库的过程快照还原每次思考、中间回复与工具调用；旧数据回退到工具摘要。
@@ -1756,7 +1769,7 @@ export function ConversationsPage({
     const cards: ScheduledTaskCard[] = [];
     const seenCards = new Set<string>();
     const rawCards = [
-      ...(message.turnId ? scheduleCardsByTurn[message.turnId] ?? [] : []),
+      ...(message.turnId ? scheduleCardsByTurnRef.current[message.turnId] ?? [] : []),
       ...message.process.flatMap((entry) => entry.kind === "scheduleCard" ? [entry.card] : []),
     ];
     for (const card of rawCards) {
@@ -1772,8 +1785,9 @@ export function ConversationsPage({
   const historyBubbleItems: ReactElement[] = useMemo(() => baseTranscript.flatMap((message, index) => {
     const previousTurnId = baseTranscript[index - 1]?.turnId ?? undefined;
     const persisted = persistedTimelineFor(message);
+    // 历史段读 ref 里的实时 map（正在流式的轮次其历史副本会被丢弃）；依赖不含 map 本身。
     const timeline = filterTimeline(
-      message.turnId ? timelineByTurn[message.turnId] ?? persisted : persisted,
+      message.turnId ? timelineByTurnRef.current[message.turnId] ?? persisted : persisted,
       message,
     );
     // 已结束轮次从落库输出回放 exec；运行中轮次走流式分支。
@@ -1798,8 +1812,8 @@ export function ConversationsPage({
       onPreviewAttachment={stableOnPreviewAttachment}
       onSuggestion={stableOnSuggestion}
     />;
-  // 历史段只关心落库数据；SSE 派生状态（streamedReply）的变化不触发重建。
-  }), [baseTranscript, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
+  // 历史段只关心落库数据；SSE 派生 map 通过 ref 读取，不进依赖，流式 60ms 刷新不触发重建。
+  }), [baseTranscript, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
 
   /** 正在流式输出的气泡：60ms 刷新只重建这一条，历史段保持引用稳定。 */
   const streamingBubbleItems: ReactElement[] = useMemo(() => {

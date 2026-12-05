@@ -25,6 +25,26 @@ describe("conversation render performance", () => {
     expect(page).toContain("const turnNavItems = useMemo(");
   });
 
+  it("keeps the history memo stable during streaming by reading SSE maps through refs", () => {
+    // 历史段通过 ref 读取实时 map，依赖里不含 timelineByTurn/execsByTurn/scheduleCardsByTurn，
+    // 否则每 60ms flush 换新引用会让整段历史重算。
+    expect(page).toContain("const timelineByTurnRef = useRef(timelineByTurn)");
+    expect(page).toContain("const execsByTurnRef = useRef(execsByTurn)");
+    expect(page).toContain("const scheduleCardsByTurnRef = useRef(scheduleCardsByTurn)");
+    expect(page).toContain("timelineByTurnRef.current[message.turnId]");
+    // 历史 useMemo 的依赖数组不得包含实时 map。
+    const historyDeps = /historyBubbleItems[\s\S]*?\}\), \[([^\]]*)\]\)/.exec(page)?.[1] ?? "";
+    expect(historyDeps).not.toContain("timelineByTurn");
+    expect(historyDeps).not.toContain("execsByTurn");
+    expect(historyDeps).not.toContain("scheduleCardsByTurn");
+  });
+
+  it("gates followup and detail polling on active turns and tab visibility", () => {
+    // 空闲会话与后台标签页不再每 2.5s / 3s 拉取。
+    expect(page).toContain("useVisibilityGatedInterval");
+    expect(page).toContain("hasActiveTurn || pendingReplyConversations.has(selectedConversationId)");
+  });
+
   it("pre-groups subagents by turn instead of filtering per message", () => {
     expect(page).toContain("const subagentsByTurn = useMemo(");
     expect(page).toContain("subagentsByTurn.get(message.turnId)");
