@@ -52,7 +52,7 @@ import { createFsWriteExtension } from "./fs/index.js";
 import { createGitLabExtension } from "./extensions/gitlab/index.js";
 import { createGitExtension } from "./extensions/git/index.js";
 import type { GitLabClient } from "../gitlab/client.js";
-import { buildContextSnapshot, createContextObserveExtension, messagesToText } from "./extensions/context-observe/index.js";
+import { buildContextSnapshot, createContextExtension, messagesToText } from "./extensions/context/index.js";
 import { createProviderTokenCounter } from "./token-counter.js";
 import { domainSummaryInstructions } from "./domain-summary.js";
 import { boundSessionEntries, stripImageContent, type SessionEntryLike } from "./session-persistence.js";
@@ -62,8 +62,7 @@ import { SandboxExecutionBackend } from "./execution/sandbox.js";
 import type { ExecutionBackend, ExecutionResult } from "./execution/types.js";
 import { createExecutionExtension, previewCommand, type ExecDelta } from "./extensions/execution/index.js";
 import { DetachedJobStore } from "./execution/detached.js";
-import { createContextInspectExtension } from "./extensions/context-inspect/index.js";
-import type { ContextSnapshot } from "./extensions/context-observe/index.js";
+import type { ContextSnapshot } from "./extensions/context/index.js";
 import { createFsReadExtension } from "./fs/index.js";
 import { assignSkillLabels, type ReadRoot } from "./fs/virtual-path.js";
 import { createImageViewExtension } from "./extensions/image-view/index.js";
@@ -803,13 +802,13 @@ export class PiAgent {
       hardMaxToolCalls: config.agent.maxToolCallsHard ?? 0,
     };
     let hardStopError: BudgetExhaustedError | undefined;
-    let contextEventCount = 0;
-    let contextEventId = "";
-    let activeCompactionTrigger: {
-      reason?: string;
-      tokens?: number;
-      window: number;
-      threshold: number;
+    // 压缩的事件 id、触发信息与失败次数都由 context 扩展持有；宿主只保留「最近一次
+    // 压缩的起点」，供 session 级的 compaction_start/end 对齐提示、轨迹与指标。
+    let contextEventSeq = 0;
+    let pendingCompact: {
+      id: string;
+      trigger: { reason?: string; tokens: number; window: number; threshold: number };
+      before?: ContextSnapshot;
     } | undefined;
     const tokenCounter = createProviderTokenCounter(providerBaseUrl);
     let acpLastSummary: string | undefined;
@@ -832,7 +831,6 @@ export class PiAgent {
         }),
       })
       : undefined;
-    const contextObservation: { before?: ContextSnapshot; failures?: number } = {};
     // 命令输出流桥接：定义在扩展工厂之前，便于 run_command 工具在注册时捕获。
     const emitExecStream = (delta: ExecDelta) => {
       if (!request.onExecDelta) return;
@@ -1168,49 +1166,68 @@ export class PiAgent {
               resolveDiscussion: (mrIid, discussionId, resolve) => gitlab!.resolveDiscussion(request.conversationProjectId!, mrIid, discussionId, resolve, signal),
             })]
           : []),
-        createContextObserveExtension(contextObservation, {
-          onBeforeCompact: (_snapshot, trigger) => {
-            if (!contextEventId) contextEventId = `context-${++contextEventCount}`;
-            const window = config.agent.contextWindow;
-            const info = {
-              reason: trigger.reason,
-              tokens: trigger.tokens,
-              window,
-              threshold: activeCompactionTrigger?.threshold ?? selfCompactThreshold,
+        createContextExtension({
+          ids: { conversationId: request.conversationId ?? "", turnId: request.turnId ?? "" },
+          contextWindow: config.agent.contextWindow,
+          reservedOutput: config.agent.maxOutputTokens,
+          threshold: selfCompactThreshold,
+          signal,
+          tokenCounter,
+          // 关闭时完全不注册快照钩子，避免每次请求多做一次 token 计数调用；
+          // 子代理复用父轮的 conversationId/turnId 做审计关联，但其快照不能混进父会话
+          // 的「上下文」页：否则会挤占 300 条上限并让父轮看到另一个会话的上下文。
+          inspect: this.hooks && config.agent.contextInspectEnabled && request.conversationId &&
+            request.turnId && !request.subagent
+            ? { maxItems: config.agent.contextInspectMaxItems, maxPreviewChars: config.agent.contextInspectMaxPreviewChars }
+            : undefined,
+          summarize: async (event, snapshot, eventSignal) => {
+            const { text, usage } = await generateSummaryWithUsage(
+              event.preparation.messagesToSummarize as never,
+              model,
+              undefined,
+              providerApiKey,
+              undefined,
+              eventSignal,
+              domainSummaryInstructions(noticeLanguage),
+              event.preparation.previousSummary,
+              undefined,
+              (summaryModel, context, options) => runtime.streamSimple(summaryModel, context, options),
+            );
+            return {
+              summary: text,
+              firstKeptEntryId: event.preparation.firstKeptEntryId,
+              tokensBefore: snapshot.tokens ?? event.preparation.tokensBefore,
+              estimatedTokensAfter: Math.ceil(text.length / 4),
+              usage,
             };
-            activeCompactionTrigger = info;
-            emitContextStream({
-              id: contextEventId,
-              text: contextNoticeText(noticeLanguage, "start", info.tokens, undefined, info),
-            });
           },
-          onFailed: () => {
-            if (!contextEventId) contextEventId = `context-${++contextEventCount}`;
-            emitContextStream({
-              id: contextEventId,
-              text: contextNoticeText(noticeLanguage, "failed"),
-            });
+          // 上下文相关的一切只走这一个出口：快照落库、压缩提示与摘要失败。
+          emit: (contextEvent) => {
+            if (contextEvent.type === "snapshot") {
+              if (!this.hooks) return;
+              void callAsyncHook(this.hooks.contextSnapshot, contextEvent.snapshot).catch((error: unknown) => {
+                console.warn("context snapshot hook failed", { error: errorMessage(error) });
+              });
+              return;
+            }
+            if (contextEvent.type === "compact-start") {
+              pendingCompact = {
+                id: contextEvent.id,
+                trigger: contextEvent.trigger,
+                before: contextEvent.snapshot,
+              };
+              emitContextStream({
+                id: contextEvent.id,
+                text: contextNoticeText(noticeLanguage, "start", contextEvent.trigger.tokens, undefined, contextEvent.trigger),
+              });
+              return;
+            }
+            if (contextEvent.type === "compact-failed") {
+              emitContextStream({ id: contextEvent.id, text: contextNoticeText(noticeLanguage, "failed") });
+              return;
+            }
+            console.warn("context compaction summarize failed", { error: contextEvent.error.message });
           },
-        }, tokenCounter, async (event, snapshot, eventSignal) => {
-          const { text, usage } = await generateSummaryWithUsage(
-            event.preparation.messagesToSummarize as never,
-            model,
-            undefined,
-            providerApiKey,
-            undefined,
-            eventSignal,
-            domainSummaryInstructions(noticeLanguage),
-            event.preparation.previousSummary,
-            undefined,
-            (summaryModel, context, options) => runtime.streamSimple(summaryModel, context, options),
-          );
-          return {
-            summary: text,
-            firstKeptEntryId: event.preparation.firstKeptEntryId,
-            tokensBefore: snapshot.tokens ?? event.preparation.tokensBefore,
-            estimatedTokensAfter: Math.ceil(text.length / 4),
-            usage,
-          };
         }),
         ...(acpEngine ? [createAcpExtension(acpEngine, (summary, tokens) => {
           acpLastSummary = redactSensitiveText(summary);
@@ -1220,24 +1237,6 @@ export class PiAgent {
         // 关闭时完全不注册扩展，避免每次请求多做一次 token 计数调用。
         // 子代理复用父轮的 conversationId/turnId 做审计关联，但其快照不能混进父会话
         // 的「上下文」页：否则会挤占 300 条上限并让父轮看到另一个会话的上下文。
-        ...(this.hooks && config.agent.contextInspectEnabled && request.conversationId && request.turnId && !request.subagent
-          ? [createContextInspectExtension({
-              conversationId: request.conversationId,
-              turnId: request.turnId,
-              contextWindow: config.agent.contextWindow,
-              reservedOutput: config.agent.maxOutputTokens,
-              threshold: activeCompactionTrigger?.threshold ?? selfCompactThreshold,
-              tokenCounter,
-              signal,
-              maxItems: config.agent.contextInspectMaxItems,
-              maxPreviewChars: config.agent.contextInspectMaxPreviewChars,
-              onSnapshot: (snapshot) => {
-                void callAsyncHook(this.hooks!.contextSnapshot, snapshot).catch((error: unknown) => {
-                  console.warn("context snapshot hook failed", { error: errorMessage(error) });
-                });
-              },
-            })]
-          : []),
       ].map((factory) => filterSubagentTools(
         factory,
         request.subagent ? new Set(request.subagent.allowedTools) : undefined,
@@ -1409,24 +1408,25 @@ export class PiAgent {
         markActivity();
       }
       if (event.type === "compaction_start") {
-        const streamId = contextEventId || `context-${++contextEventCount}`;
-        contextEventId = streamId;
-        if (!activeCompactionTrigger) {
+        // 扩展的 compact-start 事件通常已先到，那次已经发过带原因与窗口的提示；
+        // 没有就是 SDK 自己发起的压缩（如手动），补一条通用文案。
+        const streamId = pendingCompact?.id ?? `context-${++contextEventSeq}`;
+        if (!pendingCompact) {
           emitContextStream({ id: streamId, text: contextNoticeText(noticeLanguage, "start") });
         }
         activeCompaction = {
           streamId,
           reason: event.reason,
           startedAt: performance.now(),
-          before: contextObservation.before,
+          before: pendingCompact?.before,
           traceId: trace
             ? this.startTrace(trace, "context", "context.compact", "", null, {
                 input: JSON.stringify({
                   phase: "start",
                   reason: event.reason,
                   id: streamId,
-                  trigger: activeCompactionTrigger ?? null,
-                  before: contextObservation.before ?? null,
+                  trigger: pendingCompact?.trigger ?? null,
+                  before: pendingCompact?.before ?? null,
                 }),
               })
             : undefined,
@@ -1436,10 +1436,9 @@ export class PiAgent {
       if (event.type === "compaction_end") {
         const active = activeCompaction;
         activeCompaction = undefined;
-        contextEventId = "";
-        activeCompactionTrigger = undefined;
-        const before = active?.before ?? contextObservation.before ?? null;
-        contextObservation.before = undefined;
+        const pending = pendingCompact;
+        pendingCompact = undefined;
+        const before = active?.before ?? pending?.before ?? null;
         const result = event.result;
         const language = noticeLanguage;
         const failed = event.aborted || !result;
@@ -1451,7 +1450,7 @@ export class PiAgent {
           this.store?.recordContextMetric("compaction_overflow", 1);
         }
         emitContextStream({
-          id: active?.streamId ?? `context-${++contextEventCount}`,
+          id: active?.streamId ?? `context-${++contextEventSeq}`,
           text: failed
             ? contextNoticeText(language, "failed")
             : contextNoticeText(language, "end", result.tokensBefore, result.estimatedTokensAfter),

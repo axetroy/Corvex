@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { conversationWorkspaceName } from "../../../git/manager.js";
 import { isConversationMode } from "../../../model.js";
 import type { Conversation, ConversationStreamEvent } from "../../../model.js";
-import type { ContextSnapshotData } from "../../../agent/extensions/context-inspect/index.js";
+import type { ContextSnapshotData } from "../../../agent/extensions/context/index.js";
 import { currentUser, requireUser } from "../../auth/context.js";
 import { callAsyncHook, type ConversationDeleteContext } from "../../hooks.js";
 import { resolveCommandRequest } from "../../conversation-command.js";

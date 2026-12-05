@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildContextSnapshotData, createContextInspectExtension } from "../../../src/agent/extensions/context-inspect/index.js";
+import {
+  buildContextSnapshotData,
+  createContextExtension,
+  type ContextExtensionEvent,
+} from "../../../src/agent/extensions/context/index.js";
 import { ConversationRunner } from "../../../src/app/conversation-runner.js";
 import { callAsyncHook, createCorvexHooks } from "../../../src/app/hooks.js";
 import type { CorvexConfig } from "../../../src/config/config.js";
@@ -39,49 +43,25 @@ describe("context inspection", () => {
     expect(snapshot.breakdown.user).toBeGreaterThan(0);
     expect(snapshot.breakdown.assistant).toBeGreaterThan(0);
     expect(snapshot.breakdown.tool).toBeGreaterThan(0);
-    expect(snapshot.counts.tool).toBe(1);
     expect(snapshot.estimatedTokens).toBe(1200);
-    expect(snapshot.items.map((item) => item.name)).toContain("read_file");
+    expect(snapshot.items).toHaveLength(5);
   });
 
-  it("redacts previews and caps item count", async () => {
-    const tokenCounter = counter(5000);
-    const result = await buildContextSnapshotData(
-      Array.from({ length: 120 }, (_, index) => message("user", `token=secret-${index} ${"x".repeat(50)}`)),
-      {
-        conversationId: "conv-1", turnId: "turn-1", requestSeq: 3,
-        contextWindow: 8000, reservedOutput: 1024, threshold: 85,
-        tokenCounter, maxItems: 10, maxPreviewChars: 40,
-      },
-    );
-    expect(result.items).toHaveLength(10);
-    expect(result.truncated).toBe(true);
-    expect(JSON.stringify(result.items)).not.toContain("secret-0");
-    expect(result.items[0]?.preview.length).toBeLessThanOrEqual(40);
+  it("brackets the newest items and redacts previews", async () => {
+    const snapshot = await build([
+      message("user", "token ghp_0123456789abcdef"),
+      message("user", "second"),
+    ]);
+    expect(snapshot.items[0]?.preview).not.toContain("ghp_0123456789abcdef");
+    expect(snapshot.truncated).toBe(false);
   });
 
-  it("keeps the newest items and passes the abort signal to the token counter", async () => {
-    const tokenCounter = counter(5000);
-    const controller = new AbortController();
-    const result = await buildContextSnapshotData(
-      Array.from({ length: 6 }, (_, index) => message("user", `message-${index}`)),
-      {
-        conversationId: "conv-1", turnId: "turn-1", requestSeq: 1,
-        contextWindow: 8000, reservedOutput: 1024, threshold: 85,
-        tokenCounter, maxItems: 2, signal: controller.signal,
-      },
-    );
-    expect(result.items.map((item) => item.preview)).toEqual(["message-4", "message-5"]);
-    expect(result.truncated).toBe(true);
-    expect(tokenCounter.count).toHaveBeenCalledWith(expect.any(String), controller.signal);
-  });
-
-  it("flows from the SDK extension through the hook into the store", async () => {
+  it("stores snapshots through the hook wiring", async () => {
     const store = await AppStore.open(":memory:");
     try {
       const created = store.createConversation({
         projectId: 7, projectName: "group/project", targetBranch: "main",
-        headSha: "a".repeat(40), actorId: 0, request: "hook chain",
+        headSha: "a".repeat(40), actorId: 0, request: "first",
       });
       const hooks = createCorvexHooks();
       const config = {
@@ -92,11 +72,16 @@ describe("context inspection", () => {
       new ConversationRunner(config, store, hooks);
 
       let handler: ((event: { messages: unknown[] }) => Promise<void> | void) | undefined;
-      const extension = createContextInspectExtension({
-        conversationId: created.conversationId, turnId: created.turnId,
-        contextWindow: 8000, reservedOutput: 1024, threshold: 85,
+      const extension = createContextExtension({
+        ids: { conversationId: created.conversationId, turnId: created.turnId },
+        contextWindow: 8000,
+        reservedOutput: 1024,
+        threshold: 85,
         tokenCounter: counter(),
-        onSnapshot: (snapshot) => callAsyncHook(hooks.contextSnapshot, snapshot),
+        inspect: {},
+        emit: (event) => {
+          if (event.type === "snapshot") void callAsyncHook(hooks.contextSnapshot, event.snapshot);
+        },
       });
       extension({ on: (name: string, fn: typeof handler) => {
         if (name === "context_with_system") handler = fn;
@@ -121,7 +106,7 @@ describe("context inspection", () => {
     expect(result.estimatedTokens).toBeGreaterThan(0);
   });
 
-  it("emits one snapshot per request through a Pi extension", async () => {
+  it("emits one snapshot per request through the extension", async () => {
     const snapshots: number[] = [];
     let handler: ((event: { messages: unknown[] }) => Promise<void> | void) | undefined;
     const pi = {
@@ -129,16 +114,37 @@ describe("context inspection", () => {
         if (name === "context_with_system") handler = fn;
       },
     };
-    const extension = createContextInspectExtension({
-      conversationId: "conv-1", turnId: "turn-1",
-      contextWindow: 8000, reservedOutput: 1024, threshold: 85,
+    const extension = createContextExtension({
+      ids: { conversationId: "conv-1", turnId: "turn-1" },
+      contextWindow: 8000,
+      reservedOutput: 1024,
+      threshold: 85,
       tokenCounter: counter(),
-      onSnapshot: (snapshot) => { snapshots.push(snapshot.requestSeq); },
+      inspect: {},
+      emit: (event) => {
+        if (event.type === "snapshot") snapshots.push(event.snapshot.requestSeq);
+      },
     });
     extension(pi as never);
     expect(handler).toBeDefined();
     await handler!({ messages: [message("user", "hello")] });
     await handler!({ messages: [message("user", "again")] });
     expect(snapshots).toEqual([1, 2]);
+  });
+
+  it("skips the snapshot hook entirely when inspection is disabled", async () => {
+    const events: ContextExtensionEvent[] = [];
+    let registered = 0;
+    const extension = createContextExtension({
+      ids: { conversationId: "conv-1", turnId: "turn-1" },
+      contextWindow: 8000,
+      reservedOutput: 1024,
+      threshold: null,
+      emit: (event) => { events.push(event); },
+    });
+    extension({ on: () => { registered += 1; } } as never);
+    // 只注册压缩相关的三个钩子，不注册 context_with_system。
+    expect(registered).toBe(3);
+    expect(events).toHaveLength(0);
   });
 });

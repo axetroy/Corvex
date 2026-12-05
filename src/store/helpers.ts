@@ -4,7 +4,7 @@
  * 常量与类型由 store.ts 定义并 export，本模块按需导入，避免循环依赖。
  */
 import { Buffer } from "node:buffer";
-import type { ContextSnapshotData } from "../agent/extensions/context-inspect/index.js";
+import type { ContextSnapshotData } from "../agent/extensions/context/index.js";
 import {
   redactHostPaths,
   redactModelFacingText,

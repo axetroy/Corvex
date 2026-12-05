@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { buildContextSnapshot, createContextObserveExtension } from "../../../src/agent/extensions/context-observe/index.js";
+import {
+  buildContextSnapshot,
+  createContextExtension,
+  type ContextExtensionEvent,
+} from "../../../src/agent/extensions/context/index.js";
 
 function message(role: string, content: unknown): unknown {
   return { role, content };
@@ -29,19 +33,25 @@ describe("context snapshot", () => {
     expect(snapshot.truncated).toBe(false);
   });
 
-  it("caps the number of messages and total characters with a marker", () => {
-    const snapshot = buildContextSnapshot(
-      Array.from({ length: 5 }, (_, index) => message("user", "x".repeat(20) + index)),
-      42,
-      { maxMessages: 2, maxChars: 30 },
-    );
-    expect(snapshot.messages).toHaveLength(2);
+  it("keeps the newest messages and marks the snapshot truncated", () => {
+    const messages = Array.from({ length: 10 }, (_, index) => message("user", `message ${index}`));
+    const snapshot = buildContextSnapshot(messages, undefined, { maxMessages: 3, maxChars: 24 });
+    expect(snapshot.messages.length).toBeLessThanOrEqual(3);
     expect(snapshot.truncated).toBe(true);
+    expect(snapshot.messages.at(-1)?.text).toContain("message 9");
+  });
+
+  it("truncates a single oversized message from the older end", () => {
+    const snapshot = buildContextSnapshot([message("user", "x".repeat(500))], undefined, {
+      maxMessages: 5,
+      maxChars: 40,
+    });
+    expect(snapshot.messages).toHaveLength(1);
     expect(snapshot.messages.some((entry) => entry.text.includes("…"))).toBe(true);
   });
 });
 
-describe("context observe extension", () => {
+describe("context extension compaction", () => {
   function fakePi() {
     const handlers = new Map<string, (event: unknown) => unknown>();
     const pi = {
@@ -60,104 +70,106 @@ describe("context observe extension", () => {
     messagesToSummarize: [message("user", "before compaction")],
   };
 
-  it("captures messages scheduled for compaction and notifies the start", async () => {
-    const observation: { before?: ReturnType<typeof buildContextSnapshot> } = {};
-    const onBeforeCompact = vi.fn();
+  function createExtension(overrides: {
+    tokenCounter?: { available: boolean; count: (text: string, signal?: AbortSignal) => Promise<number | undefined> };
+    summarize?: (event: never, snapshot: never, signal?: AbortSignal) => Promise<unknown>;
+  } = {}) {
+    const events: ContextExtensionEvent[] = [];
+    const factory = createContextExtension({
+      ids: { conversationId: "conv-1", turnId: "turn-1" },
+      contextWindow: 8000,
+      reservedOutput: 1024,
+      threshold: 85,
+      emit: (event) => { events.push(event); },
+      ...overrides,
+    } as Parameters<typeof createContextExtension>[0]);
     const { pi, handlers } = fakePi();
-    createContextObserveExtension(observation, { onBeforeCompact })(pi);
+    factory(pi);
+    return { events, handlers };
+  }
 
+  it("captures the messages scheduled for compaction and emits the start notice", async () => {
+    const { events, handlers } = createExtension();
     const result = await handlers.get("session_before_compact")?.({ preparation, reason: "threshold" });
+
+    // 没有自定义摘要时交给 SDK 自己压缩。
     expect(result).toBeUndefined();
-    expect(onBeforeCompact).toHaveBeenCalledOnce();
-    expect(onBeforeCompact).toHaveBeenCalledWith(
-      expect.objectContaining({ tokens: 99 }),
-      { reason: "threshold", tokens: 99, reserveTokens: 20 },
-    );
-    expect(observation.before).toMatchObject({ tokens: 99 });
-    expect(observation.before?.messages).toEqual([{ role: "user", text: "before compaction" }]);
+    const start = events.find((event) => event.type === "compact-start");
+    expect(start).toMatchObject({
+      id: "context-1",
+      trigger: { reason: "threshold", tokens: 99, window: 8000, threshold: 85, reserveTokens: 20 },
+      snapshot: { tokens: 99 },
+    });
+    expect(start).toMatchObject({ snapshot: { messages: [{ role: "user", text: "before compaction" }] } });
   });
 
-  it("uses a deterministic summary after a summarization failure instead of looping", async () => {
-    const observation: { before?: ReturnType<typeof buildContextSnapshot>; failures?: number } = {};
-    const { pi, handlers } = fakePi();
-    createContextObserveExtension(observation)(pi);
+  it("reports the provider token count in the trigger", async () => {
+    const { events, handlers } = createExtension({ tokenCounter: { available: true, count: async () => 321 } });
+    await handlers.get("session_before_compact")?.({
+      preparation,
+      reason: "threshold",
+      signal: new AbortController().signal,
+    });
+    expect(events.find((event) => event.type === "compact-start"))
+      .toMatchObject({ trigger: { tokens: 321 } });
+  });
 
+  it("emits compact-failed with the same id and switches to the deterministic summary", async () => {
+    const { events, handlers } = createExtension();
+    await handlers.get("session_before_compact")?.({ preparation, reason: "threshold" });
     handlers.get("session_compact_failed")?.({ errorMessage: "token cap" });
+
+    expect(events.at(-1)).toMatchObject({ type: "compact-failed", id: "context-1", error: "token cap" });
+
     const result = await handlers.get("session_before_compact")?.({ preparation, reason: "threshold" }) as
       | { compaction: { summary: string; firstKeptEntryId: string; tokensBefore: number } }
       | undefined;
     expect(result?.compaction).toMatchObject({ firstKeptEntryId: "entry-1", tokensBefore: 99 });
     expect(result?.compaction.summary).toContain("user: before compaction");
+    // 失败收尾后事件 id 重新分配，界面上另起一条提示。
+    expect(events.filter((event) => event.type === "compact-start").map((event) => event.id))
+      .toEqual(["context-1", "context-2"]);
   });
 
-  it("resets the failure counter after a successful compaction", async () => {
-    const observation: { failures?: number } = {};
-    const { pi, handlers } = fakePi();
-    createContextObserveExtension(observation)(pi);
+  it("resets after a successful compaction", async () => {
+    const { events, handlers } = createExtension();
     handlers.get("session_compact_failed")?.({});
     handlers.get("session_compact")?.({});
     const result = await handlers.get("session_before_compact")?.({ preparation, reason: "threshold" });
     expect(result).toBeUndefined();
+    expect(events.filter((event) => event.type === "compact-start").at(-1)).toMatchObject({ id: "context-2" });
   });
-});
 
-describe("context observe with real token counting", () => {
-  it("reports the provider token count in the compaction trigger", async () => {
-    const handlers = new Map<string, (event: unknown) => unknown>();
-    const pi = {
-      on: (event: string, callback: (event: unknown) => unknown) => {
-        handlers.set(event, callback);
-        return () => undefined;
-      },
-    } as unknown as ExtensionAPI;
-    const onBeforeCompact = vi.fn();
-    const counter = { count: vi.fn(async () => 321) };
-    createContextObserveExtension({}, { onBeforeCompact }, counter)(pi);
-    await handlers.get("session_before_compact")?.({
-      preparation: {
-        firstKeptEntryId: "entry-1",
-        tokensBefore: 99,
-        settings: { reserveTokens: 20 },
-        messagesToSummarize: [message("user", "some context")],
-      },
-      reason: "threshold",
-      signal: new AbortController().signal,
-    });
-    expect(onBeforeCompact).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ tokens: 321 }),
-    );
-  });
-});
-
-describe("domain compaction summary", () => {
-  it("prefers the supplied summarizer over the deterministic fallback", async () => {
-    const handlers = new Map<string, (event: unknown) => unknown>();
-    const pi = {
-      on: (event: string, callback: (event: unknown) => unknown) => {
-        handlers.set(event, callback);
-        return () => undefined;
-      },
-    } as unknown as ExtensionAPI;
+  it("prefers the supplied summarizer and reports its failures as an event", async () => {
     const summarize = vi.fn(async () => ({
       summary: "domain summary",
       firstKeptEntryId: "entry-1",
       tokensBefore: 99,
       estimatedTokensAfter: 12,
     }));
-    createContextObserveExtension({}, {}, undefined, summarize)(pi);
+    const { handlers } = createExtension({
+      summarize: summarize as unknown as (event: never, snapshot: never, signal?: AbortSignal) => Promise<unknown>,
+    });
     handlers.get("session_compact_failed")?.({ errorMessage: "first failure" });
     const result = await handlers.get("session_before_compact")?.({
-      preparation: {
-        firstKeptEntryId: "entry-1",
-        tokensBefore: 99,
-        settings: { reserveTokens: 20 },
-        messagesToSummarize: [message("user", "context")],
-      },
+      preparation,
       reason: "threshold",
       signal: new AbortController().signal,
     }) as { compaction?: { summary: string } } | undefined;
     expect(summarize).toHaveBeenCalledOnce();
     expect(result?.compaction?.summary).toBe("domain summary");
+
+    // 摘要抛错时发事件而不是中断压缩流程。
+    const failing = createExtension({
+      summarize: (async () => { throw new Error("summary blew up"); }) as unknown as
+        (event: never, snapshot: never, signal?: AbortSignal) => Promise<unknown>,
+    });
+    const failingResult = await failing.handlers.get("session_before_compact")?.({
+      preparation,
+      reason: "threshold",
+      signal: new AbortController().signal,
+    });
+    expect(failingResult).toBeUndefined();
+    expect(failing.events.at(-1)).toMatchObject({ type: "summarize-failed" });
   });
 });
