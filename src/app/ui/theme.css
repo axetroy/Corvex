@@ -26,8 +26,10 @@
   --text: #17212b;
   --text-strong: #25313c;
   --text-secondary: #5b6b79;
-  --text-muted: #71808e;
-  --text-faint: #9aa6b2;
+  /* 次级/三级文字需满足 WCAG AA（4.5:1）：muted 在面板上 5.20:1、页面上 4.80:1；
+   * faint 在面板上 4.57:1。10–11px 下没有空间再留更淡的层级，faint 仅用于面板。 */
+  --text-muted: #636e79;
+  --text-faint: #6b7783;
 
   --primary: #1769aa;
   --primary-strong: #1466c3;
@@ -70,7 +72,8 @@
   --text-strong: #f3f7fa;
   --text-secondary: #a9b8c6;
   --text-muted: #8b9bab;
-  --text-faint: #6f8091;
+  /* 暗色三级文字需 ≥4.5:1：#7b8a9a 在面板上 4.70:1、页面上 5.24:1。 */
+  --text-faint: #7b8a9a;
 
   --primary: #4a9fe0;
   --primary-strong: #6cb4f0;
@@ -128,4 +131,37 @@
 [data-theme="dark"] .hljs-name,
 [data-theme="dark"] .hljs-bullet {
   color: #7ee787;
+}
+
+/*
+ * 系统「增强对比度」（Increase Contrast）开启时提升文字与分隔线对比。
+ * 对应 accessibility.md › Vision：为系统对比度设置提供更高的对比配色。
+ * 只覆盖语义令牌，组件层无需改动。
+ */
+@media (prefers-contrast: more) {
+  :root {
+    --text-secondary: #47535f;
+    --text-muted: #4f5b67;
+    --text-faint: #5b6772;
+    --border: #b8c0c8;
+    --border-strong: #9aa4ad;
+  }
+  [data-theme="dark"] {
+    --text-secondary: #c4d0da;
+    --text-muted: #b3c0cc;
+    --text-faint: #a6b4c0;
+    --border: #3f4c58;
+    --border-strong: #556270;
+  }
+}
+
+/* 强制颜色模式（Windows 高对比度等）：交回系统配色，去掉装饰性背景。 */
+@media (forced-colors: active) {
+  .app-shell,
+  .sidebar,
+  .conversation-workspace,
+  .ant-bubble,
+  .conversation-code-block {
+    forced-color-adjust: auto;
+  }
 }

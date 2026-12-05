@@ -2080,7 +2080,9 @@ body .conversation-message-markdown .x-markdown:not(.x-md-disable-th) th {
   align-items: center;
   gap: 10px;
   margin-top: 6px;
-  opacity: 0.55;
+  /* 静止态保持「次要」观感；悬停/键盘聚焦（focus-within）时升到 opacity:1，
+   * 此时 muted 文字为 5.20:1 达标。0.55 太低（约 2:1），0.8 是折中。 */
+  opacity: 0.8;
   transition: opacity 0.16s ease;
 }
 
