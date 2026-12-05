@@ -25,6 +25,13 @@ describe("sidebar conversation list rendering", () => {
     expect(nav).not.toContain("groupable={{");
   });
 
+  it("relies on the server ordering instead of re-sorting or deep comparison", () => {
+    // 服务端已按 updated_at DESC 排序；304 也已挡住未变化的轮询。
+    expect(nav).not.toContain("JSON.stringify(item) === JSON.stringify");
+    expect(nav).not.toContain(".sort((a, b) => Date.parse(b.updatedAt)");
+    expect(nav).toContain("setConversations(page.items);");
+  });
+
   it("reads the selected conversation through a ref inside cached rows", () => {
     // 列表项 JSX 被缓存后，删除确认必须读 ref 才不会用切换前的会话 id。
     expect(nav).toContain("const conversationIdRef = useRef(conversationId);");

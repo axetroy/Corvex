@@ -16,6 +16,6 @@ describe("conversation render performance (round 2)", () => {
     const nav = source("src/app/ui/components/ConversationNavList.tsx");
     expect(nav).toContain("const { items, groupKeys, projectNames } = useMemo(");
     // 列表项不再在每次渲染（含 App 15s 刷新 tick）时重建。
-    expect(nav).toContain("}, [sorted, copy]);");
+    expect(nav).toContain("}, [conversations, copy]);");
   });
 });

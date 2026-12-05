@@ -136,15 +136,9 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
         listEtagRef.current = result.etag;
         const page = result.value;
         if (isPoll) {
-          // 轮询刷新：只有条目或总数真正变化才写状态，避免每次 tick 重建
-          // 列表项的 useMemo 缓存（15s 空转重渲染的来源）。
-          setConversations((current) => {
-            const sameLength = current.length === page.items.length;
-            const sameContent = sameLength && current.every((item, index) =>
-              JSON.stringify(item) === JSON.stringify(page.items[index]));
-            if (sameContent) return current;
-            return page.items;
-          });
+          // 未变化的轮询已经被 304 挡在解析之前；能走到这里就是内容变了，
+          // 直接替换即可，无需再逐条序列化比对。服务端已按 updated_at 倒序排好。
+          setConversations(page.items);
           setTotal((current) => (current === page.total ? current : page.total));
           return;
         }
@@ -173,15 +167,12 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
     return () => cancelAnimationFrame(frame);
   }, [conversations]);
 
-  const sorted = useMemo(
-    () => [...conversations].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
-    [conversations],
-  );
   // 列表项（含 Dropdown/JSX）只在数据或 copy 变化时重建；App 每 15s 的刷新 tick
   // 会让 NavList 重渲染，缓存避免每次都重建全部会话项。
+  // 顺序直接用服务端结果（`ORDER BY updated_at DESC, id DESC`），不再复制排序。
   const { items, groupKeys, projectNames } = useMemo(() => {
     const projectNames = new Map<string, string>();
-    const items: ConversationItemType[] = sorted.map((item) => {
+    const items: ConversationItemType[] = conversations.map((item) => {
       const group = `${item.projectId}`;
       projectNames.set(group, item.projectName);
       const running = item.lastTurnStatus === "queued" || item.lastTurnStatus === "running";
@@ -215,7 +206,7 @@ export function ConversationNavList({ conversationId, copy, refreshToken, onConv
       };
     });
     return { items, groupKeys: [...new Set(items.map((item) => item.group!))], projectNames };
-  }, [sorted, copy]);
+  }, [conversations, copy]);
   // 展开的分组与两个回调都保持稳定引用，memo 的列表才不会随父组件重渲染。
   const expandedGroups = useMemo(
     () => groupKeys.filter((group) => !collapsedGroups.has(group)),
