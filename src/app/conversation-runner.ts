@@ -56,6 +56,7 @@ import { authorFromUser } from "../git/commit-identity.js";
 import type { SearchHealth } from "../agent/extensions/web-search/health.js";
 import { createProviderTokenCounter } from "../agent/token-counter.js";
 import { callAsyncHook, type CorvexHooks } from "./hooks.js";
+import { TurnPersistence } from "./conversation-persistence.js";
 
 interface CachedConversationWorkspace {
   workspace: Workspace;
@@ -2059,6 +2060,8 @@ export class ConversationRunner {
       return;
     }
     const stepContext = { turnId: turn.turnId, attempt: turn.attempt };
+    // 轮末保存门闸在失败收尾时还要用，因此声明在 try 之外。
+    let persistTurn: TurnPersistence | undefined;
     try {
       // 上一轮启动的后台命令若已结束，作为不可信结果注入本轮上下文。
       const backgroundResults = await this.collectBackgroundResults(turn.conversationId);
@@ -2113,6 +2116,10 @@ export class ConversationRunner {
         (value) => ({ projectId: value.projectId, conversationId: turn.conversationId, headSha: value.headSha, submodules: value.submodules }),
       );
       this.workspaces.set(turn.conversationId, { workspace, lastUsedAt: Date.now() });
+      // 保存与取消解耦：取消只停止模型循环，不丢掉已经写进工作区的改动。
+      persistTurn = new TurnPersistence(
+        () => this.persistChanges(workspace, turn.conversationId, turn.turnId, undefined),
+      );
       const trace: TraceContext = {
         scope: { turnId: turn.turnId },
         attempt: turn.attempt,
@@ -2454,9 +2461,9 @@ export class ConversationRunner {
         );
       } catch (error) {
         this.store.recordModelCall("conversation", "failure", Date.now() - started, 0, 0);
-        // 失败的轮次里模型也可能已经写入文件；取消信号已中止时用无信号保存，
+        // 失败的轮次里模型也可能已经写入文件；保存不经过取消信号，
         // 否则这些改动会随下一次 worktree 淘汰而丢失。
-        await this.persistChanges(workspace, turn.conversationId, turn.turnId, signal.aborted ? undefined : signal);
+        await persistTurn.ensure();
         throw error;
       }
       this.store.recordModelCall("conversation", "success", Date.now() - started, answer.usage.inputTokens, answer.usage.outputTokens);
@@ -2496,10 +2503,9 @@ export class ConversationRunner {
           },
         });
       }
-      // 保存失败必须让轮次以失败结束，不能报 completed 却在 worktree 回收时丢失改动。
-      if (!await this.persistChanges(workspace, turn.conversationId, turn.turnId, signal)) {
-        throw new Error("conversation changes could not be saved to the session ref");
-      }
+      // 保存失败不把已经产出回答的轮次判死：persistChanges 已经推送了可见告警，
+      // 改动仍留在工作区，收尾阶段的兜底保存还会再试一次。
+      await persistTurn.ensure();
       const parsed = followupsResult && followupsSource === answer.content
         ? followupsResult
         : this.config.agent.followupsEnabled
@@ -2530,6 +2536,8 @@ export class ConversationRunner {
       this.publishStream(turn.turnId, { type: "done", status: "completed" });
       await this.updateSummary(turn, dropped, workspace.path, signal, language, answer.compactionSummary);
     } catch (error) {
+      // 验收、解析或落库抛错时模型也可能已经写过文件：先落盘再收尾。
+      await persistTurn?.ensure();
       const reason = signal.aborted
         ? (language === "zh-CN" ? "本轮被取消，未执行完成。" : "This turn was cancelled before it could finish.")
         : errorMessage(error);
