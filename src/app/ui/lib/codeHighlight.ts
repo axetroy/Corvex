@@ -1,4 +1,5 @@
 import hljs from "highlight.js/lib/common";
+import type { HighlightResult } from "highlight.js";
 
 /**
  * 聊天输出中的代码块高亮：把 Markdown 围栏的语言标记映射到 highlight.js 语言名，
@@ -29,16 +30,44 @@ export function escapeHtml(value: string): string {
   })[char] ?? char);
 }
 
+/**
+ * 按内容缓存高亮结果：同一段代码（含流式刷新反复重渲染）只算一次。
+ * 键带长度前缀，避免长内容的哈希碰撞；上限保护内存（长对话里代码块远小于此）。
+ */
+const highlightCache = new Map<string, HighlightResult>();
+const highlightCacheLimit = 512;
+
+function highlightCacheKey(language: string, code: string): string {
+  return `${language}\u0000${code.length}\u0000${code}`;
+}
+
 /** 返回可安全注入的 HTML；highlight.js 自身会转义源码中的标签。 */
 export function highlightCode(code: string, language?: string): string {
   const alias = language?.trim().toLowerCase().split(/\s+/)[0] ?? "";
   const requested = hljsLanguageByAlias[alias] ?? alias;
   try {
+    const key = highlightCacheKey(requested, code);
+    const cached = highlightCache.get(key);
+    if (cached) return cached.value;
+    let result: HighlightResult;
     if (requested && hljs.getLanguage(requested)) {
-      return hljs.highlight(code, { language: requested, ignoreIllegals: true }).value;
+      result = hljs.highlight(code, { language: requested, ignoreIllegals: true });
+    } else {
+      result = hljs.highlightAuto(code);
     }
-    return hljs.highlightAuto(code).value;
+    highlightCache.set(key, result);
+    if (highlightCache.size > highlightCacheLimit) {
+      // Map 按插入序迭代，淘汰最旧条目。
+      const oldest = highlightCache.keys().next().value;
+      if (oldest !== undefined) highlightCache.delete(oldest);
+    }
+    return result.value;
   } catch {
     return escapeHtml(code);
   }
+}
+
+/** 流式生成中代码块不完整，跳过高亮直接返回转义文本；正文落定后走 highlightCode。 */
+export function highlightCodePending(code: string): string {
+  return escapeHtml(code);
 }

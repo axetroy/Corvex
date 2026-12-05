@@ -1,0 +1,81 @@
+/* 聊天代码块的 highlight.js token 配色。
+ * 替代全局引入的 highlight.js/styles/github.css（约 100 个 selector，浅色固定值，
+ * 且不随暗色主题翻转）：只保留本应用会渲染到的 token 类，颜色走主题变量，
+ * 由代码高亮按需加载（首屏与纯文本对话不下载），暗色模式自动跟随。
+ */
+
+/* 块级代码容器：XMarkdown 把围栏代码包在 pre 里。 */
+pre code.hljs {
+  display: block;
+  overflow-x: auto;
+  padding: 1em;
+}
+
+code.hljs {
+  padding: 3px 5px;
+}
+
+/* 浅色：跟随 --bg-code / --text，token 走强调色变量。 */
+.hljs {
+  color: var(--text);
+  background: transparent;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type,
+.hljs-variable.language_ {
+  color: var(--primary);
+}
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-title.function_,
+.hljs-section {
+  color: var(--purple);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-built_in,
+.hljs-literal,
+.hljs-meta,
+.hljs-number,
+.hljs-operator,
+.hljs-variable,
+.hljs-selector-attr,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--blue);
+}
+.hljs-regexp,
+.hljs-string,
+.hljs-meta .hljs-string {
+  color: var(--green);
+}
+.hljs-comment,
+.hljs-code,
+.hljs-formula {
+  color: var(--text-muted);
+}
+.hljs-name,
+.hljs-quote,
+.hljs-selector-pseudo {
+  color: var(--success);
+}
+.hljs-symbol {
+  color: var(--orange);
+}
+.hljs-subst,
+.hljs-emphasis,
+.hljs-strong {
+  color: var(--text);
+}
+.hljs-addition {
+  color: var(--success);
+  background: var(--success-soft);
+}
+.hljs-deletion {
+  color: var(--danger);
+  background: var(--danger-soft);
+}

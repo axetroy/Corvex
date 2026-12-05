@@ -1,7 +1,7 @@
-import { isValidElement, lazy, Suspense, type ReactNode } from "react";
+import { isValidElement, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { ComponentProps } from "@ant-design/x-markdown";
 import type { Copy } from "../lib/i18n.js";
-import { highlightCode } from "../lib/codeHighlight.js";
+import { highlightCode, highlightCodePending } from "../lib/codeHighlight.js";
 import { CopyButton } from "./CopyButton.js";
 
 /** 图表渲染器按需加载，普通代码块不会引入 Mermaid 的体积。 */
@@ -24,9 +24,26 @@ interface CodeProps extends ComponentProps {
   diagramFailedLabel?: string;
 }
 
+/** 代码块 token 配色按需加载：首屏无代码块时不下载样式。 */
+function useHighlightStyle(): void {
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (loaded) return;
+    let active = true;
+    void import("../lib/highlight-theme.css").then(() => {
+      if (active) setLoaded(true);
+    }).catch(() => {
+      // 样式加载失败时保留默认文本色，不影响代码可读性。
+      if (active) setLoaded(true);
+    });
+    return () => { active = false; };
+  }, [loaded]);
+}
+
 /** 替换 XMarkdown 的 code 节点：块级代码高亮并提供复制，行内代码保持原样。 */
 function MarkdownCode({ children, block, lang, streamStatus, copy, copiedLabel, failedLabel, diagramLoadingLabel, diagramFailedLabel }: CodeProps) {
   if (!block) return <code>{children}</code>;
+  useHighlightStyle();
   const source = nodeText(children);
   const language = (lang ?? "").split(/\s+/)[0]?.toLowerCase();
   if (language === "mermaid" || language === "flowchart") {
@@ -42,10 +59,14 @@ function MarkdownCode({ children, block, lang, streamStatus, copy, copiedLabel, 
       </Suspense>
     );
   }
+  // 流式生成中的代码块不完整：跳过高亮只保留转义文本，避免每个 60ms 刷新都重跑
+  // 自动语言检测；正文落定（streamStatus 离开 loading）后按正常路径高亮。
+  const streaming = streamStatus === "loading";
+  const html = streaming ? highlightCodePending(source) : highlightCode(source, lang);
   return (
     <span className="conversation-code-block">
       {/* 流式生成中的代码块不完整，不提供复制。 */}
-      {copy && streamStatus !== "loading" ? (
+      {copy && !streaming ? (
         <CopyButton
           value={source}
           copy={copy}
@@ -54,7 +75,7 @@ function MarkdownCode({ children, block, lang, streamStatus, copy, copiedLabel, 
           failedLabel={failedLabel ?? copy.copyMessage}
         />
       ) : null}
-      <code className="hljs" dangerouslySetInnerHTML={{ __html: highlightCode(source, lang) }} />
+      <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
     </span>
   );
 }

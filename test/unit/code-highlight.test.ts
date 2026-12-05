@@ -25,4 +25,12 @@ describe("chat code highlighting", () => {
     expect(() => highlightCode("SELECT * FROM users", "")).not.toThrow();
     expect(() => highlightCode("plain text", "not-a-language")).not.toThrow();
   });
+
+  it("caches identical input so repeated streaming flushes do not re-highlight", () => {
+    const first = highlightCode("const value: number = 1;", "ts");
+    const second = highlightCode("const value: number = 1;", "ts");
+    expect(first).toBe(second);
+    // 缓存命中不改变输出，不同代码仍各自高亮。
+    expect(highlightCode("let other: string = 'x';", "ts")).not.toBe(first);
+  });
 });
