@@ -1718,8 +1718,8 @@ export function ConversationsPage({
   const visibleFrom = transcriptWindowStart(baseTranscript, visibleMessageCount);
   const visibleMessages = useMemo(() => baseTranscript.slice(visibleFrom), [baseTranscript, visibleFrom]);
 
-  // 历史段通过 ref 读取实时 SSE map：正在流式的轮次其历史副本本就会被丢弃（bubbleItems
-  // 用 streamingBubbleItems 覆盖它），所以历史段无需在每次 60ms flush 时跟着换引用重算。
+  // 历史段通过 ref 读取实时 SSE map：正在流式的轮次其历史分组会被 streamingBubbleItems
+  // 原位替换，所以历史段无需在每次 60ms flush 时跟着换引用重算。
   // ref 始终指向最新 map，但历史 useMemo 的依赖里不含它们，流式期间保持引用稳定。
   const timelineByTurnRef = useRef(timelineByTurn);
   timelineByTurnRef.current = timelineByTurn;
@@ -1807,8 +1807,12 @@ export function ConversationsPage({
     return cards;
   }
 
-  /** 历史气泡：只依赖挂载窗口与交互状态，流式 60ms 刷新完全不参与。 */
-  const historyBubbleItems: BubbleItemType[] = useMemo(() => visibleMessages.flatMap((message, index) => {
+  /**
+   * 历史气泡按消息分组：一个分组对应一条消息（含它的检查点分隔项）。
+   * 分组是为了让流式轮次能原位替换自己那组，不再靠偏移估算切片。
+   * 只依赖挂载窗口与交互状态，流式 60ms 刷新完全不参与。
+   */
+  const historyItemGroups: BubbleItemType[][] = useMemo(() => visibleMessages.map((message, index) => {
     // 窗口第一条消息的上一轮可能在窗口之外，仍要从完整记录里取，检查点才对得上。
     const previousTurnId = baseTranscript[visibleFrom + index - 1]?.turnId ?? undefined;
     const persisted = persistedTimelineFor(message);
@@ -1841,6 +1845,9 @@ export function ConversationsPage({
   // 依赖里不含 refreshToken / 实时 map：轮询 token 与流式刷新不应重建整段历史。
   // 检查点自身按可见性轮询刷新，见 ConversationCheckpointMarker。
   }), [visibleMessages, baseTranscript, visibleFrom, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
+
+  /** 展平后的历史段：没有实时正文时直接交给 Bubble.List。 */
+  const historyBubbleItems: BubbleItemType[] = useMemo(() => historyItemGroups.flat(), [historyItemGroups]);
 
   /** 正在流式输出的气泡：60ms 刷新只重建这一条，历史段保持引用稳定。 */
   const streamingBubbleItems: BubbleItemType[] = useMemo(() => {
@@ -1888,21 +1895,21 @@ export function ConversationsPage({
 
   const bubbleItems: BubbleItemType[] = useMemo(() => {
     const turnId = streamedReply?.turnId;
-    if (!turnId) return historyBubbleItems;
-    const index = visibleMessages.findIndex((message) => message.turnId === turnId);
-    if (index < 0) return [...historyBubbleItems, ...streamingBubbleItems];
-    // 正在流式的轮次只出现一次：历史段跳过它，实时段补在它原来的位置。
-    // 用户消息按 2（检查点 + 气泡）、助手消息按 1 计。
-    let offset = 0;
-    for (let position = 0; position < index; position += 1) {
-      const item = visibleMessages[position];
-      if (!item || item.role === "assistant") offset += 1;
-      else offset += 2;
-    }
-    const prior = historyBubbleItems.slice(0, offset);
-    const rest = historyBubbleItems.slice(offset);
-    return [...prior, ...streamingBubbleItems, ...rest];
-  }, [historyBubbleItems, streamingBubbleItems, visibleMessages, streamedReply?.turnId]);
+    // 还没收到首个 token、已落库或轮次不在挂载窗口内时，只用历史段。
+    if (!turnId || streamingBubbleItems.length === 0) return historyBubbleItems;
+    // 单次遍历原位替换：正在流式的轮次只保留实时气泡，顺序天然正确。
+    // 不再按「用户消息 2 项、助手消息 1 项」估算偏移再切片——那条路径会让同一个
+    // 轮次出现历史与实时两份气泡，并且两处 React key 相同。
+    let placed = false;
+    const items = historyItemGroups.flatMap((group, index) => {
+      const message = visibleMessages[index];
+      if (message?.role !== "assistant" || message.turnId !== turnId) return group;
+      placed = true;
+      return streamingBubbleItems;
+    });
+    // 流式轮次落到挂载窗口之外（长会话只挂载尾部时不该发生）：补在末尾而不是丢掉。
+    return placed ? items : [...items, ...streamingBubbleItems];
+  }, [historyItemGroups, historyBubbleItems, streamingBubbleItems, visibleMessages, streamedReply?.turnId]);
 
   const turnNavItems = useMemo(() => {
     let userTurnNumber = 0;

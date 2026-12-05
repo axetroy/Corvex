@@ -20,6 +20,7 @@ describe("conversation render performance", () => {
     // 每条正文走 memo 组件 MessageContent，文本不变时跳过重渲染。
     expect(page).toContain("function buildMessageBubble(");
     expect(page).toContain("const MessageContent = memo(");
+    expect(page).toContain("const historyItemGroups: BubbleItemType[][] = useMemo(");
     expect(page).toContain("const historyBubbleItems: BubbleItemType[] = useMemo(");
     expect(page).toContain("const streamingBubbleItems: BubbleItemType[] = useMemo(");
     expect(page).toContain("const bubbleItems: BubbleItemType[] = useMemo(");
@@ -37,10 +38,21 @@ describe("conversation render performance", () => {
     expect(page).toContain("const scheduleCardsByTurnRef = useRef(scheduleCardsByTurn)");
     expect(page).toContain("timelineByTurnRef.current[message.turnId]");
     // 历史 useMemo 的依赖数组不得包含实时 map。
-    const historyDeps = /historyBubbleItems[\s\S]*?\}\), \[([^\]]*)\]\)/.exec(page)?.[1] ?? "";
+    const historyDeps = /const historyItemGroups[\s\S]*?\}\), \[([^\]]*)\]\)/.exec(page)?.[1] ?? "";
+    expect(historyDeps).toContain("visibleMessages");
     expect(historyDeps).not.toContain("timelineByTurn");
     expect(historyDeps).not.toContain("execsByTurn");
     expect(historyDeps).not.toContain("scheduleCardsByTurn");
+  });
+
+  it("replaces the streaming turn in place instead of estimating an item offset", () => {
+    // 源代码里不得再出现「按用户 2 项 / 助手 1 项估算偏移再切片」：那条路径会同时保留
+    // 该轮次的历史副本与实时副本，两处 key 都是 message.id。
+    expect(page).not.toContain("historyBubbleItems.slice(offset)");
+    expect(page).not.toContain("用户消息按 2（检查点 + 气泡）");
+    expect(page).toContain("const items = historyItemGroups.flatMap((group, index) => {");
+    expect(page).toContain('if (message?.role !== "assistant" || message.turnId !== turnId) return group;');
+    expect(page).toContain("placed ? items : [...items, ...streamingBubbleItems]");
   });
 
   it("gates followup and detail polling on active turns and tab visibility", () => {
