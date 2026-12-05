@@ -336,7 +336,7 @@ export class ConversationRunner {
       const reason = errorMessage(error);
       console.error("conversation turn failed before completion", { turnId, error: reason });
       try {
-        const status = this.store.getConversationTurn(turn.conversationId, turnId)?.status;
+        const status = this.store.getConversationTurnState(turn.conversationId, turnId)?.status;
         if (status === "running") this.store.failConversationTurn(turnId, "failed", reason);
       } catch (stateError) {
         console.warn("conversation turn terminal state could not be saved", {
@@ -382,7 +382,7 @@ export class ConversationRunner {
       }
       // 兜底：正常路径已在落库后推送 done；提前 return 的分支（快照过期）由这里收尾。
       try {
-        const status = this.store.getConversationTurn(turn.conversationId, turnId)?.status;
+        const status = this.store.getConversationTurnState(turn.conversationId, turnId)?.status;
         if (status) this.publishStream(turnId, { type: "done", status });
       } catch (error) {
         console.warn("conversation stream completion could not be resolved", {
@@ -856,8 +856,8 @@ export class ConversationRunner {
       return { sha: checkpoint.sha, parentSha: conversation.baseSha, paths: [] };
     }
     if (checkpoint) return checkpoint;
-    const turn = this.store.getConversationTurn(conversation.id, turnId);
-    return turn ? fallbackTurnCheckpoint(conversation, turn) : undefined;
+    const state = this.store.getConversationTurnState(conversation.id, turnId);
+    return state ? fallbackTurnCheckpoint(conversation, state) : undefined;
   }
 
   private assertNoActiveTurn(conversationId: string): void {
@@ -1453,18 +1453,19 @@ export class ConversationRunner {
    * 已完成的文件改动由现有的取消路径落库，不会被丢弃。
    */
   async interruptForSend(conversationId: string, turnId: string): Promise<boolean> {
-    const turn = this.store.getConversationTurn(conversationId, turnId);
+    const state = this.store.getConversationTurnState(conversationId, turnId);
     const settled: ConversationTurnStatus[] = [
       "completed", "failed", "timed_out", "budget_exhausted", "stale", "cancelled",
     ];
-    if (!turn || settled.includes(turn.status)) return false;
+    if (!state || settled.includes(state.status)) return false;
     if (!this.cancelTurn(turnId)) {
       // 还没被领取的排队轮次没有 AbortController，直接按取消收尾。
       this.store.cancelConversationTurn(turnId, "Interrupted by a new message.");
     }
     const deadline = Date.now() + 5_000;
     while (Date.now() < deadline) {
-      const current = this.store.getConversationTurn(conversationId, turnId);
+      // 这里最多轮询 100 次（50 ms 一次），只读状态：整轮读取会把轨迹反复拉一遍。
+      const current = this.store.getConversationTurnState(conversationId, turnId);
       // 必须等到运行表也清掉该轮次：否则新消息会在它尚未退场时被误判为重叠轮次。
       if ((!current || settled.includes(current.status)) && !this.running.has(turnId)) return true;
       await delay(50);

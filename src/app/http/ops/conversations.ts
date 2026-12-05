@@ -367,7 +367,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     // 前端带上当前轮次；缺省时用最近一轮，避免反馈丢失定位信息。
     let turnId = typeof body.turnId === "string" ? body.turnId : "";
     if (turnId) {
-      if (!ctx.store.getConversationTurn(conversationId, turnId)) {
+      if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
         invalidTurnId(reply);
         return;
       }
@@ -781,7 +781,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     }
     if (!ownedConversation(ctx, request, reply, conversationId)) return;
     // 这条路径只需要站态，不需要整轮轨迹与执行步骤。
-    const turnState = ctx.store.getConversationTurnStatus(conversationId, turnId);
+    const turnState = ctx.store.getConversationTurnState(conversationId, turnId);
     if (!turnState) {
       sendJson(reply, 404, { error: "conversation turn not found" });
       return;
@@ -832,7 +832,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     heartbeat.unref();
     probe = setInterval(() => {
       try {
-        const current = ctx.store.getConversationTurnStatus(conversationId, turnId);
+        const current = ctx.store.getConversationTurnState(conversationId, turnId);
         if (current && current.status !== "queued" && current.status !== "running") {
           finish({ type: "done", status: current.status, error: current.lastError || undefined });
         }
@@ -883,7 +883,12 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       return;
     }
     const conversation = ownedConversation(ctx, request, reply, conversationId);
-    if (!conversation || !ctx.store.getConversationTurn(conversationId, turnId)) return;
+    if (!conversation) return;
+    // 轮次不存在必须显式回 404：直接 return 会让 Fastify 发出 200 空响应。
+    if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
+      sendJson(reply, 404, { error: "conversation turn not found" });
+      return;
+    }
     const checkpoint = await ctx.conversations.getTurnCheckpoint(conversation, turnId);
     if (!checkpoint) {
       sendJson(reply, 404, { error: "this turn has no saved checkpoint" });
@@ -902,7 +907,12 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       return;
     }
     const conversation = ownedConversation(ctx, request, reply, conversationId);
-    if (!conversation || !ctx.store.getConversationTurn(conversationId, turnId)) return;
+    if (!conversation) return;
+    // 轮次不存在必须显式回 404：直接 return 会让 Fastify 发出 200 空响应。
+    if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
+      sendJson(reply, 404, { error: "conversation turn not found" });
+      return;
+    }
     const body = readJsonObject(request, reply);
     if (!body) return;
     if (body.confirm !== true) {
@@ -928,7 +938,12 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       return;
     }
     const conversation = ownedConversation(ctx, request, reply, conversationId);
-    if (!conversation || !ctx.store.getConversationTurn(conversationId, turnId)) return;
+    if (!conversation) return;
+    // 轮次不存在必须显式回 404：直接 return 会让 Fastify 发出 200 空响应。
+    if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
+      sendJson(reply, 404, { error: "conversation turn not found" });
+      return;
+    }
     const body = readJsonObject(request, reply);
     if (!body) return;
     const message = typeof body.message === "string" ? body.message : "";
@@ -969,7 +984,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     }
     if (!ownedConversation(ctx, request, reply, conversationId)) return;
     // 确认轮次属于该会话，避免用他人的 execId 跨会话停止命令。
-    if (!ctx.store.getConversationTurn(conversationId, turnId)) {
+    if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
       sendJson(reply, 404, { error: "conversation turn not found" });
       return;
     }
@@ -992,7 +1007,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     }
     if (!ownedConversation(ctx, request, reply, conversationId)) return;
     // 确认轮次属于该会话，避免用他人的 runId 跨会话干预子代理。
-    if (!ctx.store.getConversationTurn(conversationId, turnId)) {
+    if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
       sendJson(reply, 404, { error: "conversation turn not found" });
       return;
     }
@@ -1022,7 +1037,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       return;
     }
     if (!ownedConversation(ctx, request, reply, conversationId)) return;
-    if (!ctx.store.getConversationTurn(conversationId, turnId)) {
+    if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
       sendJson(reply, 404, { error: "conversation turn not found" });
       return;
     }
@@ -1043,8 +1058,7 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
       return;
     }
     if (!ownedConversation(ctx, request, reply, conversationId)) return;
-    const turn = ctx.store.getConversationTurn(conversationId, turnId);
-    if (!turn) {
+    if (!ctx.store.hasConversationTurn(conversationId, turnId)) {
       sendJson(reply, 404, { error: "conversation turn not found" });
       return;
     }

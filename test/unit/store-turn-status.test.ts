@@ -32,41 +32,52 @@ describe("AppStore 轮次读取", () => {
     });
   }
 
-  it("只读状态与整轮读取保持一致", async () => {
+  it("轻量状态与整轮读取保持一致", async () => {
     const { local } = await openFile();
     const created = createTurn(local);
-    expect(local.getConversationTurnStatus(created.conversationId, created.turnId))
-      .toEqual({ status: "queued", lastError: "" });
+    expect(local.getConversationTurnState(created.conversationId, created.turnId))
+      .toEqual({ status: "queued", lastError: "", headSha: "a".repeat(40) });
     expect(local.claimConversationTurn(created.turnId)).toBeDefined();
-    expect(local.getConversationTurnStatus(created.conversationId, created.turnId))
-      .toEqual({ status: "running", lastError: "" });
+    expect(local.getConversationTurnState(created.conversationId, created.turnId))
+      .toEqual({ status: "running", lastError: "", headSha: "a".repeat(40) });
     local.cancelConversationTurn(created.turnId, "user cancelled");
 
     const full = local.getConversationTurn(created.conversationId, created.turnId)!;
-    const status = local.getConversationTurnStatus(created.conversationId, created.turnId)!;
-    expect(status).toEqual({ status: full.status, lastError: full.lastError });
-    expect(status.status).toBe("cancelled");
-    expect(status.lastError).toBe("user cancelled");
+    const state = local.getConversationTurnState(created.conversationId, created.turnId)!;
+    expect(state).toEqual({ status: full.status, lastError: full.lastError, headSha: full.headSha });
+    expect(state.status).toBe("cancelled");
+    expect(state.lastError).toBe("user cancelled");
   });
 
-  it("轮次不存在或不属于该会话时返回 undefined", async () => {
+  it("轮次不存在或不属于该会话时状态为空、存在性为假", async () => {
     const { local } = await openFile();
     const created = createTurn(local);
-    expect(local.getConversationTurnStatus(created.conversationId, "missing")).toBeUndefined();
-    expect(local.getConversationTurnStatus("missing", created.turnId)).toBeUndefined();
+    expect(local.getConversationTurnState(created.conversationId, "missing")).toBeUndefined();
+    expect(local.getConversationTurnState("missing", created.turnId)).toBeUndefined();
+    expect(local.hasConversationTurn(created.conversationId, created.turnId)).toBe(true);
+    expect(local.hasConversationTurn(created.conversationId, "missing")).toBe(false);
+    // 跨会话的 turnId 不能通过归属校验。
+    expect(local.hasConversationTurn("missing", created.turnId)).toBe(false);
   });
 
-  it("为轮次时间线的审计查询建立索引，且无需临时排序", async () => {
+  it("为审计读取建立 (action, resource, id) 索引", async () => {
     const { path, local } = await openFile();
     createTurn(local);
     const reader = new DatabaseSync(path, { readOnly: true });
     try {
-      const plan = reader.prepare(
+      // 轮次时间线：两个条件都等值，且按 id 排序，索引可直接有序读出。
+      const timeline = reader.prepare(
         "EXPLAIN QUERY PLAN SELECT result, created_at FROM audit_events WHERE resource=? AND action=? ORDER BY id",
       ).all("turn-1", "conversation_turn") as Array<{ detail: string }>;
-      const details = plan.map((row) => row.detail).join("\n");
-      expect(details).toContain("audit_events_resource_action_idx");
-      expect(details).not.toContain("TEMP B-TREE");
+      const timelineDetails = timeline.map((row) => row.detail).join("\n");
+      expect(timelineDetails).toContain("audit_events_action_resource_idx");
+      expect(timelineDetails).not.toContain("TEMP B-TREE");
+
+      // 执行历史：按 action 过滤 + resource 前缀匹配，至少不再全表扫描。
+      const executions = reader.prepare(
+        "EXPLAIN QUERY PLAN SELECT resource, result, created_at FROM audit_events WHERE action=? AND resource LIKE ? ORDER BY id DESC LIMIT ?",
+      ).all("command_execution", "conv-1:%", 100) as Array<{ detail: string }>;
+      expect(executions.map((row) => row.detail).join("\n")).toContain("audit_events_action_resource_idx");
     } finally {
       reader.close();
     }
