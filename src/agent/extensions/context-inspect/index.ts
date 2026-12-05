@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { redactSensitiveText } from "../../../redact.js";
 import { estimateConservativeTokens } from "../../budget.js";
 import type { TokenCounter } from "../../token-counter.js";
+import { messageContentText } from "../../message-text.js";
 
 /** 上下文组成的分类；与运维台预算卡片保持同一套语义。 */
 export const contextCategories = ["system", "tools", "user", "inject", "assistant", "tool"] as const;
@@ -54,19 +55,6 @@ interface RawItem {
   text: string;
 }
 
-function contentText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const item = part as Record<string, unknown>;
-    if (item.type === "text" && typeof item.text === "string") parts.push(item.text);
-    else if (typeof item.content === "string") parts.push(item.content);
-  }
-  return parts.join("\n");
-}
-
 /** Pi 把提示词拆进 system 消息的 sections：工具定义、规则、注入内容各有其章节名。 */
 function categoryForSection(name: string): ContextCategory {
   if (name === "tools" || name === "rules") return "tools";
@@ -77,7 +65,7 @@ function categoryForSection(name: string): ContextCategory {
 /** 一条系统消息可能同时包含自定义提示词、若干章节与工具声明，需拆成多项。 */
 function systemMessageItems(message: Record<string, unknown>): RawItem[] {
   const result: RawItem[] = [];
-  const content = contentText(message.content);
+  const content = messageContentText(message.content, { nestedContent: true });
   if (content) result.push({ category: "system", name: "system prompt", text: content });
 
   const sections = message.sections;
@@ -99,7 +87,7 @@ function systemMessageItems(message: Record<string, unknown>): RawItem[] {
 function messageItems(message: Record<string, unknown>): RawItem[] {
   const role = message.role;
   if (role === "system") return systemMessageItems(message);
-  const text = contentText(message.content);
+  const text = messageContentText(message.content, { nestedContent: true });
   if (!text) return [];
   if (role === "toolResult" || role === "tool") {
     const name = typeof message.toolName === "string" && message.toolName.trim()

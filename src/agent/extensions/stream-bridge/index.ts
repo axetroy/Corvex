@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { AssistantMessage, ThinkingContent } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { errorMessage } from "../../../errors.js";
+import { assistantContentText, assistantThinkingText } from "../../message-text.js";
 import type { ConversationStreamTool, ScheduledTaskCard, ScheduledTaskCardItem } from "../../../model.js";
 import { redactModelFacingText } from "../../../redact.js";
 
@@ -57,18 +58,12 @@ export function parseScheduleCard(value: unknown): ScheduledTaskCard | undefined
 
 /** 助手正文：思考块与工具调用参数不算正文。 */
 export function assistantText(message: AssistantMessage): string {
-  return message.content
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .join("");
+  return assistantContentText(message);
 }
 
 /** 助手思考文本；被安全过滤遮蔽的内容跳过。 */
 export function assistantThinking(message: AssistantMessage): string {
-  return message.content
-    .filter((part): part is ThinkingContent => part.type === "thinking" && !part.redacted)
-    .map((part) => part.thinking)
-    .join("");
+  return assistantThinkingText(message);
 }
 
 type TextUpdate = { reset: boolean; text: string; durationMs?: number };

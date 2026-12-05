@@ -1,5 +1,6 @@
 import type { CompactionResult, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { redactSensitiveText } from "../../../redact.js";
+import { messageContentText, messagesToText as flattenMessagesToText } from "../../message-text.js";
 
 /** 压缩前上下文里保留的一条消息；只取展示所需的角色与纯文本。 */
 export interface ContextSnapshotMessage {
@@ -24,37 +25,15 @@ function extractMessage(value: unknown): ContextSnapshotMessage | undefined {
   const role = typeof record.role === "string" ? record.role : "";
   if (!textRoles.has(role)) return undefined;
   const content = record.content;
-  if (typeof content === "string") return { role, text: redactSensitiveText(content) };
-  if (!Array.isArray(content)) return undefined;
-  const parts: string[] = [];
-  for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const item = part as Record<string, unknown>;
-    if (item.type === "text" && typeof item.text === "string") parts.push(item.text);
-    else if (item.type === "thinking" && item.redacted !== true && typeof item.thinking === "string") {
-      parts.push(item.thinking);
-    }
-  }
+  const text = messageContentText(content, { includeThinking: true });
   // 快照会随压缩轨迹落库并在 Trace 里展示；工具输出属于不可信数据，先脱敏再保留。
-  return parts.length > 0 ? { role, text: redactSensitiveText(parts.join("\n")) } : undefined;
+  if (typeof content === "string") return { role, text: redactSensitiveText(text) };
+  return text ? { role, text: redactSensitiveText(text) } : undefined;
 }
 
 /** 把消息内容展平成纯文本，供真实 token 计数使用（不做截断）。 */
 export function messagesToText(messages: readonly unknown[]): string {
-  return messages.flatMap((value) => {
-    if (!value || typeof value !== "object") return [];
-    const record = value as Record<string, unknown>;
-    const content = record.content;
-    if (typeof content === "string") return [content];
-    if (!Array.isArray(content)) return [];
-    return content.flatMap((part) => {
-      if (!part || typeof part !== "object") return [];
-      const item = part as Record<string, unknown>;
-      if (item.type === "text" && typeof item.text === "string") return [item.text];
-      if (item.type === "thinking" && item.redacted !== true && typeof item.thinking === "string") return [item.thinking];
-      return [];
-    });
-  }).join("\n");
+  return flattenMessagesToText(messages, { includeThinking: true });
 }
 
 /**
