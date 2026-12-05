@@ -1179,7 +1179,7 @@ export class AppStore {
         .run(new Date().toISOString(), conversationId);
       // 压缩状态指向的块与引用来自被截断的轮次，还原后必须一并清空，
       // 否则下一轮会把已经不存在的历史摘要重新注入模型。
-      this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
+      this.deleteAcpState(conversationId);
       if (removedMessageIds.length) {
         this.db.prepare(
           `UPDATE conversations SET summary='',summary_message_id='',updated_at=?
@@ -1323,7 +1323,7 @@ export class AppStore {
         .get(sourceId) as { entries: string } | undefined;
       if (session) this.saveConversationSessionEntries(targetId, session.entries);
       // 压缩状态里的 ref 绑定源会话消息，派生会话必须从历史重建，不能直接复制。
-      this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(targetId);
+      this.deleteAcpState(targetId);
       this.db.prepare("UPDATE conversations SET title=?,summary=?,summary_message_id=? WHERE id=?")
         .run(source.title, source.summary, source.summary_message_id, targetId);
 
@@ -2785,7 +2785,7 @@ export class AppStore {
       this.db.prepare("DELETE FROM conversation_plans WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_goals WHERE conversation_id=?").run(conversationId);
       this.db.prepare("DELETE FROM conversation_push_compensations WHERE conversation_id=?").run(conversationId);
-      this.db.prepare("DELETE FROM conversation_acp_state WHERE conversation_id=?").run(conversationId);
+      this.deleteAcpState(conversationId);
       this.db.prepare("DELETE FROM conversation_turns WHERE conversation_id=?").run(conversationId);
       return this.db.prepare("DELETE FROM conversations WHERE id=?").run(conversationId).changes === 1;
     });
