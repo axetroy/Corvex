@@ -7,7 +7,7 @@ import type { BubbleItemType, PromptsItemType } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownCodeComponents } from "../components/MarkdownCode.js";
 import "./ConversationsPage.css";
-import { fetchJson, fetchText, handleUnauthorized, sendBinary, sendJson } from "../lib/api.js";
+import { fetchJson, fetchJsonIfNoneMatch, fetchText, handleUnauthorized, sendBinary, sendJson } from "../lib/api.js";
 import { imageUploadMaxBytes, maxUploadsPerMessage, uploadContentType, uploadUrl, type PendingAttachment } from "../../../upload-constants.js";
 import { compressImageForUpload } from "../lib/image-compress.js";
 import { formatStorageBytes as formatBytes } from "../lib/storage.js";
@@ -543,7 +543,6 @@ function buildMessageBubble({
   lastMessage,
   copy,
   locale,
-  refreshToken,
   waitingSince,
   progress,
   deadline,
@@ -566,7 +565,6 @@ function buildMessageBubble({
   lastMessage: boolean;
   copy: Copy;
   locale: Locale;
-  refreshToken: number;
   waitingSince?: number | null;
   progress?: ConversationProgress;
   deadline?: Extract<ConversationStreamEvent, { type: "deadline" }>["deadline"];
@@ -589,7 +587,6 @@ function buildMessageBubble({
             conversationId={conversationId}
             turnId={previousTurnId}
             copy={copy}
-            refreshToken={refreshToken}
             onConversationChange={onConversationChange}
             onChanged={onCheckpointChanged}
           />
@@ -743,15 +740,29 @@ export function ConversationsPage({
   }, [conversationId]);
 
 
+  /** 详情响应的 ETag：轮询命中 304 时跳过反序列化与 setState，整段历史不重建。 */
+  const detailEtagRef = useRef<string | null>(null);
+  // 切换会话或界面语言后系统提示词与内容都会变，旧的 ETag 不能再用。
+  useEffect(() => {
+    detailEtagRef.current = null;
+  }, [selectedConversationId, copy]);
+
   useEffect(() => {
     if (!selectedConversationId) {
       setConversation(undefined);
       return;
     }
     let active = true;
-    fetchJson<ConversationDetail>(`/api/ops/conversations/${encodeURIComponent(selectedConversationId)}`, copy)
-      .then((value) => {
-        if (!active) return;
+    fetchJsonIfNoneMatch<ConversationDetail>(
+      `/api/ops/conversations/${encodeURIComponent(selectedConversationId)}`,
+      copy,
+      detailEtagRef.current,
+    )
+      .then((result) => {
+        // 304：内容没变，保留现有对象，避免轮询制造无意义的整棵对话树重渲染。
+        if (!active || result.notModified) return;
+        detailEtagRef.current = result.etag;
+        const value = result.value;
         setConversation(value);
         const pendingTurnId = pendingReplyTurns.current.get(value.id);
         if (pendingTurnId && value.messages.some((message) => message.turnId === pendingTurnId)) {
@@ -829,10 +840,14 @@ export function ConversationsPage({
     fetchJson<{ paths: string[]; sha?: string }>(
       `/api/ops/conversations/${encodeURIComponent(selectedConversationId)}/changes`, copy,
     ).then((result) => {
-      if (active) {
-        setChangePaths(result.paths ?? []);
-        setChangeSha(result.sha ?? "");
-      }
+      if (!active) return;
+      // 路径列表内容不变时保留原数组引用，避免每次轮询都触发一次重渲染。
+      const paths = result.paths ?? [];
+      setChangePaths((current) => (
+        current.length === paths.length && current.every((path, index) => path === paths[index]) ? current : paths
+      ));
+      const sha = result.sha ?? "";
+      setChangeSha((current) => (current === sha ? current : sha));
     }).catch(() => {
       if (active) {
         setChangePaths([]);
@@ -1787,14 +1802,15 @@ export function ConversationsPage({
       lastMessage: message.id === baseTranscript[baseTranscript.length - 1]?.id,
       copy,
       locale,
-      refreshToken,
       onConversationChange,
       onCheckpointChanged: checkpointChanged,
       onPreviewAttachment: stableOnPreviewAttachment,
       onSuggestion: stableOnSuggestion,
     });
   // 历史段只关心落库数据；SSE 派生 map 通过 ref 读取，不进依赖，流式 60ms 刷新不触发重建。
-  }), [baseTranscript, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
+  // 依赖里不含 refreshToken / 实时 map：轮询 token 与流式刷新不应重建整段历史。
+  // 检查点自身按可见性轮询刷新，见 ConversationCheckpointMarker。
+  }), [baseTranscript, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion]);
 
   /** 正在流式输出的气泡：60ms 刷新只重建这一条，历史段保持引用稳定。 */
   const streamingBubbleItems: BubbleItemType[] = useMemo(() => {
@@ -1827,7 +1843,6 @@ export function ConversationsPage({
       lastMessage: true,
       copy,
       locale,
-      refreshToken,
       waitingSince: waitingSince ?? undefined,
       progress,
       deadline,
@@ -1839,7 +1854,7 @@ export function ConversationsPage({
       onSubagentSteer: stableOnSubagentSteer,
       onSubagentCancel: stableOnSubagentCancel,
     });
-  }, [streamedReply, baseTranscript, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, refreshToken, waitingSince, progress, deadline, subagentsByTurn, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion, stableOnSubagentSteer, stableOnSubagentCancel]);
+  }, [streamedReply, baseTranscript, timelineByTurn, execsByTurn, scheduleCardsByTurn, selectedConversationId, stickyQuestion, activeTurnNavId, copy, locale, waitingSince, progress, deadline, subagentsByTurn, onConversationChange, checkpointChanged, stableOnPreviewAttachment, stableOnSuggestion, stableOnSubagentSteer, stableOnSubagentCancel]);
 
   const bubbleItems: BubbleItemType[] = useMemo(() => {
     const turnId = streamedReply?.turnId;

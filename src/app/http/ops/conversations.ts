@@ -19,7 +19,10 @@ import { maxUploadBytesCeiling, sanitizeUploadFilename, uploadContentType, valid
 import { withActiveUploadPath } from "../../upload-cleanup.js";
 import type { OpsContext } from "../context.js";
 import {
+  etagMatches,
+  headerValue,
   idParam,
+  jsonEtag,
   sendBinary,
   optionalInteger,
   positiveInteger,
@@ -27,6 +30,7 @@ import {
   readJsonObject,
   sendGitLabReadError,
   sendJson,
+  sendJsonText,
 } from "../respond.js";
 
 /** 对话流式响应的心跳间隔：长工具调用期间保持连接，避免反向代理提前断开。 */
@@ -304,11 +308,20 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
     if (!conversation) return;
     // 系统提示词由响应语言与对话模式派生，与执行器下发的一致；在详情里现算，
     // 使尚未执行过轮次的新对话也能在控制台查看。
-    sendJson(reply, 200, {
+    const body = JSON.stringify({
       ...conversation,
       systemPrompt: getConversationSystemPrompt(ctx.config.agent.responseLanguage, conversation.mode, ctx.config.agent.followupsEnabled),
       subagentRuns: ctx.store.listSubagentRuns(conversationId),
     });
+    // 详情包含全部历史轮次，而控制台每 15s 轮询一次、绝大多数 tick 内容没变。
+    // 按响应体算出 ETag，命中 if-none-match 时只回 304：既不重传整段历史，
+    // 前端也据此跳过 JSON 解析与整棵对话树的状态更新。
+    const etag = jsonEtag(body);
+    if (etagMatches(headerValue(request.headers, "if-none-match"), etag)) {
+      void reply.code(304).header("etag", etag).header("cache-control", "no-store").send();
+      return;
+    }
+    sendJsonText(reply, 200, body, { etag });
   });
 
   // 非会话页反馈：管理员仍可在同一列表中处理，只是没有会话/轮次绑定。

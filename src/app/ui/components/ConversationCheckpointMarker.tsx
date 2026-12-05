@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useVisibilityGatedInterval } from "../lib/useVisibilityGatedInterval.js";
 import { Input, Modal, Typography } from "antd";
 import { FiGitBranch, FiRotateCcw } from "react-icons/fi";
 import { fetchJson, sendJson } from "../lib/api.js";
@@ -10,7 +11,6 @@ interface Props {
   conversationId: string;
   turnId: string;
   copy: Copy;
-  refreshToken?: number;
   onConversationChange?: (conversationId: string) => void;
   onChanged?: () => void;
 }
@@ -23,7 +23,7 @@ interface Checkpoint {
 
 /** 两轮之间的检查点操作：平时隐藏，鼠标移到这一行才浮出。 */
 export function ConversationCheckpointMarker({
-  conversationId, turnId, copy, refreshToken = 0, onConversationChange, onChanged,
+  conversationId, turnId, copy, onConversationChange, onChanged,
 }: Props) {
   const [checkpoint, setCheckpoint] = useState<Checkpoint | undefined>();
   const [restoreOpen, setRestoreOpen] = useState(false);
@@ -36,6 +36,11 @@ export function ConversationCheckpointMarker({
   useEffect(() => {
     setCheckpoint(undefined);
   }, [conversationId, turnId]);
+
+  // 自持刷新节奏：外层历史气泡不再随 15s 轮询 token 重建，检查点自己按可见性轮询，
+  // 合并进后台标签页时暂停、回到前台立即补一次。
+  const [refreshToken, setRefreshToken] = useState(0);
+  useVisibilityGatedInterval(() => setRefreshToken((value) => value + 1), 15_000, true);
 
   useEffect(() => {
     let active = true;

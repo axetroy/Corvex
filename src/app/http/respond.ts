@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { secretRuntimeSettingKeys, type RuntimeSettingValue } from "../../config/settings.js";
 import { errorMessage } from "../../errors.js";
@@ -28,15 +28,47 @@ export function sendText(reply: FastifyReply, status: number, body: string): voi
     .send(body);
 }
 
-/** JSON 响应：统一禁用缓存并补充安全响应头。 */
-export function sendJson(reply: FastifyReply, status: number, value: unknown): void {
-  void reply
+/**
+ * 已序列化好的 JSON 响应：统一禁用缓存并补充安全响应头。
+ *
+ * 需要 ETag 的接口先算出响应体字符串用于哈希，再用同一份字符串发送，避免二次序列化大对象。
+ */
+export function sendJsonText(
+  reply: FastifyReply,
+  status: number,
+  body: string,
+  headers: Record<string, string> = {},
+): void {
+  reply
     .code(status)
     .header("content-type", "application/json; charset=utf-8")
     .header("cache-control", "no-store")
     .header("x-content-type-options", "nosniff")
-    .header("referrer-policy", "no-referrer")
-    .send(JSON.stringify(value));
+    .header("referrer-policy", "no-referrer");
+  for (const [name, value] of Object.entries(headers)) reply.header(name, value);
+  void reply.send(body);
+}
+
+/** JSON 响应：统一禁用缓存并补充安全响应头。 */
+export function sendJson(reply: FastifyReply, status: number, value: unknown): void {
+  sendJsonText(reply, status, JSON.stringify(value));
+}
+
+/** 由响应体计算强 ETag；同一份内容始终得到同一个值。 */
+export function jsonEtag(body: string): string {
+  return `"${createHash("sha1").update(body).digest("base64url")}"`;
+}
+
+/**
+ * 判断 if-none-match 是否命中当前 ETag。
+ * 兼容逗号分隔的候选列表、弱校验前缀（W/）与通配符。
+ */
+export function etagMatches(ifNoneMatch: string | undefined, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  return ifNoneMatch.split(",").some((candidate) => {
+    const value = candidate.trim();
+    return value === "*" || value === etag || value === `W/${etag}`;
+  });
 }
 
 /** 二进制响应：禁止 MIME 嗅探，并用隔离 CSP 兜底直接打开的场景。 */

@@ -31,7 +31,7 @@ describe("conversation checkpoint marker", () => {
     expect(page).toContain('role: "divider"');
     expect(page).toContain("checkpoint-${message.id}");
     expect(page).toContain("return [...checkpointItems, bubble];");
-    expect(page).toContain("refreshToken={refreshToken}");
+    // 检查点自持刷新节奏，历史气泡不再订阅 App 的 15s 轮询 token。
     expect(page).toContain("setPollToken((value) => value + 1)");
     expect(page).toContain("onRefresh()");
     const marker = source("components/ConversationCheckpointMarker.tsx");

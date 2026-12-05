@@ -366,6 +366,23 @@ describe("CorvexServer", () => {
       });
       // 详情附带与执行器一致的系统提示词；未执行过轮次的新对话也能查看。
       expect(conversationDetail.systemPrompt).toContain("general-purpose collaboration assistant");
+      // 详情带 ETag：内容未变时条件请求只回 304，控制台轮询不再重传整段历史，
+      // 前端也据此跳过反序列化与整棵对话树的状态更新。
+      const detailEtag = conversationDetailResponse.headers.get("etag");
+      expect(detailEtag).toBeTruthy();
+      const notModifiedResponse = await fetch(
+        `${base}/api/ops/conversations/${createdConversation.conversationId}`,
+        { headers: { ...authHeaders, "if-none-match": detailEtag! } },
+      );
+      expect(notModifiedResponse.status).toBe(304);
+      expect(await notModifiedResponse.text()).toBe("");
+      // 陈旧的 ETag 必须拿到完整详情，否则界面会一直停在旧内容上。
+      const staleEtagResponse = await fetch(
+        `${base}/api/ops/conversations/${createdConversation.conversationId}`,
+        { headers: { ...authHeaders, "if-none-match": '"stale-etag"' } },
+      );
+      expect(staleEtagResponse.status).toBe(200);
+      expect(staleEtagResponse.headers.get("etag")).toBe(detailEtag);
       // 单轮对话记录端点返回该轮的轨迹与执行步骤，并拒绝跨对话或未知轮次。
       const conversationTurnResponse = await fetch(
         `${base}/api/ops/conversations/${createdConversation.conversationId}/turns/${createdConversation.turnId}`,

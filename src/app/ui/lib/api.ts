@@ -30,6 +30,42 @@ export async function fetchJson<T>(path: string, copy: Copy): Promise<T> {
   return await requestJson<T>(path, copy);
 }
 
+/** 条件请求的结果：notModified 为真时没有响应体，调用方应保持现有状态不变。 */
+export type ConditionalJson<T> =
+  | { notModified: true }
+  | { notModified: false; value: T; etag: string | null };
+
+/**
+ * 带 ETag 的 GET：带上一次收到的 if-none-match，命中 304 时返回 notModified。
+ * 轮询详情这类大响应可以据此跳过 JSON 解析与随之而来的整棵界面更新。
+ */
+export async function fetchJsonIfNoneMatch<T>(
+  path: string,
+  copy: Copy,
+  etag: string | null,
+): Promise<ConditionalJson<T>> {
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (etag) headers["if-none-match"] = etag;
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error(copy.requestTimeoutTemplate.replace("{seconds}", String(requestTimeoutMs / 1000)), {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+  if (response.status === 304) return { notModified: true };
+  const value = await readResponse<T>(response, copy);
+  return { notModified: false, value, etag: response.headers.get("etag") };
+}
+
 /** 从只读接口取纯文本（如附件内容）；复用统一的鉴权失败与错误提示处理。 */
 export async function fetchText(path: string, copy: Copy): Promise<string> {
   let response: Response;
