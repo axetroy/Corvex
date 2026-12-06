@@ -277,8 +277,12 @@ export function registerUserModelRoutes(app: FastifyInstance, ctx: OpsContext): 
           sendJson(reply, 404, { error: "model not found" });
           return;
         }
-        const provider = ctx.store.getModelProvider(providerId, user.id)!;
-        const model = ctx.store.getProviderModel(providerId, modelId)!;
+        const provider = ctx.store.getModelProvider(providerId, user.id);
+        const model = ctx.store.getProviderModel(providerId, modelId);
+        if (!provider || !model) {
+          sendJson(reply, 404, { error: "model not found" });
+          return;
+        }
         sendJson(reply, 200, { ...model, active: true, provider });
       });
 
