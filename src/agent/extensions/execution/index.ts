@@ -145,6 +145,8 @@ async function directoryBytes(path: string): Promise<number> {
  */
 const tmpSizeCache = new Map<string, { bytes: number; at: number }>();
 const tmpSizeCacheTtlMs = 10_000;
+/** 缓存条目上限；会话临时目录路径随会话增长，超过上限时顺带清理过期项。 */
+const tmpSizeCacheMaxEntries = 1_000;
 
 async function directoryBytesCached(path: string): Promise<number> {
   const cached = tmpSizeCache.get(path);
@@ -152,6 +154,18 @@ async function directoryBytesCached(path: string): Promise<number> {
   if (cached && now - cached.at < tmpSizeCacheTtlMs) return cached.bytes;
   const bytes = await directoryBytes(path);
   tmpSizeCache.set(path, { bytes, at: now });
+  // 防止跨会话长期增长：超过上限时删除所有已过期条目，仍超则丢弃最早写入的。
+  if (tmpSizeCache.size > tmpSizeCacheMaxEntries) {
+    for (const [key, entry] of tmpSizeCache) {
+      if (now - entry.at >= tmpSizeCacheTtlMs) tmpSizeCache.delete(key);
+    }
+    if (tmpSizeCache.size > tmpSizeCacheMaxEntries) {
+      for (const key of tmpSizeCache.keys()) {
+        if (tmpSizeCache.size <= tmpSizeCacheMaxEntries) break;
+        tmpSizeCache.delete(key);
+      }
+    }
+  }
   return bytes;
 }
 
