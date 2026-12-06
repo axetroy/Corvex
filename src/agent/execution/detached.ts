@@ -80,13 +80,20 @@ export class DetachedJobStore {
     await mkdir(this.root, { recursive: true, mode: 0o750 });
     const jobId = randomUUID();
     const file = await open(this.outputPath(jobId), "w", 0o600);
-    const child = spawn(command, {
-      cwd,
-      env: sanitizeEnv(),
-      shell: true,
-      stdio: ["ignore", file.fd, file.fd],
-      detached: process.platform !== "win32",
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(command, {
+        cwd,
+        env: sanitizeEnv(),
+        shell: true,
+        stdio: ["ignore", file.fd, file.fd],
+        detached: process.platform !== "win32",
+      });
+    } catch (error) {
+      // spawn 失败时回收输出文件 FD，避免泄漏；jobId 尚未登记，直接抛出。
+      await file.close().catch(() => undefined);
+      throw error;
+    }
     file.close();
     const meta: DetachedJobMeta = {
       jobId,
@@ -112,14 +119,24 @@ export class DetachedJobStore {
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => { settle = resolve; });
     this.settled.set(jobId, settled);
+    const clearSettled = () => {
+      this.settled.delete(jobId);
+      this.stopped.delete(jobId);
+    };
     child.on("error", (error) => {
       if (this.stopped.has(jobId) || meta.status === "stopped") return;
-      void persist({ status: "stopped", reason: errorMessage(error) }).finally(settle);
+      void persist({ status: "stopped", reason: errorMessage(error) }).finally(() => {
+        settle();
+        clearSettled();
+      });
     });
     child.on("close", (code) => {
       this.children.delete(jobId);
       if (this.stopped.has(jobId) || meta.status === "stopped") return;
-      void persist({ status: "completed", exitCode: code }).finally(settle);
+      void persist({ status: "completed", exitCode: code }).finally(() => {
+        settle();
+        clearSettled();
+      });
     });
     child.unref();
     return this.snapshot(jobId, meta);
