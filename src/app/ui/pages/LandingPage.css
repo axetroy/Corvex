@@ -93,9 +93,11 @@
 .landing-nav-actions { display: flex; align-items: center; gap: 10px; }
 .landing-lang { display: inline-flex; align-items: center; gap: 6px; padding: 8px 11px; border-radius: 9px; color: var(--landing-muted); background: transparent; border: 1px solid var(--landing-line); cursor: pointer; font-size: 12px; }
 .landing-lang:hover { color: var(--landing-text); border-color: rgba(150, 130, 255, 0.45); }
+.landing-lang:focus-visible { outline: 2px solid var(--landing-blue); outline-offset: 2px; }
 
 .landing-btn { display: inline-flex; align-items: center; justify-content: center; padding: 11px 20px; border-radius: 11px; text-decoration: none; font-weight: 600; font-size: 14px; transition: box-shadow 0.2s, border-color 0.2s; }
 .landing-btn:hover { box-shadow: 0 10px 34px rgba(100, 90, 255, 0.45); }
+.landing-btn:focus-visible { outline: 2px solid var(--landing-cyan); outline-offset: 3px; }
 .landing-btn-primary { color: #fff; background: linear-gradient(120deg, #4f7dff, #9a5cff); box-shadow: 0 8px 30px rgba(100, 90, 255, 0.35); }
 .landing-btn-ghost { color: var(--landing-text); border: 1px solid var(--landing-line); background: rgba(255, 255, 255, 0.03); }
 

@@ -67,6 +67,12 @@
   max-width: 420px;
 }
 
+/* 键盘可达性：focusable 控件需要清晰的聚焦指示。 */
+.execution-config-control:focus-visible {
+  outline: 2px solid var(--primary, #4f7dff);
+  outline-offset: 2px;
+}
+
 /* 本地后端警告在卡片内更醒目。 */
 .execution-config-local-warning {
   margin-bottom: 16px;

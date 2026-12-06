@@ -13,7 +13,11 @@ export function UserAvatar({ name, username, avatarUrl, className }: Props) {
   const [failed, setFailed] = useState(false);
   const initial = [...(name || username)][0]?.toUpperCase() ?? "?";
   if (avatarUrl && !failed) {
-    return <img className={className} src={avatarUrl} alt="" onError={() => setFailed(true)} />;
+    return <img className={className} src={avatarUrl} alt={name || username} onError={() => setFailed(true)} />;
   }
-  return <span className={className} aria-hidden="true">{initial}</span>;
+  return (
+    <span className={className} role="img" aria-label={name || username}>
+      {initial}
+    </span>
+  );
 }
