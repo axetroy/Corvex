@@ -68,7 +68,15 @@ export async function readProjectGuidance(
       let truncated = false;
       const rawBytes = Buffer.from(raw);
       if (rawBytes.length > budget) {
-        body = rawBytes.subarray(0, budget).toString("utf8");
+        // 截断可能落在多字节 UTF-8 字符中间：回退到最后一个完整字符末尾，
+        // 否则 toString("utf8") 会把残缺字节替换成 U+FFFD。
+        let end = budget;
+        let s = end - 1;
+        while (s > 0 && (rawBytes[s] & 0xc0) === 0x80) s -= 1;
+        const lead = rawBytes[s] ?? 0;
+        const charLen = (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xf8) === 0xf0 ? 4 : 1;
+        if (s + charLen > end) end = s;
+        body = rawBytes.subarray(0, end).toString("utf8");
         truncated = true;
       }
       const content = prefix + body + (truncated ? truncationNotice : "");

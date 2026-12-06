@@ -62,6 +62,17 @@ describe("project AGENTS.md guidance", () => {
     expect(result.files[0]?.content).toContain("[truncated]");
   });
 
+  it("truncates guidance at a UTF-8 character boundary without replacement characters", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-agents-md-"));
+    // 「汉」是 3 字节字符；构造正文使其在某字节预算下落在多字节字符中间。
+    await writeFile(join(directory, "AGENTS.md"), "汉".repeat(100));
+    const result = await readProjectGuidance(directory, { enabled: true, maxBytes: 512, language: "en" });
+    expect(result.truncated).toBe(true);
+    const content = result.files[0]?.content ?? "";
+    expect(content).not.toContain("\uFFFD");
+    expect(content).toContain("[truncated]");
+  });
+
   it("returns nothing when disabled", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-agents-md-"));
     await writeFile(join(directory, "AGENTS.md"), "ignored");

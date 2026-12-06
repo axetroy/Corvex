@@ -38,8 +38,21 @@ export class LocalExecutionBackend implements ExecutionBackend {
           truncated = true;
           return;
         }
-        const piece = chunk.subarray(0, budget);
-        if (piece.length < chunk.length) truncated = true;
+        // 截断可能落在多字节 UTF-8 字符中间：回退到最后一个完整字符末尾，
+        // 否则 toString("utf8") 会把残缺字节替换成 U+FFFD，丢失数据语义。
+        let piece = chunk.subarray(0, budget);
+        if (piece.length < chunk.length) {
+          // 回退到最后一个完整字符末尾：从最后一字节起找到其所属字符的起点 s，
+          // 若该字符在 piece 内字节不足 charLen，说明被切，裁到 s。
+          let end = piece.length;
+          let s = end - 1;
+          while (s > 0 && (piece[s] & 0xc0) === 0x80) s -= 1;
+          const lead = piece[s] ?? 0;
+          const charLen = (lead & 0xe0) === 0xc0 ? 2 : (lead & 0xf0) === 0xe0 ? 3 : (lead & 0xf8) === 0xf0 ? 4 : 1;
+          if (s + charLen > end) end = s;
+          piece = piece.subarray(0, end);
+          truncated = true;
+        }
         const text = piece.toString("utf8");
         if (which === "stdout") stdout += text;
         else stderr += text;

@@ -112,6 +112,21 @@ describe("local execution backend", () => {
     expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(10);
   });
 
+  it("truncates multi-byte output at a UTF-8 character boundary", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-exec-"));
+    const backend = new LocalExecutionBackend();
+    // 输出 50 个 3 字节字符；预算 100 字节会切在第 34 个字符中间。
+    const result = await backend.run({
+      command: `node -e "process.stdout.write('汉'.repeat(50))"`,
+      cwd: directory,
+      timeoutMs: 5_000,
+      maxOutputBytes: 100,
+    });
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(100);
+  });
+
   it("kills a command that exceeds the timeout", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-exec-"));
     const backend = new LocalExecutionBackend();
