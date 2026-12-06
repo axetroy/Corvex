@@ -69,6 +69,34 @@ interface MappedMessages {
   originals: MessageLike[];
 }
 
+/** 宿主兜底折叠的材料：一个可折叠区间、它的 token 估算与折叠前的原文。 */
+export interface AcpForceFoldPlan {
+  startRef: string;
+  endRef: string;
+  tokens: number;
+  text: string;
+}
+
+/** 最近一次管线判定的摘要；只在内存里，供同一轮请求结束后的兜底折叠决策使用。 */
+interface AcpLastDecision {
+  /** 本次请求的窗口占用比例。 */
+  usage: number;
+  /** 本次请求开始前，内核还挂着的待处理 nudge（>0 表示上一次提示没有被折叠）。 */
+  pendingBefore: number;
+  ranges: Array<{ startRef: string; endRef: string; tokens: number }>;
+}
+
+/** 窗口占用到这个比例时，即使没有待处理提示也由宿主兜底折叠一次（与内核截断阈值一致）。 */
+const forcedFoldUsageFloor = 0.95;
+/** 兜底折叠传给宿主的原文上限，避免把整个区间原样塞进摘要请求。 */
+const forcedFoldMaxChars = 24_000;
+
+/** 解析内核的 mNNNNN ref；无法解析时返回 undefined。 */
+function refNumber(ref: string): number | undefined {
+  const match = /^m(\d+)$/.exec(ref);
+  return match ? Number(match[1]) : undefined;
+}
+
 function stableId(index: number, message: MessageLike): string {
   if (typeof message.id === "string" && message.id) return message.id;
   const seed = `${index}:${message.role ?? ""}:${JSON.stringify(message.content ?? "").slice(0, 200)}`;
@@ -201,6 +229,9 @@ export class AcpContextEngine {
   private readonly contextWindow: number;
   private readonly onNotice?: (text: string) => void;
   private pendingSummary: string | undefined;
+  private lastDecision: AcpLastDecision | undefined;
+  /** 本次请求内是否已经折叠过；兜底每轮最多触发一次，避免重复消耗模型调用。 */
+  private foldedThisRequest = false;
   private dirty = false;
 
   constructor(options: AcpEngineOptions) {
@@ -247,6 +278,10 @@ export class AcpContextEngine {
     const mapped = toCoreMessages(messages);
     try {
       return await this.withState(() => {
+        // 上一次请求留下的待处理 nudge：内核只在折叠生效或用量明显回落时清零，
+        // 所以 >0 就是「提示发过了、模型却没有折叠」的持久信号。
+        const pendingBefore = this.state.nudge?.lastNudgeShownTokens ?? 0;
+        this.foldedThisRequest = false;
         const counted = tokenCount ?? estimateTokens(mapped.core.map((item) => item.text ?? "").join("\n"));
         const result = this.core.processTurn({
           messages: mapped.core,
@@ -259,6 +294,13 @@ export class AcpContextEngine {
         this.state = result.state;
         this.contentStore = result.contentStore;
         this.lastCore = result.messages;
+        this.lastDecision = {
+          usage: result.nudge?.contextUsage ?? 0,
+          pendingBefore,
+          ranges: (result.nudge?.compressibleRanges ?? []).map((range) => ({
+            startRef: range.startRef, endRef: range.endRef, tokens: range.tokens,
+          })),
+        };
         this.dirty = true;
         if (result.nudge?.shouldInject) this.onNotice?.(renderNudgeText(result.nudge).text);
         return fromCoreMessages(mapped.originals, result.messages, result.nudge);
@@ -294,9 +336,53 @@ export class AcpContextEngine {
       this.dirty = true;
       if (result.result.blocksCreated > 0) {
         this.pendingSummary = safe.map((range) => range.summary).join("\n\n").slice(0, 8_000);
+        this.foldedThisRequest = true;
       }
       return result.result;
     });
+  }
+
+  /**
+   * 宿主兜底折叠计划：模型没有按提示调用 compress，或窗口已经越线时，
+   * 由一个区间连同它的原文交给宿主自己写摘要。不修改状态，不调用模型。
+   *
+   * 返回 `undefined` 表示本轮不需要兜底：没有待处理提示、用量未越线、
+   * 已经没有可折叠区间，或者本次请求内已经折叠过。
+   */
+  async forceFoldPlan(options: { usageFloor?: number; maxChars?: number } = {}): Promise<AcpForceFoldPlan | undefined> {
+    const usageFloor = options.usageFloor ?? forcedFoldUsageFloor;
+    const maxChars = options.maxChars ?? forcedFoldMaxChars;
+    const decision = this.lastDecision;
+    if (!decision || this.foldedThisRequest) return undefined;
+    const ignored = decision.pendingBefore > 0;
+    if (!ignored && decision.usage < usageFloor) return undefined;
+    // 先折最大的区间：一次兜底只处理一段，剩下的留给下一轮的内核判定。
+    const range = [...decision.ranges].sort((left, right) => right.tokens - left.tokens)[0];
+    if (!range) return undefined;
+    const text = this.rangeText(range.startRef, range.endRef).slice(0, maxChars);
+    if (!text.trim()) return undefined;
+    return { ...range, text };
+  }
+
+  /** 按 ref 区间取出当前请求里对应消息的原文，供宿主生成摘要。 */
+  private rangeText(startRef: string, endRef: string): string {
+    const start = refNumber(startRef);
+    const end = refNumber(endRef);
+    if (start === undefined || end === undefined) return "";
+    const low = Math.min(start, end);
+    const high = Math.max(start, end);
+    const ids = new Set<string>();
+    for (const [ref, id] of Object.entries(this.state.messageRefs?.byRef ?? {})) {
+      const value = refNumber(ref);
+      if (value === undefined || value < low || value > high) continue;
+      ids.add(id);
+    }
+    // 消息顺序以当前请求为准，不依赖 ref 字典的枚举顺序。
+    return this.lastCore
+      .filter((message) => ids.has(message.id))
+      .map((message) => message.text ?? "")
+      .filter((text) => text.trim().length > 0)
+      .join("\n\n");
   }
 
   /** 取走本轮折叠产生的摘要，供会话压缩检查点与滚动摘要复用。 */

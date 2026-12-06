@@ -144,6 +144,61 @@ describe("ACP context engine adapter", () => {
     expect(engine.takeSummary()).toBeUndefined();
   });
 
+  /** 构造足以让内核推荐折叠的会话：字符量决定可折叠区间，token 数由调用方指定。 */
+  function conversationForFold(): Array<{ role: string; content: string; timestamp: number }> {
+    return Array.from({ length: 14 }, (_, index) => ({
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `step ${index} ${"the agent inspected files and recorded findings. ".repeat(80)}`,
+      timestamp: index,
+    }));
+  }
+
+  it("does not force a fold before the model has skipped a nudge", async () => {
+    const engine = new AcpContextEngine({ conversationId: "conv-force-1", model: "m", contextWindow: 20_000 });
+    // 0.8 越过内核的 nudge 上限比例，本轮会注入提示但还没有被忽略。
+    await engine.transform(conversationForFold(), 16_000);
+    expect(await engine.forceFoldPlan()).toBeUndefined();
+  });
+
+  it("offers a host-fold plan with the exact range text after a nudge was ignored", async () => {
+    const engine = new AcpContextEngine({ conversationId: "conv-force-2", model: "m", contextWindow: 20_000 });
+    const messages = conversationForFold();
+    await engine.transform(messages, 16_000);
+    // 下一轮请求开始时，上一轮的提示仍在待处理状态，说明模型没有折叠。
+    await engine.transform(messages, 16_000);
+    const plan = await engine.forceFoldPlan();
+    expect(plan).toBeDefined();
+    expect(plan!.startRef).toMatch(/^m\d{5}$/);
+    expect(plan!.endRef).toMatch(/^m\d{5}$/);
+    expect(plan!.tokens).toBeGreaterThan(0);
+    expect(plan!.text).toContain("inspected files");
+  });
+
+  it("stops offering a host fold once the plan is applied", async () => {
+    const engine = new AcpContextEngine({ conversationId: "conv-force-3", model: "m", contextWindow: 20_000 });
+    const messages = conversationForFold();
+    await engine.transform(messages, 16_000);
+    await engine.transform(messages, 16_000);
+    const plan = (await engine.forceFoldPlan())!;
+    const applied = await engine.compress([{
+      startRef: plan.startRef, endRef: plan.endRef,
+      summary: "the agent inspected the repository and recorded its findings before continuing",
+    }]);
+    expect(applied.blocksCreated).toBeGreaterThan(0);
+    // 折叠清空了待处理标记：下一轮即使再次注入提示，也不算「被忽略」。
+    await engine.transform(messages, 16_000);
+    expect(await engine.forceFoldPlan()).toBeUndefined();
+  });
+
+  it("forces a fold when the window is nearly exhausted even without a pending nudge", async () => {
+    const engine = new AcpContextEngine({ conversationId: "conv-force-4", model: "m", contextWindow: 100_000 });
+    // 0.96 越过兜底阈值；此时还没有任何被忽略的提示。
+    await engine.transform(conversationForFold(), 96_000);
+    const plan = await engine.forceFoldPlan();
+    expect(plan).toBeDefined();
+    expect(plan!.text).toContain("inspected files");
+  });
+
   it("redacts credentials in model-written summaries before storing them", async () => {
     const engine = new AcpContextEngine({ conversationId: "conv-2", model: "m", contextWindow: 100_000 });
     await engine.transform(

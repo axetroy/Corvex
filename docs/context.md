@@ -19,7 +19,9 @@ At the start of each turn, before history is injected into the Pi session, Corve
 
 When the model calls `compress`, the engine applies the fold with `core.applyCompression()`. Model-written summaries are redacted before being stored. A successful fold writes a native SDK `compaction` checkpoint and returns the same summary as `compactionSummary`, so the conversation runner can reuse it instead of asking the model to summarize the dropped turns again.
 
-Compression state carries a model/window fingerprint. Forked conversations do not copy it; they rebuild the reference map from the copied history. All read-modify-write operations for one conversation are serialized by an in-process lock, so concurrent turns and subagents cannot overwrite each other. Kernel failures are fail-open: the original messages are sent unchanged.
+The nudge is a suggestion, so Corvex does not rely on the model obeying it. At the end of a turn, if a nudge shown earlier is still pending (the kernel only clears that marker when a fold lands or usage drops), or if context usage has reached the emergency line, the host writes the summary itself and applies one fold. The fold reuses the same `compress()` path, so it is redacted, persisted and turned into a `compaction` checkpoint exactly like a model-initiated one, and it surfaces as its own context notice. A failed fallback fold is logged and retried on the next turn.
+
+Compression state carries a model/window fingerprint. Forked conversations do not copy it; they rebuild the reference map from the copied history. The pending-nudge marker lives in that same state, so restoring a checkpoint or switching model resets the fallback counter together with the compression state. All read-modify-write operations for one conversation are serialized by an in-process lock, so concurrent turns and subagents cannot overwrite each other. Kernel failures are fail-open: the original messages are sent unchanged.
 
 ## Related settings
 

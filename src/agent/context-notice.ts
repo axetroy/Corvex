@@ -1,7 +1,7 @@
 import type { ResponseLanguage } from "../config/config.js";
 
-/** 一次上下文变化的阶段；`trim` 是 Corvex 自己裁掉历史后的重试。 */
-export type ContextChangePhase = "start" | "end" | "failed" | "trim";
+/** 一次上下文变化的阶段；`trim` 是 Corvex 自己裁掉历史后的重试，`forced` 是宿主兜底折叠。 */
+export type ContextChangePhase = "start" | "end" | "failed" | "trim" | "forced";
 
 /** 触发压缩的原因和窗口信息，用来向用户解释「为什么现在压缩」。 */
 export interface ContextTriggerInfo {
@@ -52,11 +52,13 @@ export function contextNoticeText(
     if (phase === "start") return "正在压缩上下文…";
     if (phase === "failed") return "上下文压缩失败，继续尝试。";
     if (phase === "trim") return "历史上下文过长，已裁剪后重试。";
+    if (phase === "forced") return `模型没有按提示折叠旧上下文，已由宿主兜底压缩：约 ${before} → ${after} token`;
     return `上下文已压缩：${before} → ${after} token`;
   }
   if (phase === "start") return "Compacting context...";
   if (phase === "failed") return "Context compaction failed; continuing.";
   if (phase === "trim") return "History was too long; retried with trimmed context.";
+  if (phase === "forced") return `The model skipped folding the older context, so the host compacted it: about ${before} → ${after} tokens`;
   return `Context compacted: ${before} → ${after} tokens`;
 }
 

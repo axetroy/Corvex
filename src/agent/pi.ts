@@ -1289,6 +1289,54 @@ export class PiAgent {
         }
       };
     }
+    /**
+     * 宿主兜底折叠：内核的 nudge 只是建议，模型可能连续忽略；窗口越线时也不能再等。
+     * 由宿主写一次摘要并套用折叠，每轮最多一次，折叠后下一轮注入的消息会明显变少。
+     * 摘要是模型生成的，仍走 compress() 的脱敏与落盘路径，与模型自己折叠无差别。
+     */
+    const forceFoldIfNeeded = async (): Promise<void> => {
+      if (!acpEngine) return;
+      const plan = await acpEngine.forceFoldPlan();
+      if (!plan) return;
+      try {
+        const { text } = await generateSummaryWithUsage(
+          [{
+            role: "user" as const,
+            content: [{ type: "text" as const, text: plan.text }],
+            timestamp: Date.now(),
+          }] as Parameters<typeof generateSummaryWithUsage>[0],
+          model,
+          undefined,
+          providerApiKey,
+          undefined,
+          signal,
+          domainSummaryInstructions(noticeLanguage),
+          undefined,
+          undefined,
+          (summaryModel, context, options) => runtime.streamSimple(summaryModel, context, options),
+        );
+        const summary = text.trim();
+        if (!summary) return;
+        const applied = await acpEngine.compress([
+          { startRef: plan.startRef, endRef: plan.endRef, summary },
+        ]);
+        if (applied.blocksCreated <= 0) return;
+        const folded = acpEngine.takeSummary();
+        if (folded) {
+          // 与模型自己折叠一致：复用为滚动摘要，并写入 SDK 压缩检查点。
+          acpLastSummary = folded;
+          appendAcpCompaction?.(folded, applied.tokensCompressed);
+        }
+        emitContextStream({
+          id: `context-host-fold-${request.turnId ?? request.conversationId}`,
+          text: contextNoticeText(noticeLanguage, "forced", plan.tokens, applied.tokensCompressed),
+        });
+        this.store?.recordContextMetric("compaction", 1);
+      } catch (error) {
+        // 兜底折叠失败不影响本轮结果：下一轮会按同样条件重试一次。
+        console.warn("host-forced context fold failed", { error: errorMessage(error) });
+      }
+    };
     // 插话在会话就绪后才可投递：一次边界把积压的补充消息一起交给模型，避免
     // 逐条拆散到多次模型调用里，让用户误以为补充只被看见一半。
     if (request.steer) {
@@ -1742,6 +1790,8 @@ export class PiAgent {
       const content = session.getLastAssistantText()?.trim();
       if (!content) throw new EmptyCompletionError();
       const usage = session.getSessionStats().tokens;
+      // 轮末兜底：模型忽略了 nudge 或窗口越线时，由宿主自己写摘要并折叠一次。
+      await forceFoldIfNeeded();
       // ACP 折叠产生的摘要复用为滚动摘要，避免 Runner 再调一次模型做同样的事。
       if (acpEngine && acpLastSummary) {
         lastCompactionSummary = redactSensitiveText(acpLastSummary);
