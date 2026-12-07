@@ -378,6 +378,7 @@ export class CorvexServer {
   }
 
   async run(signal: AbortSignal): Promise<void> {
+    console.info("CorvexServer.run() entered", { signalAborted: signal.aborted });
     this.settings.applyStored();
     this.executionConfig.applyStored();
     this.kba.applyStored();
