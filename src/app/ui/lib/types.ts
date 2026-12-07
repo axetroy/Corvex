@@ -27,7 +27,6 @@ import type {
   TraceEntry,
   TraceKind,
   TraceStatus,
-  ModelCallMetric,
   ModelProviderDetails,
   ProviderModel,
   OperationsOverview,
@@ -74,7 +73,6 @@ export type {
   TraceEntry,
   TraceKind,
   TraceStatus,
-  ModelCallMetric,
   ModelProviderDetails,
   ProviderModel,
   RepositoryDetails,
@@ -91,7 +89,11 @@ export type {
 export interface OverviewResponse extends OperationsOverview {
   generatedAt: string;
   oldestQueueAgeSeconds: number | null;
-  modelCalls: ModelCallMetric[];
+  /** 当日已用 token 与费用（含尚未结算的预留），按 UTC 日归集。 */
+  dailyUsage: { tokens: number; costUsd: number };
+  /** 配置的每日 token / 费用预算；0 表示未设置。 */
+  dailyTokenBudget: number;
+  dailyCostBudget: number;
   contextMetrics: ContextMetric[];
   /** 单会话 worktree 大小上限（字节），超限只警告记录。 */
   workspaceSizeLimitBytes: number;

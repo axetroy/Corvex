@@ -182,65 +182,46 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 模型调用列表：图标 + 任务/结果 + 次数耗时 + Token 量级。 */
-.admin-dashboard-calls .admin-dashboard-call {
-  align-items: center;
-  padding: 12px 0;
+/* 每日用量：token / 费用数值与预算进度条。 */
+.admin-dashboard-usage {
+  display: flex;
+  gap: 24px;
 }
 
-.admin-dashboard-call-icon {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
-  place-items: center;
-  border-radius: 9px;
-  font-size: 16px;
-}
-
-.admin-dashboard-call-icon.is-success {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.admin-dashboard-call-icon.is-failure {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.admin-dashboard-call-body {
+.admin-dashboard-usage .ant-statistic {
   min-width: 0;
-  flex: 1;
 }
 
-.admin-dashboard-call-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.admin-dashboard-call-meta,
-.admin-dashboard-call-tokens {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 4px;
+.admin-dashboard-usage .ant-statistic-title {
   color: var(--text-muted);
   font-size: 12px;
 }
 
-.admin-dashboard-call-meta b,
-.admin-dashboard-call-tokens b {
-  color: var(--text-secondary);
-  font-weight: 600;
+.admin-dashboard-usage .ant-statistic-content {
+  color: var(--text-strong);
+  font-size: 18px;
   font-variant-numeric: tabular-nums;
 }
 
-.admin-dashboard-call-tokens {
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: 2px;
-  text-align: right;
+.admin-dashboard-usage-bars {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.admin-dashboard-usage-bars .ant-progress {
+  margin: 0;
+}
+
+.admin-dashboard-usage-bars .ant-progress-text {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.admin-dashboard-usage-note {
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 /* 上下文治理：紧凑数值网格替代窄表格。 */

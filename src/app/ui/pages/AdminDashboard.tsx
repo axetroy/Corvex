@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Alert, Button, Card, Col, List, Progress, Row, Tag, Typography } from "antd";
+import { Alert, Button, Card, Col, Progress, Row, Statistic, Typography } from "antd";
 import {
-  FiActivity, FiAlertCircle, FiBarChart2, FiCheckCircle, FiClock,
-  FiCpu, FiDatabase, FiMessageSquare, FiRefreshCw,
+  FiActivity, FiAlertCircle, FiBarChart2, FiClock,
+  FiDatabase, FiDollarSign, FiMessageSquare, FiRefreshCw,
 } from "react-icons/fi";
 import { fetchJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import { formatStorageBytes } from "../lib/storage.js";
+import { formatTokenCount } from "../lib/format.js";
 import type { ConversationTurnStatus } from "../../../model.js";
 import type { OverviewResponse } from "../lib/types.js";
 import { ErrorBanner, Loading } from "../components/common.js";
@@ -61,11 +62,6 @@ const statusOrder: ConversationTurnStatus[] = [
   "running", "queued", "completed", "failed", "timed_out", "budget_exhausted", "stale", "cancelled",
 ];
 
-/** Token 数在概览卡片里只需量级，超过千时用 k 缩写，避免长数字挤破布局。 */
-function formatToken(value: number): string {
-  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
-}
-
 /** 管理后台首页：Ant Design Pro 风格的只读指标概览。 */
 export function AdminDashboard({ copy }: { copy: Copy }) {
   const [data, setData] = useState<OverviewResponse>();
@@ -99,6 +95,14 @@ export function AdminDashboard({ copy }: { copy: Copy }) {
     label,
     value: data.contextMetrics.find((metric) => metric.key === key)?.value ?? 0,
   }));
+
+  const tokenPercent = data.dailyTokenBudget > 0
+    ? Math.min(100, Math.round((data.dailyUsage.tokens / data.dailyTokenBudget) * 100))
+    : null;
+  const costPercent = data.dailyCostBudget > 0
+    ? Math.min(100, Math.round((data.dailyUsage.costUsd / data.dailyCostBudget) * 100))
+    : null;
+  const hasBudget = tokenPercent !== null || costPercent !== null;
 
   return (
     <AdminPage
@@ -215,41 +219,49 @@ export function AdminDashboard({ copy }: { copy: Copy }) {
           <Card
             className="admin-dashboard-card"
             size="small"
-            title={copy.adminDashboardModelCalls}
-            extra={<FiCpu className="admin-dashboard-card-icon" />}
+            title={copy.adminDashboardDailyUsage}
+            extra={<FiDollarSign className="admin-dashboard-card-icon" />}
             styles={{
               root: { border: "1px solid var(--border-soft)", borderRadius: 10, background: "var(--bg-panel)" },
               body: { padding: 16 },
             }}
           >
-            {data.modelCalls.length === 0 ? (
-              <div className="admin-dashboard-empty">{copy.adminDashboardNoModelCalls}</div>
-            ) : (
-              <List
-                className="admin-dashboard-calls"
-                dataSource={data.modelCalls}
-                renderItem={(item) => (
-                  <List.Item className="admin-dashboard-call">
-                    <span className={`admin-dashboard-call-icon ${item.outcome === "failure" ? "is-failure" : "is-success"}`}>
-                      {item.outcome === "failure" ? <FiAlertCircle /> : <FiCheckCircle />}
-                    </span>
-                    <div className="admin-dashboard-call-body">
-                      <div className="admin-dashboard-call-head">
-                        <Typography.Text strong>{item.taskType}</Typography.Text>
-                        <Tag color={item.outcome === "failure" ? "error" : "success"}>{item.outcome}</Tag>
-                      </div>
-                      <div className="admin-dashboard-call-meta">
-                        <span>{copy.adminDashboardColumnCalls} <b>{item.calls}</b></span>
-                        <span>{copy.adminDashboardColumnDuration} <b>{Math.round(item.durationMs / 1000)}s</b></span>
-                      </div>
-                    </div>
-                    <div className="admin-dashboard-call-tokens">
-                      <span>{copy.adminDashboardColumnInputTokens} <b>{formatToken(item.inputTokens)}</b></span>
-                      <span>{copy.adminDashboardColumnOutputTokens} <b>{formatToken(item.outputTokens)}</b></span>
-                    </div>
-                  </List.Item>
-                )}
+            <div className="admin-dashboard-usage">
+              <Statistic
+                title={copy.adminDashboardTokensToday}
+                value={formatTokenCount(data.dailyUsage.tokens)}
+                suffix={tokenPercent !== null ? `/ ${formatTokenCount(data.dailyTokenBudget)} (${tokenPercent}%)` : undefined}
               />
+              <Statistic
+                title={copy.adminDashboardCostToday}
+                value={data.dailyUsage.costUsd.toFixed(2)}
+                prefix="$"
+                suffix={costPercent !== null ? `/ ${data.dailyCostBudget.toFixed(2)} (${costPercent}%)` : undefined}
+              />
+            </div>
+            {hasBudget ? (
+              <div className="admin-dashboard-usage-bars">
+                {tokenPercent !== null ? (
+                  <Progress
+                    percent={tokenPercent}
+                    size="small"
+                    strokeColor="var(--primary)"
+                    trailColor="var(--bg-inset)"
+                    format={() => copy.adminDashboardBudgetUsed.replace("{percent}", String(tokenPercent))}
+                  />
+                ) : null}
+                {costPercent !== null ? (
+                  <Progress
+                    percent={costPercent}
+                    size="small"
+                    strokeColor="var(--warning)"
+                    trailColor="var(--bg-inset)"
+                    format={() => copy.adminDashboardBudgetUsed.replace("{percent}", String(costPercent))}
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <div className="admin-dashboard-usage-note">{copy.adminDashboardNoBudget}</div>
             )}
           </Card>
         </Col>
