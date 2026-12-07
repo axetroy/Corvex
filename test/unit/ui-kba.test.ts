@@ -14,6 +14,8 @@ describe("knowledge authentication UI", () => {
     expect(gate).toContain("kbaHintLabel");
     expect(gate).toContain("item.hint");
     expect(gate).toContain('"/api/auth/kba/verify"');
+    expect(gate).toContain("retryAfterSeconds");
+    expect(gate).toContain("copy.kbaLocked");
     expect(app).toContain("authStatus?.kbaRequired");
     expect(app).toContain("<KbaGate");
   });
@@ -31,6 +33,7 @@ describe("knowledge authentication UI", () => {
       expect(copy).toContain("kbaHintLabel:");
       expect(copy).toContain("kbaAdminTitle:");
       expect(copy).toContain("kbaAdminHintPlaceholder:");
+      expect(copy).toContain("kbaLocked:");
     }
   });
 });

@@ -71,6 +71,8 @@ export const zhCN: Copy = {
   kbaSubmit: "验证并继续",
   kbaSubmitting: "正在验证…",
   kbaWrong: "答案不匹配，请参照提示再试一次。",
+  kbaWrongAttempts: "答案不匹配，剩余 {count} 次尝试机会，之后将暂时锁定。",
+  kbaLocked: "失败次数过多，请在 {seconds} 秒后重试。",
   kbaAdminTitle: "访问验证",
   kbaAdminHint: "访客在 GitLab 登录前需回答 3 个问题。答案只以哈希保存、不再回显；留空表示保留原答案。每个问题可配一条提示，展示给访客。",
   kbaAdminEnabled: "启用访问验证",

@@ -68,6 +68,8 @@ export const en = {
   kbaSubmit: "Verify and continue",
   kbaSubmitting: "Verifying…",
   kbaWrong: "The answers did not match. Check the hints and try again.",
+  kbaWrongAttempts: "The answers did not match. {count} attempts left before a temporary lock.",
+  kbaLocked: "Too many failed attempts. Try again in {seconds}s.",
   kbaAdminTitle: "Access verification",
   kbaAdminHint: "Visitors must answer 3 questions before GitLab login. Answers are stored as hashes and never shown again; leave an answer blank to keep the saved one. Each question can show a hint.",
   kbaAdminEnabled: "Require verification",

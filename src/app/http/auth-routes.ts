@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { currentUser } from "../auth/context.js";
 import type { KbaService } from "../kba-service.js";
+import { kbaClientKey, KbaAttemptGuard } from "../kba-attempt-guard.js";
 import { UserDisabledError, type GitLabOAuthService } from "../auth/service.js";
 import type { AppStore } from "../../store.js";
 import {
@@ -21,10 +22,13 @@ interface AuthRoutesContext {
   secureCookie: () => boolean;
   /** 服务端主密钥，用于知识问答凭证签名。 */
   secret: () => string;
+  /** 失败次数限制；不传则创建进程内默认实例。 */
+  attempts?: KbaAttemptGuard;
 }
 
 /** 注册 GitLab OAuth 登录、回调、登出与当前用户接口。 */
 export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext): void {
+  const attempts = ctx.attempts ?? new KbaAttemptGuard();
   app.get("/auth/gitlab", async (_request, reply) => {
     if (!ctx.oauth.configured) {
       sendText(reply, 503, "GitLab OAuth is not configured\n");
@@ -124,10 +128,25 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
       sendJson(reply, 400, { error: "exactly 3 answers are required" });
       return;
     }
-    if (!ctx.kba.verify(answers as string[])) {
-      sendJson(reply, 403, { error: "answers did not match" });
+    const key = kbaClientKey(request);
+    const throttle = attempts.check(key);
+    if (!throttle.allowed) {
+      reply.header("retry-after", String(throttle.retryAfterSeconds));
+      sendJson(reply, 429, {
+        error: "too many failed attempts",
+        retryAfterSeconds: throttle.retryAfterSeconds,
+      });
       return;
     }
+    if (!ctx.kba.verify(answers as string[])) {
+      attempts.recordFailure(key);
+      sendJson(reply, 403, {
+        error: "answers did not match",
+        remaining: attempts.remaining(key),
+      });
+      return;
+    }
+    attempts.recordSuccess(key);
     setKbaCookie(reply, createKbaToken(ctx.secret(), ctx.kba.version()), secureCookie);
     sendJson(reply, 200, { verified: true });
   });

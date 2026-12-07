@@ -12,6 +12,7 @@ import { registerAdminRoutes } from "../../src/app/http/ops/admin.js";
 import type { OpsContext } from "../../src/app/http/context.js";
 import { createCorvexHooks } from "../../src/app/hooks.js";
 import { KbaService } from "../../src/app/kba-service.js";
+import { KbaAttemptGuard } from "../../src/app/kba-attempt-guard.js";
 import { AppStore } from "../../src/store.js";
 
 describe("knowledge authentication HTTP routes", () => {
@@ -19,6 +20,7 @@ describe("knowledge authentication HTTP routes", () => {
   let store: AppStore;
   let kba: KbaService;
   let app: ReturnType<typeof Fastify>;
+  let attempts: KbaAttemptGuard;
   let user: AuthUser;
   const secret = () => "route-test-secret";
   const questions = [
@@ -42,6 +44,7 @@ describe("knowledge authentication HTTP routes", () => {
       accessToken: "", refreshToken: "", tokenExpiresAt: 0, isAdmin: admin, disabled: false, lastLoginAt: "",
     };
     kba = new KbaService(store, secret);
+    attempts = new KbaAttemptGuard();
     if (enabled) kba.save({ enabled: true, questions }, "admin");
     app = Fastify();
     app.addHook("onRequest", async (request) => setCurrentUser(request, user));
@@ -68,6 +71,7 @@ describe("knowledge authentication HTTP routes", () => {
       kba,
       secureCookie: () => false,
       secret,
+      attempts,
     }));
     app.register(async (scope) => registerAdminRoutes(scope, ctx));
     app.get("/api/ops/ping", async (_request, reply) => reply.send({ ok: true }));
@@ -124,6 +128,30 @@ describe("knowledge authentication HTTP routes", () => {
     expect(cookie).toContain("corvex_kba=");
     expect(cookie).toContain("HttpOnly");
     expect(cookie).toContain("Max-Age=2592000");
+  });
+
+  it("locks repeated wrong answers with 429 and a retry-after header", async () => {
+    await setup(true);
+    const wrong = {
+      method: "POST" as const,
+      url: "/api/auth/kba/verify",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ answers: ["x", "y", "z"] }),
+    };
+    for (let i = 0; i < 5; i += 1) {
+      const response = await app.inject(wrong);
+      expect(response.statusCode).toBe(403);
+    }
+    const locked = await app.inject(wrong);
+    expect(locked.statusCode).toBe(429);
+    expect(Number(locked.headers["retry-after"])).toBeGreaterThan(0);
+    expect(locked.json().retryAfterSeconds).toBeGreaterThan(0);
+    // 即使答案正确，冷却期内也拒绝。
+    const correct = await app.inject({
+      ...wrong,
+      payload: JSON.stringify({ answers: ["shanghai", "move fast", "mimi"] }),
+    });
+    expect(correct.statusCode).toBe(429);
   });
 
   it("does not gate anything when knowledge authentication is off", async () => {
