@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Button, Input, Typography } from "antd";
+import { Button, Input, Space, Typography } from "antd";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import { ErrorBanner } from "../components/common.js";
 import "./KbaGate.css";
 
 interface Question {
+  id: string;
   question: string;
   hint: string;
 }
@@ -13,11 +14,14 @@ interface Question {
 interface Props {
   copy: Copy;
   questions: Question[];
+  challenge: string;
   onVerified: () => void;
+  /** 换一组随机题（重新抽题并更新 challenge）。 */
+  onRefreshQuestions: () => Promise<void>;
 }
 
 /** 站点级知识问答门禁：在 GitLab OAuth 之前要求访客回答管理员设置的 3 个问题。 */
-export function KbaGate({ copy, questions, onVerified }: Props) {
+export function KbaGate({ copy, questions, challenge, onVerified, onRefreshQuestions }: Props) {
   const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,7 +43,7 @@ export function KbaGate({ copy, questions, onVerified }: Props) {
       const response = await fetch("/api/auth/kba/verify", {
         method: "POST",
         headers: { accept: "application/json", "content-type": "application/json" },
-        body: JSON.stringify({ answers }),
+        body: JSON.stringify({ answers, challenge }),
         cache: "no-store",
         signal: AbortSignal.timeout(20_000),
       });
@@ -97,17 +101,16 @@ export function KbaGate({ copy, questions, onVerified }: Props) {
             </div>
           ))}
         </div>
-        <Button
-          type="primary"
-          block
-          loading={busy}
-          disabled={retryAfter > 0}
-          onClick={() => void submit()}
-        >
-          {retryAfter > 0
-            ? copy.kbaLocked.replace("{seconds}", String(retryAfter))
-            : busy ? copy.kbaSubmitting : copy.kbaSubmit}
-        </Button>
+        <Space style={{ width: "100%" }}>
+          <Button type="primary" block loading={busy} disabled={retryAfter > 0} onClick={() => void submit()}>
+            {retryAfter > 0
+              ? copy.kbaLocked.replace("{seconds}", String(retryAfter))
+              : busy ? copy.kbaSubmitting : copy.kbaSubmit}
+          </Button>
+          <Button block onClick={() => void onRefreshQuestions()} disabled={busy}>
+            {copy.kbaRefreshQuestions}
+          </Button>
+        </Space>
       </div>
     </div>
   );

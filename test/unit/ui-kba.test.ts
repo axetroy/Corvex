@@ -13,7 +13,8 @@ describe("knowledge authentication UI", () => {
   it("shows each question with a hint and submits answers before OAuth", () => {
     expect(gate).toContain("kbaHintLabel");
     expect(gate).toContain("item.hint");
-    expect(gate).toContain('"/api/auth/kba/verify"');
+    expect(gate).toContain("challenge");
+    expect(gate).toContain("kbaRefreshQuestions");
     expect(gate).toContain("retryAfterSeconds");
     expect(gate).toContain("copy.kbaLocked");
     expect(app).toContain("authStatus?.kbaRequired");
@@ -24,6 +25,8 @@ describe("knowledge authentication UI", () => {
     expect(admin).toContain('"/api/ops/admin/kba"');
     expect(admin).toContain("kbaAdminHintPlaceholder");
     expect(admin).toContain("kbaAdminAnswerPlaceholder");
+    expect(admin).toContain("kbaAdminAdd");
+    expect(admin).toContain("kbaAdminRemove");
     expect(admin).toContain("<Input.Password");
   });
 

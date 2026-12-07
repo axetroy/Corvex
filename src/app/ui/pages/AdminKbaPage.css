@@ -14,3 +14,9 @@
   border-radius: 8px;
   background: var(--bg-panel);
 }
+
+.kba-admin-question-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}

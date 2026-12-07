@@ -111,6 +111,7 @@ interface AuthStatus {
 }
 
 interface KbaQuestionView {
+  id: string;
   question: string;
   hint: string;
 }
@@ -124,6 +125,7 @@ export function App() {
   // 路由守卫：受保护页面在确认登录状态前不渲染，避免闪一下工作台再跳登录。
   const [authStatus, setAuthStatus] = useState<AuthStatus>();
   const [kbaQuestions, setKbaQuestions] = useState<KbaQuestionView[]>([]);
+  const [kbaChallenge, setKbaChallenge] = useState("");
   const [navigationCollapsed, setNavigationCollapsed] = useState<boolean>(() => readNavigationCollapsed());
   const [themeMode, setThemeMode] = useState<ThemeMode>(readThemeMode);
   const [stickyQuestion, setStickyQuestion] = useState(true);
@@ -152,15 +154,27 @@ export function App() {
     return () => { active = false; };
   }, []);
 
-  // 门禁启用时读取题目与提示；答案由服务端持有，前端拿不到。
+  // 门禁启用时由服务端随机抽题；前端只拿到抽中的题与签名凭证，看不到完整题库。
+  const loadKbaQuestions = useCallback(async (): Promise<void> => {
+    const result = await fetchJson<{ questions: KbaQuestionView[]; challenge: string }>(
+      "/api/auth/kba/questions", copy,
+    );
+    setKbaQuestions(result.questions ?? []);
+    setKbaChallenge(result.challenge ?? "");
+  }, [copy]);
   useEffect(() => {
     if (!authStatus?.kbaRequired) {
       setKbaQuestions([]);
+      setKbaChallenge("");
       return;
     }
     let active = true;
-    fetchJson<{ questions: KbaQuestionView[] }>("/api/auth/kba/questions", copy)
-      .then((result) => { if (active) setKbaQuestions(result.questions ?? []); })
+    fetchJson<{ questions: KbaQuestionView[]; challenge: string }>("/api/auth/kba/questions", copy)
+      .then((result) => {
+        if (!active) return;
+        setKbaQuestions(result.questions ?? []);
+        setKbaChallenge(result.challenge ?? "");
+      })
       .catch(() => { if (active) setKbaQuestions([]); });
     return () => { active = false; };
   }, [authStatus?.kbaRequired, copy]);
@@ -363,6 +377,8 @@ export function App() {
           <KbaGate
             copy={copy}
             questions={kbaQuestions}
+            challenge={kbaChallenge}
+            onRefreshQuestions={loadKbaQuestions}
             onVerified={() => {
               setAuthStatus((current) => current ? { ...current, kbaRequired: false } : current);
               setRefreshToken((value) => value + 1);

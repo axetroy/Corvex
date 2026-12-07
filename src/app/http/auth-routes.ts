@@ -11,7 +11,7 @@ import {
   sessionCookieName,
   sessionMaxAgeSeconds,
 } from "./auth.js";
-import { clearKbaCookie, createKbaToken, isKbaVerified, setKbaCookie } from "./kba.js";
+import { clearKbaCookie, createKbaChallenge, createKbaToken, isKbaVerified, setKbaCookie, verifyKbaChallenge } from "./kba.js";
 import { readJsonObject, sendJson, sendText } from "./respond.js";
 
 interface AuthRoutesContext {
@@ -104,13 +104,17 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
     });
   });
 
-  /** 公开读取题目与提示，供未通过验证的页面展示；不含答案。 */
+  /** 公开抽题：服务端随机抽 3 道，只返回抽中的题与签名凭证；前端拿不到完整题库。 */
   app.get("/api/auth/kba/questions", async (_request, reply) => {
     if (!ctx.kba.required()) {
       sendJson(reply, 404, { error: "knowledge verification is not enabled" });
       return;
     }
-    sendJson(reply, 200, { questions: ctx.kba.read().questions });
+    const picked = ctx.kba.sample();
+    sendJson(reply, 200, {
+      questions: picked,
+      challenge: createKbaChallenge(ctx.secret(), ctx.kba.version(), picked.map((item) => item.id)),
+    });
   });
 
   /** 提交 3 个答案；通过则写独立签名 Cookie，错误不透露是哪一题。 */
@@ -128,6 +132,15 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
       sendJson(reply, 400, { error: "exactly 3 answers are required" });
       return;
     }
+    const ids = verifyKbaChallenge(
+      typeof body.challenge === "string" ? body.challenge : "",
+      ctx.secret(),
+      ctx.kba.version(),
+    );
+    if (!ids) {
+      sendJson(reply, 400, { error: "invalid or expired question challenge" });
+      return;
+    }
     const key = kbaClientKey(request);
     const throttle = attempts.check(key);
     if (!throttle.allowed) {
@@ -138,7 +151,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
       });
       return;
     }
-    if (!ctx.kba.verify(answers as string[])) {
+    if (!ctx.kba.verify(ids, answers as string[])) {
       attempts.recordFailure(key);
       sendJson(reply, 403, {
         error: "answers did not match",

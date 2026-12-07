@@ -78,6 +78,17 @@ describe("knowledge authentication HTTP routes", () => {
     await app.ready();
   }
 
+  async function getChallenge() {
+    const response = await app.inject({ method: "GET", url: "/api/auth/kba/questions" });
+    const body = response.json() as { challenge: string; questions: Array<{ question: string; id: string }> };
+    const answersByQuestion = new Map(questions.map((item) => [item.question, item.answer]));
+    return {
+      challenge: body.challenge,
+      questions: body.questions,
+      answers: body.questions.map((item) => answersByQuestion.get(item.question) ?? ""),
+    };
+  }
+
   it("gates ops APIs and reports kbaRequired in auth status", async () => {
     await setup(true);
     const blocked = await app.inject({ method: "GET", url: "/api/ops/ping" });
@@ -89,7 +100,10 @@ describe("knowledge authentication HTTP routes", () => {
     expect(status.json().kbaRequired).toBe(true);
     const q = await app.inject({ method: "GET", url: "/api/auth/kba/questions" });
     expect(q.statusCode).toBe(200);
-    expect(q.json().questions[0]).toEqual({ question: "城市？", hint: "沿海" });
+    const drawn = q.json() as { challenge: string; questions: Array<{ id: string; question: string; hint: string }> };
+    expect(drawn.questions).toHaveLength(3);
+    expect(drawn.questions[0]).toEqual(expect.objectContaining({ question: expect.any(String), hint: expect.any(String), id: expect.any(String) }));
+    expect(drawn.challenge).toEqual(expect.any(String));
     expect(JSON.stringify(q.json())).not.toContain("Shanghai");
   });
 
@@ -106,21 +120,33 @@ describe("knowledge authentication HTTP routes", () => {
 
   it("rejects wrong answers with 403 and keeps the gate closed", async () => {
     await setup(true);
+    const { challenge } = await getChallenge();
     const wrong = await app.inject({
       method: "POST", url: "/api/auth/kba/verify",
       headers: { "content-type": "application/json" },
-      payload: JSON.stringify({ answers: ["beijing", "move fast", "mimi"] }),
+      payload: JSON.stringify({ answers: ["beijing", "move fast", "mimi"], challenge }),
     });
     expect(wrong.statusCode).toBe(403);
     expect(wrong.headers["set-cookie"]).toBeUndefined();
   });
 
+  it("rejects a forged or expired question challenge", async () => {
+    await setup(true);
+    const response = await app.inject({
+      method: "POST", url: "/api/auth/kba/verify",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ answers: ["a", "b", "c"], challenge: "forged.token" }),
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
   it("accepts normalized answers and writes the verification cookie", async () => {
     await setup(true);
+    const { challenge, answers } = await getChallenge();
     const ok = await app.inject({
       method: "POST", url: "/api/auth/kba/verify",
       headers: { "content-type": "application/json" },
-      payload: JSON.stringify({ answers: ["  SHANGHAI ", "Move   Fast", "MIMI"] }),
+      payload: JSON.stringify({ answers: answers.map((answer) => `  ${answer.toUpperCase()} `), challenge }),
     });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual({ verified: true });
@@ -132,11 +158,12 @@ describe("knowledge authentication HTTP routes", () => {
 
   it("locks repeated wrong answers with 429 and a retry-after header", async () => {
     await setup(true);
+    const { challenge } = await getChallenge();
     const wrong = {
       method: "POST" as const,
       url: "/api/auth/kba/verify",
       headers: { "content-type": "application/json" },
-      payload: JSON.stringify({ answers: ["x", "y", "z"] }),
+      payload: JSON.stringify({ answers: ["x", "y", "z"], challenge }),
     };
     for (let i = 0; i < 5; i += 1) {
       const response = await app.inject(wrong);
@@ -146,10 +173,9 @@ describe("knowledge authentication HTTP routes", () => {
     expect(locked.statusCode).toBe(429);
     expect(Number(locked.headers["retry-after"])).toBeGreaterThan(0);
     expect(locked.json().retryAfterSeconds).toBeGreaterThan(0);
-    // 即使答案正确，冷却期内也拒绝。
     const correct = await app.inject({
       ...wrong,
-      payload: JSON.stringify({ answers: ["shanghai", "move fast", "mimi"] }),
+      payload: JSON.stringify({ answers: ["shanghai", "move fast", "mimi"], challenge }),
     });
     expect(correct.statusCode).toBe(429);
   });
