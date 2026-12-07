@@ -14,27 +14,46 @@ describe("knowledge authentication brute-force guard", () => {
     const blocked = guard.check("1.2.3.4");
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
+    expect(guard.level("1.2.3.4")).toBe(1);
 
-    // 其它来源仍可用（除非触发全局上限）。
-    expect(guard.check("5.6.7.8").allowed).toBe(true);
-
-    now += kbaAttemptDefaults.blockMs + 1;
+    now += kbaAttemptDefaults.baseBlockMs + 1;
     expect(guard.check("1.2.3.4").allowed).toBe(true);
     expect(guard.remaining("1.2.3.4")).toBe(5);
   });
 
-  it("applies a global cooldown even when sources rotate", () => {
+  it("uses exponential backoff for a repeatedly blocked source", () => {
+    let now = 3_000_000;
+    const guard = new KbaAttemptGuard(undefined, () => now);
+    const lock = () => {
+      for (let i = 0; i < 5; i += 1) guard.recordFailure("8.8.8.8");
+    };
+    lock();
+    expect(guard.level("8.8.8.8")).toBe(1);
+    const firstBlock = guard.check("8.8.8.8").retryAfterSeconds!;
+
+    now += kbaAttemptDefaults.baseBlockMs + 1;
+    expect(guard.check("8.8.8.8").allowed).toBe(true);
+    lock();
+    expect(guard.level("8.8.8.8")).toBe(2);
+    const secondBlock = guard.check("8.8.8.8").retryAfterSeconds!;
+    expect(secondBlock).toBeGreaterThan(firstBlock);
+    expect(secondBlock).toBeLessThanOrEqual(kbaAttemptDefaults.maxBlockMs / 1000);
+  });
+
+  it("tightens budgets during high-rate mode without blocking innocent sources", () => {
     let now = 2_000_000;
     const guard = new KbaAttemptGuard(undefined, () => now);
     for (let i = 0; i < kbaAttemptDefaults.globalMaxAttempts; i += 1) {
       guard.recordFailure(`10.0.0.${i}`);
     }
-    const blocked = guard.check("192.168.1.50");
-    expect(blocked.allowed).toBe(false);
-    expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
-
-    now += kbaAttemptDefaults.globalBlockMs + 1;
+    expect(guard.highRateActive()).toBe(true);
+    // 不再一刀切拒绝：新来源仍可提交，只是失败额度收紧到 2。
     expect(guard.check("192.168.1.50").allowed).toBe(true);
+    expect(guard.remaining("192.168.1.50")).toBe(2);
+
+    now += kbaAttemptDefaults.highRateDurationMs + 1;
+    expect(guard.highRateActive()).toBe(false);
+    expect(guard.remaining("192.168.1.50")).toBe(5);
   });
 
   it("clears only the successful source", () => {
@@ -44,5 +63,15 @@ describe("knowledge authentication brute-force guard", () => {
     guard.recordSuccess("a");
     expect(guard.remaining("a")).toBe(5);
     expect(guard.remaining("b")).toBe(4);
+  });
+
+  it("decays the backoff level after long inactivity", () => {
+    let now = 4_000_000;
+    const guard = new KbaAttemptGuard(undefined, () => now);
+    for (let i = 0; i < 5; i += 1) guard.recordFailure("x");
+    expect(guard.level("x")).toBe(1);
+    now += kbaAttemptDefaults.baseBlockMs + kbaAttemptDefaults.windowMs + 1;
+    expect(guard.check("x").allowed).toBe(true);
+    expect(guard.level("x")).toBe(0);
   });
 });
