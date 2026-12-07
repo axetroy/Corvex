@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { useVisibilityGatedInterval } from "../lib/useVisibilityGatedInterval.js";
 import { Input, Modal, Typography } from "antd";
 import { FiGitBranch, FiRotateCcw } from "react-icons/fi";
@@ -21,10 +21,18 @@ interface Checkpoint {
   paths: string[];
 }
 
-/** 两轮之间的检查点操作：平时隐藏，鼠标移到这一行才浮出。 */
-export function ConversationCheckpointMarker({
+interface BodyProps extends Omit<Props, "onChanged"> {
+  onChanged: () => void;
+}
+
+/**
+ * 检查点气泡内部：拉取该轮检查点并挂 15s 自持轮询。
+ * 只有存在检查点数据才渲染；外层 memo 壳按「是否出现过检查点」决定
+ * 挂载它，这样没有检查点的历史轮次（绝大多数）完全不付轮询代价。
+ */
+function CheckpointBody({
   conversationId, turnId, copy, onConversationChange, onChanged,
-}: Props) {
+}: BodyProps) {
   const [checkpoint, setCheckpoint] = useState<Checkpoint | undefined>();
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [forkOpen, setForkOpen] = useState(false);
@@ -65,7 +73,7 @@ export function ConversationCheckpointMarker({
         { confirm: true }, copy, "POST",
       );
       setRestoreOpen(false);
-      onChanged?.();
+      onChanged();
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -84,7 +92,7 @@ export function ConversationCheckpointMarker({
       );
       setForkOpen(false);
       setForkMessage("");
-      onChanged?.();
+      onChanged();
       onConversationChange?.(created.conversationId);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -153,3 +161,29 @@ export function ConversationCheckpointMarker({
     </div>
   );
 }
+
+/**
+ * 两轮之间的检查点操作：平时隐藏，鼠标移到这一行才浮出。
+ * memo 壳让 15s tick / 60ms 流式刷新都不重建内部子树；
+ * 只有「是否出现过检查点」翻转时才切换内部挂载。
+ */
+export const ConversationCheckpointMarker = memo(function ConversationCheckpointMarker({
+  conversationId, turnId, copy, onConversationChange, onChanged,
+}: Props) {
+  // 仅「是否出现过检查点」作为跨渲染状态：memo 壳的 props 引用稳定时跳过重渲染；
+  // 一旦出现过检查点就永久挂载 CheckpointBody，避免 15s tick 造成内部子树卸载重挂。
+  const [hasCheckpoint, setHasCheckpoint] = useState(false);
+  const handleOnChanged = useCallback(() => {
+    setHasCheckpoint(true);
+    onChanged?.();
+  }, [onChanged]);
+  return hasCheckpoint ? (
+    <CheckpointBody
+      conversationId={conversationId}
+      turnId={turnId}
+      copy={copy}
+      onConversationChange={onConversationChange}
+      onChanged={handleOnChanged}
+    />
+  ) : null;
+});

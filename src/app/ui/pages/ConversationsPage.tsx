@@ -330,6 +330,7 @@ const MessageContent = memo(function MessageContent({
   execs,
   conversationId,
   cards,
+  cardKeys,
   locale,
   onPreviewAttachment,
 }: {
@@ -339,6 +340,8 @@ const MessageContent = memo(function MessageContent({
   conversationId?: string;
   /** 计划任务工具的结构化结果；在过程块之外始终可见，可点击跳转管理页。 */
   cards?: readonly ScheduledTaskCard[];
+  /** 历史计划任务卡片的稳定身份；同一条消息在详情未变时引用不变。 */
+  cardKeys?: readonly string[];
   /** 点击消息里的附件时打开预览。 */
   onPreviewAttachment?: (item: { id: string; filename: string; mime: string; draft?: boolean }) => void;
   streaming?: boolean;
@@ -439,7 +442,12 @@ const MessageContent = memo(function MessageContent({
         ) : undefined}
       />
       {cards?.map((card, index) => (
-        <ScheduledTaskCardView key={`${message.id}-card-${index}`} card={card} copy={copy} locale={locale} />
+        <ScheduledTaskCardView
+          key={cardKeys?.[index] ?? `${message.id}-card-${index}`}
+          card={card}
+          copy={copy}
+          locale={locale}
+        />
       ))}
       {/* 放在过程块之后，长过程滚动时仍贴近屏幕底部；每次模型调用都会重新出现。 */}
       {streaming && waitingSince !== null && waitingSince !== undefined ? (
@@ -540,6 +548,7 @@ function buildMessageBubble({
   timeline,
   execs,
   cards,
+  cardKeys,
   streaming,
   sticky,
   lastMessage,
@@ -562,6 +571,7 @@ function buildMessageBubble({
   timeline: readonly ConversationTimelineSegment[];
   execs: Map<string, ExecDisplay> | undefined;
   cards: readonly ScheduledTaskCard[];
+  cardKeys?: readonly string[];
   streaming: boolean;
   sticky: boolean;
   lastMessage: boolean;
@@ -610,6 +620,7 @@ function buildMessageBubble({
       copy={copy}
       locale={locale}
       cards={cards}
+      cardKeys={cardKeys}
       onPreviewAttachment={onPreviewAttachment}
       streaming={streaming}
       timeline={timeline}
@@ -1871,8 +1882,9 @@ export function ConversationsPage({
   }
 
   /** 实时事件与刷新后的过程快照可能同时存在，按内容去重。 */
-  function scheduledCardsFor(message: ConversationMessage): ScheduledTaskCard[] {
+  function scheduledCardsFor(message: ConversationMessage): { cards: ScheduledTaskCard[]; cardKeys: string[] } {
     const cards: ScheduledTaskCard[] = [];
+    const cardKeys: string[] = [];
     const seenCards = new Set<string>();
     const rawCards = [
       ...(message.turnId ? scheduleCardsByTurnRef.current[message.turnId] ?? [] : []),
@@ -1883,8 +1895,9 @@ export function ConversationsPage({
       if (seenCards.has(key)) continue;
       seenCards.add(key);
       cards.push(card);
+      cardKeys.push(key);
     }
-    return cards;
+    return { cards, cardKeys };
   }
 
   /**
@@ -1903,7 +1916,7 @@ export function ConversationsPage({
     );
     // 已结束轮次从落库输出回放 exec；运行中轮次走流式分支。
     const execs = replayExecsFromProcess(message.process);
-    const cards = scheduledCardsFor(message);
+    const { cards, cardKeys } = scheduledCardsFor(message);
     return buildMessageBubble({
       message,
       previousTurnId,
@@ -1911,6 +1924,7 @@ export function ConversationsPage({
       timeline,
       execs,
       cards,
+      cardKeys,
       streaming: false,
       sticky: stickyQuestion && message.role === "user" && message.id === activeTurnNavId,
       lastMessage: message.id === baseTranscript[baseTranscript.length - 1]?.id,
@@ -1947,7 +1961,7 @@ export function ConversationsPage({
     );
     // 运行中展示实时 exec 流；已结束则从落库输出回放，刷新后终端仍在。
     const execs = message.turnId ? execsByTurn[message.turnId] : undefined;
-    const cards = scheduledCardsFor(message);
+    const { cards, cardKeys } = scheduledCardsFor(message);
     return buildMessageBubble({
       message: streamed,
       previousTurnId: baseTranscript[visibleFrom + index - 1]?.turnId ?? undefined,
@@ -1955,6 +1969,7 @@ export function ConversationsPage({
       timeline,
       execs,
       cards,
+      cardKeys,
       streaming: true,
       sticky: false,
       lastMessage: true,

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Button, Tag } from "antd";
 import type { Copy, Locale } from "../lib/i18n.js";
 import type { ScheduledTaskCard } from "../lib/types.js";
@@ -5,8 +6,9 @@ import { formatDate } from "../lib/format.js";
 import { formatSchedule, scheduleStatusLabel } from "../lib/scheduleDisplay.js";
 import "./ScheduledTaskCardView.css";
 
-/** 计划任务工具结果在对话里的自定义渲染：服务端数据驱动，带跳转按钮。 */
-export function ScheduledTaskCardView({
+/** 计划任务工具结果在对话里的自定义渲染：服务端数据驱动，带跳转按钮。
+ * memo 化：60ms 流式 flush 与 15s tick 不会重建未变化的卡片子树。 */
+export const ScheduledTaskCardView = memo(function ScheduledTaskCardView({
   card,
   copy,
   locale,
@@ -64,4 +66,4 @@ export function ScheduledTaskCardView({
       )}
     </div>
   );
-}
+});

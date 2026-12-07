@@ -50,4 +50,16 @@ describe("conversation checkpoint marker", () => {
     expect(css).toContain("var(--primary)");
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
+
+  it("memoizes the marker and mounts its polling body only after a checkpoint appears", () => {
+    // 多轮长会话：memo 壳 + 仅出现过检查点才挂内部轮询体，避免每个历史轮次都挂
+    // 15s 定时器与 checkpoint API 调用；绝大多数轮次没有检查点。
+    const marker = source("components/ConversationCheckpointMarker.tsx");
+    expect(marker).toContain("export const ConversationCheckpointMarker = memo(");
+    expect(marker).toContain("function CheckpointBody(");
+    expect(marker).toContain("const [hasCheckpoint, setHasCheckpoint] = useState(false);");
+    expect(marker).toContain("hasCheckpoint ? (");
+    expect(marker).toContain("<CheckpointBody");
+    expect(marker).toContain("onChanged={handleOnChanged}");
+  });
 });

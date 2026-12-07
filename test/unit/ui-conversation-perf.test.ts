@@ -169,4 +169,24 @@ describe("conversation render performance", () => {
     // 测量循环里用缓存 Map.get，而不是 querySelector。
     expect(page).toContain("nodes.get(item.id)");
   });
+
+  it("lifts tool-kind icon name sets to module scope so rendering does not allocate per frame", () => {
+    // 长会话多轮渲染：ToolKindIcon 每次渲染都会 new Set；工具多时 60ms 流式 flush
+    // 会反复构造集合。抽到模块层一次构造，复用引用。
+    const timeline = source("src/app/ui/components/ConversationTimeline.tsx");
+    expect(timeline).toContain("const toolIconSearch = new Set(");
+    expect(timeline).toContain("const toolIconRead = new Set(");
+    expect(timeline).not.toContain("const searchTools = new Set(");
+    expect(timeline).not.toContain("const readTools = new Set(");
+  });
+
+  it("uses content-stable keys for scheduled task cards so streaming flushes do not remount them", () => {
+    // 计划任务卡片在每次 60ms 流式 flush 时都会重建 cards 数组；用 JSON.stringify
+    // 作为 key（而非索引），相同卡片不会因列表抖动而卸载重挂。
+    expect(page).toContain("const cardKeys: string[] = []");
+    expect(page).toContain("key={cardKeys?.[index] ?? `${message.id}-card-${index}`}");
+    // 卡片自身也 memo 化：内容不变时跳过重渲染，避免流式 flush 让整张卡片子树重建。
+    const cardView = source("src/app/ui/components/ScheduledTaskCardView.tsx");
+    expect(cardView).toContain("export const ScheduledTaskCardView = memo(");
+  });
 });

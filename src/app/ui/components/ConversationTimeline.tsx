@@ -91,18 +91,20 @@ const ToolCallName = memo(function ToolCallName({ text }: { text: string }) {
   return <MiddleEllipsis text={text} className="conversation-tool-call-name" />;
 });
 
-/** 工具种类图标：读/搜/执行/改动分别用不同图形，一眼能看出这一步在做什么。 */
+/** 工具种类图标：读/搜/执行/改动分别用不同图形，一眼能看出这一步在做什么。
+ * 图标判定用的两个工具名集合抽到模块层，避免每次渲染（含 60ms 流式 flush）重新分配。 */
+const toolIconSearch = new Set(["search_text", "git_grep", "web_search", "find_allowed_files", "glob"]);
+const toolIconRead = new Set([
+  "read_file", "read_dir", "tree", "stat", "web_fetch", "list_turns", "get_turn",
+  "git_status", "git_log", "git_show", "git_diff", "git_branches",
+]);
+
 function ToolKindIcon({ name }: { name: string }) {
   if (name === "run_command") {
     return <span className="conversation-tool-kind-icon is-command" aria-hidden="true">›_</span>;
   }
-  const searchTools = new Set(["search_text", "git_grep", "web_search", "find_allowed_files", "glob"]);
-  const readTools = new Set([
-    "read_file", "read_dir", "tree", "stat", "web_fetch", "list_turns", "get_turn",
-    "git_status", "git_log", "git_show", "git_diff", "git_branches",
-  ]);
-  const icon = searchTools.has(name) ? <SearchIcon />
-    : readTools.has(name) || name.startsWith("git_") ? <BookIcon />
+  const icon = toolIconSearch.has(name) ? <SearchIcon />
+    : toolIconRead.has(name) || name.startsWith("git_") ? <BookIcon />
       : <WrenchIcon />;
   return <span className="conversation-tool-kind-icon" aria-hidden="true">{icon}</span>;
 }
