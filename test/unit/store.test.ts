@@ -1397,6 +1397,56 @@ describe("fork conversation state", () => {
     local.close();
   });
 
+  it("stops validating completed goals and resets continuation for a new goal", async () => {
+    const local = await AppStore.open(":memory:");
+    const created = local.createConversation({
+      projectId: 7,
+      projectName: "group/project",
+      targetBranch: "main",
+      headSha: "a".repeat(40),
+      actorId: 0,
+      request: "First turn",
+    });
+    local.saveConversationGoal(created.conversationId, ["first task is complete"]);
+    local.updateContinuationState(created.conversationId, {
+      status: "active",
+      reason: "validation_failed",
+      rounds: 1,
+      tokens: 250,
+    });
+    local.saveConversationGoal(created.conversationId, ["first task is complete"]);
+    expect(local.getContinuationState(created.conversationId)).toMatchObject({
+      status: "active",
+      rounds: 1,
+      tokens: 250,
+      reason: "validation_failed",
+    });
+    local.updateContinuationState(created.conversationId, {
+      status: "completed",
+      reason: "goal_met",
+      rounds: 2,
+      tokens: 500,
+    });
+
+    expect(local.getConversationGoal(created.conversationId)).toEqual([]);
+    expect(local.getContinuationState(created.conversationId)).toMatchObject({
+      criteria: ["first task is complete"],
+      status: "completed",
+      reason: "goal_met",
+    });
+
+    local.saveConversationGoal(created.conversationId, ["second task is complete"]);
+    expect(local.getConversationGoal(created.conversationId)).toEqual(["second task is complete"]);
+    expect(local.getContinuationState(created.conversationId)).toMatchObject({
+      criteria: ["second task is complete"],
+      status: "active",
+      rounds: 0,
+      tokens: 0,
+      reason: "",
+    });
+    local.close();
+  });
+
   it("queues and clears push state compensations", async () => {
     const local = await AppStore.open(":memory:");
     local.savePushCompensation({

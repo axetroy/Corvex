@@ -3417,9 +3417,9 @@ export class AppStore {
   /** 读取会话的验收条件（可测试的完成标准）。 */
   getConversationGoal(conversationId: string): string[] {
     const row = this.db.prepare(
-      "SELECT criteria FROM conversation_goals WHERE conversation_id=?",
-    ).get(conversationId) as { criteria: string } | undefined;
-    if (!row) return [];
+      "SELECT criteria,continuation_status FROM conversation_goals WHERE conversation_id=?",
+    ).get(conversationId) as { criteria: string; continuation_status: string } | undefined;
+    if (!row || row.continuation_status === "completed") return [];
     try {
       const parsed: unknown = JSON.parse(row.criteria);
       if (!Array.isArray(parsed)) return [];
@@ -3496,7 +3496,25 @@ export class AppStore {
     }
     this.db.prepare(
       `INSERT INTO conversation_goals (conversation_id,criteria,updated_at) VALUES (?,?,?)
-       ON CONFLICT(conversation_id) DO UPDATE SET criteria=excluded.criteria, updated_at=excluded.updated_at`,
+       ON CONFLICT(conversation_id) DO UPDATE SET
+         continuation_rounds=CASE
+           WHEN conversation_goals.criteria!=excluded.criteria OR conversation_goals.continuation_status='completed' THEN 0
+           ELSE conversation_goals.continuation_rounds
+         END,
+         continuation_tokens=CASE
+           WHEN conversation_goals.criteria!=excluded.criteria OR conversation_goals.continuation_status='completed' THEN 0
+           ELSE conversation_goals.continuation_tokens
+         END,
+         continuation_status=CASE
+           WHEN conversation_goals.criteria!=excluded.criteria OR conversation_goals.continuation_status='completed' THEN 'active'
+           ELSE conversation_goals.continuation_status
+         END,
+         continuation_reason=CASE
+           WHEN conversation_goals.criteria!=excluded.criteria OR conversation_goals.continuation_status='completed' THEN ''
+           ELSE conversation_goals.continuation_reason
+         END,
+         criteria=excluded.criteria,
+         updated_at=excluded.updated_at`,
     ).run(conversationId, JSON.stringify(clean), new Date().toISOString());
   }
 
