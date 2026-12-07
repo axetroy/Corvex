@@ -15,6 +15,10 @@ export const sessionMaxAgeSeconds = 7 * 24 * 60 * 60;
 export interface OperationsAuthContext {
   hooks: CorvexHooks;
   oauthConfigured: () => boolean;
+  /** 是否已启用知识问答且当前请求尚未通过；通过前拒绝全部运维接口。 */
+  kbaRequired: (request: FastifyRequest) => boolean;
+  /** 知识问答提交路径；自身不受门禁拦截，但仍需同源校验。 */
+  kbaVerifyPath: string;
 }
 
 /** 需要登录的路径前缀；健康检查与 OAuth 回调保持公开。 */
@@ -67,9 +71,20 @@ export function readCookie(header: string | undefined, name: string): string {
 export function attachOperationsAuth(app: FastifyInstance, ctx: OperationsAuthContext): void {
   app.addHook("onRequest", async (request, reply) => {
     const pathname = requestPathname(request.raw.url);
+    // 知识问答提交是公开入口，但属于写操作，同样做同源校验。
+    if (stateChangingMethods.has(request.method) && pathname === ctx.kbaVerifyPath && !sameOriginRequest(request)) {
+      sendJson(reply, 403, { error: "cross-origin request rejected" });
+      return reply;
+    }
     // 写操作先做同源校验：跨站请求即使带了会话 Cookie 也拒绝。
     if (stateChangingMethods.has(request.method) && pathname.startsWith("/api/ops/") && !sameOriginRequest(request)) {
       sendJson(reply, 403, { error: "cross-origin request rejected" });
+      return reply;
+    }
+    // 知识问答在 OAuth 之前：未通过时运维接口一律拒绝，页面由前端守卫跳到问答页。
+    // /ops 的 HTML 本身不含数据，必须放行，否则前端无法加载问答页面。
+    if (pathname.startsWith("/api/ops/") && ctx.kbaRequired(request)) {
+      sendJson(reply, 403, { error: "knowledge verification required", kbaRequired: true });
       return reply;
     }
     const resolved = await callAsyncHook(ctx.hooks.authResolveUser, request);

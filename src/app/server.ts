@@ -20,6 +20,7 @@ import { GitLabClient } from "../gitlab/client.js";
 import { ConversationRunner } from "./conversation-runner.js";
 import { ScheduledTasksScheduler } from "./scheduled-tasks.js";
 import { attachOperationsAuth, readCookie, sessionCookieName } from "./http/auth.js";
+import { isKbaVerified } from "./http/kba.js";
 import {
   callAsyncHook,
   createCorvexHooks,
@@ -32,6 +33,7 @@ import { sendJson, sendText } from "./http/respond.js";
 import { registerRoutes } from "./http/routes.js";
 import { SettingsService } from "./settings-service.js";
 import { ExecutionConfigService } from "./execution-config-service.js";
+import { KbaService } from "./kba-service.js";
 
 /** 把 `host:port` 形式监听地址拆成 Fastify 需要的字段；支持 `[::1]:8080`。 */
 function parseListenAddress(address: string): { host: string; port: number } {
@@ -63,6 +65,8 @@ export class CorvexServer {
   private readonly searchHealth = new SearchHealth();
   private readonly settings: SettingsService;
   private readonly executionConfig: ExecutionConfigService;
+  /** 知识问答门禁；配置与通过凭证均不依赖 GitLab 会话。 */
+  private readonly kba: KbaService;
   private readonly cipher: TokenCipher;
   private readonly oauth: GitLabOAuthService;
   private readonly hooks: CorvexHooks;
@@ -258,6 +262,8 @@ export class CorvexServer {
     this.executionConfig = new ExecutionConfigService(
       config, store, structuredClone(config), (applied) => this.hooks.settingsApplied.call(applied),
     );
+    // 知识问答门禁复用服务端主密钥做答案哈希与凭证签名；管理员改动后旧凭证立即失效。
+    this.kba = new KbaService(store, () => store.getOrCreateSessionSecret());
     this.app = Fastify({
       // 原实现对 HEAD 不额外放行，交给路由兜底；保持同样的可见行为。
       exposeHeadRoutes: false,
@@ -280,7 +286,13 @@ export class CorvexServer {
       done(null, body);
     });
     this.app.server.headersTimeout = config.server.readTimeout;
-    attachOperationsAuth(this.app, { hooks: this.hooks, oauthConfigured: () => this.oauth.configured });
+    const secure = (config.gitlab.oauthRedirectUri ?? "").startsWith("https:");
+    attachOperationsAuth(this.app, {
+      hooks: this.hooks,
+      oauthConfigured: () => this.oauth.configured,
+      kbaRequired: (request) => this.kba.required() && !isKbaVerified(request, store.getOrCreateSessionSecret(), this.kba.version(), secure),
+      kbaVerifyPath: "/api/auth/kba/verify",
+    });
     this.app.setNotFoundHandler((_request, reply) => {
       sendText(reply, 404, "not found\n");
     });
@@ -337,6 +349,7 @@ export class CorvexServer {
       hooks: this.hooks,
       settings: this.settings,
       executionConfig: this.executionConfig,
+      kba: this.kba,
       gitlabForRequest: (request: FastifyRequest) => {
         const user = currentUser(request);
         // 受保护路由已经校验登录态；这里再兜一层，确保绝不产生无用户凭据的 GitLab 请求。
@@ -367,6 +380,7 @@ export class CorvexServer {
   async run(signal: AbortSignal): Promise<void> {
     this.settings.applyStored();
     this.executionConfig.applyStored();
+    this.kba.applyStored();
     // 技能只在启动时做一次种子刷新；必须在 listen 之前完成，保证第一个请求就能用。
     await this.skills.seedSystemSkills();
     await callAsyncHook(this.hooks.serverBeforeListen);

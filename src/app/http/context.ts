@@ -12,6 +12,7 @@ import type { ResponseLanguage } from "../../model.js";
 import type { ConversationRunner } from "../conversation-runner.js";
 import type { SettingsService } from "../settings-service.js";
 import type { ExecutionConfigService } from "../execution-config-service.js";
+import type { KbaService } from "../kba-service.js";
 
 /**
  * `/api/ops` 路由所需的运行时依赖。Server 只暴露路由真正需要的能力，
@@ -28,6 +29,8 @@ export interface OpsContext {
   readonly conversations: ConversationRunner;
   readonly settings: SettingsService;
   readonly executionConfig: ExecutionConfigService;
+  /** 知识问答门禁（管理员配置与答案校验）。 */
+  readonly kba: KbaService;
   /** GitLab OAuth 服务；用于当前用户信息与登录态。 */
   readonly oauth: GitLabOAuthService;
   readonly hooks: CorvexHooks;

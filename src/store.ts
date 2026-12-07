@@ -3639,6 +3639,29 @@ export class AppStore {
     this.db.prepare("DELETE FROM execution_config WHERE id=1").run();
   }
 
+  /** 读取管理员保存的知识问答门禁配置；无行返回 undefined（未启用）。 */
+  getKbaConfig(): { value: string; updatedAt: string; updatedBy: string } | undefined {
+    const row = this.db.prepare(
+      "SELECT value, updated_at, updated_by FROM kba_config WHERE id=1",
+    ).get() as { value: string; updated_at: string; updated_by: string } | undefined;
+    return row
+      ? { value: row.value, updatedAt: stringColumn(row, "updated_at"), updatedBy: stringColumn(row, "updated_by") }
+      : undefined;
+  }
+
+  /** 覆盖写入知识问答门禁配置（JSON 字符串，答案只存哈希）。 */
+  saveKbaConfig(value: string, updatedBy: string): void {
+    this.db.prepare(
+      `INSERT INTO kba_config (id,value,updated_at,updated_by) VALUES (1,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by`,
+    ).run(value, new Date().toISOString(), updatedBy);
+  }
+
+  /** 清除知识问答门禁配置，回退到未启用。 */
+  clearKbaConfig(): void {
+    this.db.prepare("DELETE FROM kba_config WHERE id=1").run();
+  }
+
   /** 记录一次命令执行审计：resource 带会话/轮次，result 带后端/退出码；命令前缀已脱敏限长。 */
   insertExecutionAudit(
     actorId: number,
@@ -3728,6 +3751,9 @@ export class AppStore {
       CREATE INDEX IF NOT EXISTS user_sessions_expiry_idx ON user_sessions(expires_at);
       -- 执行环境配置（管理员专属）：整段 JSON；无行时用配置文件初始值。
       CREATE TABLE IF NOT EXISTS execution_config (
+        id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS kba_config (
         id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL DEFAULT ''
       );
       CREATE TABLE IF NOT EXISTS conversations (

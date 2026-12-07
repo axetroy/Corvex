@@ -82,6 +82,27 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: OpsContext): void
         });
       });
 
+      // 知识问答门禁：管理员设置 3 题；答案只存哈希，接口不回显。
+      admin.get("/kba", async (_request, reply) => {
+        sendJson(reply, 200, ctx.kba.read());
+      });
+
+      admin.put("/kba", async (request, reply) => {
+        const body = readJsonObject(request, reply);
+        if (!body) return;
+        const actor = currentUser(request)?.username ?? "admin";
+        const result = ctx.kba.save(body, actor);
+        if (!result.ok) {
+          sendJson(reply, 400, { error: result.error });
+          return;
+        }
+        sendJson(reply, 200, result.config);
+      });
+
+      admin.delete("/kba", async (_request, reply) => {
+        sendJson(reply, 200, ctx.kba.reset());
+      });
+
       // Global skills are admin-only; disk storage and lock file come from the shared routes.
       registerSkillManagementRoutes(admin, {
         storeForRequest: () => ctx.skills,

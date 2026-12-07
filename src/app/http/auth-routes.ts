@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { currentUser } from "../auth/context.js";
+import type { KbaService } from "../kba-service.js";
 import { UserDisabledError, type GitLabOAuthService } from "../auth/service.js";
 import type { AppStore } from "../../store.js";
 import {
@@ -9,13 +10,17 @@ import {
   sessionCookieName,
   sessionMaxAgeSeconds,
 } from "./auth.js";
-import { sendJson, sendText } from "./respond.js";
+import { clearKbaCookie, createKbaToken, isKbaVerified, setKbaCookie } from "./kba.js";
+import { readJsonObject, sendJson, sendText } from "./respond.js";
 
 interface AuthRoutesContext {
   oauth: GitLabOAuthService;
   store: AppStore;
+  kba: KbaService;
   /** Cookie 是否必须带 Secure；由 OAuth 回调地址推断。 */
   secureCookie: () => boolean;
+  /** 服务端主密钥，用于知识问答凭证签名。 */
+  secret: () => string;
 }
 
 /** 注册 GitLab OAuth 登录、回调、登出与当前用户接口。 */
@@ -80,14 +85,51 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
     sendJson(reply, 200, { loggedOut: true });
   });
 
-  /** 前端路由守卫用的轻量状态检查：始终 200，让界面在渲染受保护页面前判断是否需要登录。 */
+  /** 前端路由守卫：附带知识问答门禁状态；始终 200。 */
   app.get("/api/auth/status", async (request, reply) => {
     const user = currentUser(request);
+    const secureCookie = ctx.secureCookie();
+    const kbaRequired = ctx.kba.required() && !isKbaVerified(
+      request, ctx.secret(), ctx.kba.version(), secureCookie,
+    );
     sendJson(reply, 200, {
       authenticated: Boolean(user),
       oauthConfigured: ctx.oauth.configured,
       setupRequired: !ctx.oauth.configured,
+      kbaRequired,
     });
+  });
+
+  /** 公开读取题目与提示，供未通过验证的页面展示；不含答案。 */
+  app.get("/api/auth/kba/questions", async (_request, reply) => {
+    if (!ctx.kba.required()) {
+      sendJson(reply, 404, { error: "knowledge verification is not enabled" });
+      return;
+    }
+    sendJson(reply, 200, { questions: ctx.kba.read().questions });
+  });
+
+  /** 提交 3 个答案；通过则写独立签名 Cookie，错误不透露是哪一题。 */
+  app.post("/api/auth/kba/verify", async (request, reply) => {
+    const secureCookie = ctx.secureCookie();
+    if (!ctx.kba.required()) {
+      clearKbaCookie(reply, secureCookie);
+      sendJson(reply, 404, { error: "knowledge verification is not enabled" });
+      return;
+    }
+    const body = readJsonObject(request, reply);
+    if (!body) return;
+    const answers = body.answers;
+    if (!Array.isArray(answers) || answers.length !== 3 || answers.some((item) => typeof item !== "string")) {
+      sendJson(reply, 400, { error: "exactly 3 answers are required" });
+      return;
+    }
+    if (!ctx.kba.verify(answers as string[])) {
+      sendJson(reply, 403, { error: "answers did not match" });
+      return;
+    }
+    setKbaCookie(reply, createKbaToken(ctx.secret(), ctx.kba.version()), secureCookie);
+    sendJson(reply, 200, { verified: true });
   });
 
   app.get("/api/auth/me", async (request, reply) => {

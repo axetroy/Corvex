@@ -13,6 +13,7 @@ import { ExecutionConfigPanel } from "./ExecutionConfigPanel.js";
 import { AdminDashboard } from "./AdminDashboard.js";
 import { AdminFeedbackPage } from "./AdminFeedbackPage.js";
 import { AdminActiveConversationsPage } from "./AdminActiveConversationsPage.js";
+import { AdminKbaPage } from "./AdminKbaPage.js";
 import { SubagentDefinitionsPage } from "./SubagentDefinitionsPage.js";
 import "./AdminConsole.css";
 
@@ -57,6 +58,7 @@ export function AdminConsole({
   const usersActive = route === "admin/users";
   const executionsActive = route === "admin/executions";
   const activeConversationsActive = route === "admin/active-conversations";
+  const kbaActive = route === "admin/kba";
   const feedbackActive = route === "admin/feedback";
   const subagentsActive = route === "admin/subagents";
   const settingsActive = sections.some((item) => route === `admin/settings/${item.key}`);
@@ -116,6 +118,9 @@ export function AdminConsole({
             <Link className={activeConversationsActive ? "active" : ""} to={adminPath("active-conversations")}>
               {copy.adminActiveTitle}
             </Link>
+            <Link className={kbaActive ? "active" : ""} to={adminPath("kba")}>
+              {copy.kbaAdminTitle}
+            </Link>
             <Link className={executionsActive ? "active" : ""} to={adminPath("executions")}>
               {copy.adminExecutionsTitle}
             </Link>
@@ -140,6 +145,8 @@ export function AdminConsole({
           <ExecutionConfigPanel copy={copy} onUpdated={onUpdated} />
         ) : activeConversationsActive ? (
           <AdminActiveConversationsPage copy={copy} locale={locale} />
+        ) : kbaActive ? (
+          <AdminKbaPage copy={copy} />
         ) : feedbackActive ? (
           <AdminFeedbackPage copy={copy} locale={locale} />
         ) : subagentsActive ? (

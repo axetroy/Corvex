@@ -21,6 +21,7 @@ import {
 } from "./components/icons.js";
 import { ConversationNavList } from "./components/ConversationNavList.js";
 import { FeedbackWidget } from "./components/FeedbackWidget.js";
+import { KbaGate } from "./pages/KbaGate.js";
 import { fetchJson } from "./lib/api.js";
 import { formatDate } from "./lib/format.js";
 import { en, resolveLocale, resolveLocaleMode, zhCN } from "./lib/i18n.js";
@@ -105,6 +106,13 @@ interface AuthStatus {
   authenticated: boolean;
   oauthConfigured: boolean;
   setupRequired: boolean;
+  /** 知识问答已启用且当前访客尚未通过。 */
+  kbaRequired: boolean;
+}
+
+interface KbaQuestionView {
+  question: string;
+  hint: string;
 }
 
 /** Agent 控制台根组件：可折叠侧边栏、语言切换、自动刷新与路由分发。 */
@@ -115,6 +123,7 @@ export function App() {
   const copy = locale === "zh-CN" ? zhCN : en;
   // 路由守卫：受保护页面在确认登录状态前不渲染，避免闪一下工作台再跳登录。
   const [authStatus, setAuthStatus] = useState<AuthStatus>();
+  const [kbaQuestions, setKbaQuestions] = useState<KbaQuestionView[]>([]);
   const [navigationCollapsed, setNavigationCollapsed] = useState<boolean>(() => readNavigationCollapsed());
   const [themeMode, setThemeMode] = useState<ThemeMode>(readThemeMode);
   const [stickyQuestion, setStickyQuestion] = useState(true);
@@ -138,13 +147,27 @@ export function App() {
       .then((status) => { if (active) setAuthStatus(status); })
       .catch(() => {
         // 检查失败按「需要登录」处理，让跳转登录兜底，而不是渲染受保护界面。
-        if (active) setAuthStatus({ authenticated: false, oauthConfigured: true, setupRequired: false });
+        if (active) setAuthStatus({ authenticated: false, oauthConfigured: true, setupRequired: false, kbaRequired: false });
       });
     return () => { active = false; };
   }, []);
 
+  // 门禁启用时读取题目与提示；答案由服务端持有，前端拿不到。
   useEffect(() => {
-    if (authStatus && !authStatus.authenticated && !authStatus.setupRequired) {
+    if (!authStatus?.kbaRequired) {
+      setKbaQuestions([]);
+      return;
+    }
+    let active = true;
+    fetchJson<{ questions: KbaQuestionView[] }>("/api/auth/kba/questions", copy)
+      .then((result) => { if (active) setKbaQuestions(result.questions ?? []); })
+      .catch(() => { if (active) setKbaQuestions([]); });
+    return () => { active = false; };
+  }, [authStatus?.kbaRequired, copy]);
+
+  useEffect(() => {
+    // KBA 在 OAuth 之前：尚未答题时跳 OAuth 会绕过门禁。
+    if (authStatus && !authStatus.authenticated && !authStatus.setupRequired && !authStatus.kbaRequired) {
       window.location.assign("/auth/gitlab");
     }
   }, [authStatus]);
@@ -331,6 +354,28 @@ export function App() {
     }),
     [resolvedTheme],
   );
+
+  // 知识问答门禁：未通过前只渲染答题页，工作台与 API 都由服务端拦截。
+  if (authStatus?.kbaRequired) {
+    return (
+      <ConfigProvider locale={locale === "zh-CN" ? zhCNLocale : enUSLocale} csp={cspNonce ? { nonce: cspNonce } : undefined} theme={theme}>
+        {kbaQuestions.length === 3 ? (
+          <KbaGate
+            copy={copy}
+            questions={kbaQuestions}
+            onVerified={() => {
+              setAuthStatus((current) => current ? { ...current, kbaRequired: false } : current);
+              setRefreshToken((value) => value + 1);
+            }}
+          />
+        ) : (
+          <div style={{ display: "grid", minHeight: "100vh", placeItems: "center" }}>
+            <Loading>{copy.loading}</Loading>
+          </div>
+        )}
+      </ConfigProvider>
+    );
+  }
 
   // 公开首页是唯一的 pathname 路由；其余界面都在 /ops 下用 hash 路由。
   if (window.location.pathname === "/") {

@@ -1,0 +1,42 @@
+/* 全屏门禁页：不依赖工作台布局，答题通过后才渲染控制台。 */
+.kba-gate {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg-inset);
+}
+
+.kba-gate-card {
+  width: min(560px, 100%);
+  padding: 28px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: var(--bg-panel);
+}
+
+.kba-gate-title {
+  margin-bottom: 8px !important;
+}
+
+.kba-gate-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 20px 0;
+}
+
+.kba-gate-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kba-gate-hint {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.kba-gate-hint-label {
+  color: var(--primary);
+}
