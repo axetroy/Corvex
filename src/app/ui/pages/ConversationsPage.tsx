@@ -1115,19 +1115,18 @@ export function ConversationsPage({
         onInterjection: (interjectionTurnId, status, text) => {
           setInterjectNotice(status);
           // 插话属于当前轮次：插进同一条过程时间线，而不是另起一条用户消息。
+          // 必须 push 进本地 segments 并 schedule flush，否则后续 text/thinking/tool
+          // 的 flush 会用不含插话的 segments 整体覆盖 timeline，让刚出现的插话气泡消失。
           const clean = text.trim();
           if (clean) {
-            setTimelineByTurn((current) => {
-              const existing = current[interjectionTurnId] ?? [];
-              if (existing.some((segment) => segment.kind === "interjection" && segment.text === clean)) return current;
-              return {
-                ...current,
-                [interjectionTurnId]: [
-                  ...existing,
-                  { kind: "interjection", key: `interjection-${interjectionTurnId}-${existing.length}`, text: clean },
-                ],
-              };
-            });
+            if (!segments.some((segment) => segment.kind === "interjection" && segment.text === clean)) {
+              segments.push({
+                kind: "interjection",
+                key: `interjection-${segments.length}`,
+                text: clean,
+              });
+              schedule({ timeline: true });
+            }
           }
           setPollToken((value) => value + 1);
         },
@@ -1155,6 +1154,23 @@ export function ConversationsPage({
           flush();
           setPollToken((value) => value + 1);
           setProgress(undefined);
+          // 轮次已终态：删掉实时派生 map 中本轮条目，让历史段回落到落库的 process 快照，
+          // 避免刷新后继续用可能缺字段（插话/上下文合并/尾部输出）的实时版本。
+          setTimelineByTurn((current) => {
+            const next = { ...current };
+            delete next[activeTurnId];
+            return next;
+          });
+          setExecsByTurn((current) => {
+            const next = { ...current };
+            delete next[activeTurnId];
+            return next;
+          });
+          setScheduleCardsByTurn((current) => {
+            const next = { ...current };
+            delete next[activeTurnId];
+            return next;
+          });
           const userMessages = currentConversation?.messages ?? [];
           const assistantIndex = userMessages.findIndex((item) => item.turnId === activeTurnId);
           const request = assistantIndex > 0 ? userMessages[assistantIndex - 1]?.content ?? "" : "";

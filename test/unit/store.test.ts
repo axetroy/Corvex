@@ -1333,6 +1333,27 @@ describe("restore conversation to a turn", () => {
     expect(opened.listFollowUps(first.conversationId)).toEqual([]);
     opened.close();
   });
+
+  it("refuses to restore while a turn is running or queued", async () => {
+    const opened = await AppStore.open(":memory:");
+    const first = opened.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    opened.claimConversationTurn(first.turnId);
+    opened.finishConversationTurn(first.turnId, "first answer");
+    const second = opened.addConversationMessage(first.conversationId, {
+      projectId: 7, targetBranch: "main", headSha: "a".repeat(40), actorId: 0, request: "second",
+    });
+    // 把第二条消息的轮次置为 running，模拟正在执行的新轮次。
+    opened.claimConversationTurn(second.turnId);
+    await expect(opened.restoreConversationToTurn(first.conversationId, first.turnId))
+      .rejects.toThrow(/running or queued/);
+    // 还原被拒绝，两条轮次都应完整保留。
+    expect(opened.getConversationTurns(first.conversationId)?.turns.map((turn) => turn.turnId))
+      .toEqual([first.turnId, second.turnId]);
+    opened.close();
+  });
 });
 
 describe("fork conversation state", () => {

@@ -60,6 +60,9 @@ export function parseSseFrames(buffer: string): {
         status: event.status,
         text: typeof event.text === "string" ? event.text : "",
       });
+    } else if (event.type === "queue" && Number.isSafeInteger(event.count) && (event.count as number) >= 0) {
+      // 排队数量变化由服务端主动推送；不解析就只能等 3 秒轮询，点「排队」后短时间无反馈。
+      events.push({ type: "queue", count: event.count as number });
     } else if (event.type === "scheduled_task_card" && event.card && typeof event.card === "object" && !Array.isArray(event.card)) {
       // 服务端已逐字段校验，这里只做基本形状守卫，避免坏帧打断开流。
       events.push({ type: "scheduled_task_card", card: event.card as unknown as ScheduledTaskCard });

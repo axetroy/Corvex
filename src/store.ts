@@ -1121,6 +1121,13 @@ export class AppStore {
     turnId: string,
   ): Promise<{ removedTurns: number; removedMessages: number; removedUploads: number }> {
     const removed = this.transaction(() => {
+      // 不得还原到有运行中/排队中轮次的会话：运行中的轮次拿着已将被截断的
+      // ConversationTurnContext 和 worktree 继续写 ref，会造成孤立 ref、终态写不进
+      //（UPDATE ... WHERE status='running' 影响 0 行）以及用户消息凭空消失。
+      const activeTurn = this.db.prepare(
+        "SELECT 1 FROM conversation_turns WHERE conversation_id=? AND status IN ('running','queued') LIMIT 1",
+      ).get(conversationId);
+      if (activeTurn) throw new Error("cannot restore while a turn is running or queued");
       const target = this.db.prepare(
         "SELECT id,created_at,message_id FROM conversation_turns WHERE id=? AND conversation_id=? AND role='assistant'",
       ).get(turnId, conversationId) as { id: string; created_at: string; message_id: string | null } | undefined;

@@ -86,7 +86,18 @@ describe("operations UI conversation stream", () => {
     ]);
   });
 
-  it("accepts CRLF framing and keeps the done error message", () => {
+  it("parses queue count events", () => {
+    const parsed = parseSseFrames(
+      'data: {"type":"queue","count":2}\n\n' +
+      'data: {"type":"queue","count":0}\n\n',
+    );
+    expect(parsed.events).toEqual([
+      { type: "queue", count: 2 },
+      { type: "queue", count: 0 },
+    ]);
+  });
+
+  it("skips malformed frames and unknown statuses instead of breaking the stream", () => {
     const parsed = parseSseFrames('data: {"type":"done","status":"failed","error":"boom"}\r\n\r\n');
     expect(parsed.events).toEqual([{ type: "done", status: "failed", error: "boom" }]);
   });

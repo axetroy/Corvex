@@ -49,6 +49,40 @@ describe("conversation turn terminal state", () => {
     expect(runner.activeTurnId(created.conversationId)).toBeUndefined();
   });
 
+  it("swallows summary persistence failures so a completed turn is not failed afterwards", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-summary-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", contextWindow: 131_072, summaryEnabled: true },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const saveSummary = vi.spyOn(store, "saveConversationSummary").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    const turn = {
+      conversationId: "conversation-1",
+      summary: null,
+      summaryMessageId: null,
+      history: [],
+    };
+    const dropped = [{ id: "message-1", role: "user" as const, content: "old content" }];
+    const updateSummary = (runner as unknown as {
+      updateSummary: (
+        turn: unknown, dropped: unknown, path: string, signal: AbortSignal, language: string,
+        compactionSummary?: string,
+      ) => Promise<void>;
+    }).updateSummary.bind(runner);
+
+    // 摘要失败不能被抛到 execute 的外层 catch：那里会把已完成轮次改判 failed，
+    // 并用已被 done 清空的 streamSnapshots 覆盖刚落库的过程轨迹。
+    await expect(updateSummary(
+      turn, dropped, directory, new AbortController().signal, "en", "compacted",
+    )).resolves.toBeUndefined();
+    expect(saveSummary).toHaveBeenCalled();
+  });
+
   it("does not claim a turn whose abort signal is already set", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-turn-aborted-"));
     store = await AppStore.open(":memory:");
@@ -305,5 +339,35 @@ describe("conversation turn terminal state", () => {
 
     await expect(target.persistChanges({}, "conversation-1", "turn-1")).resolves.toBe(false);
     expect(target.publishStream).toHaveBeenCalledWith("turn-1", expect.objectContaining({ type: "context" }));
+  });
+
+  it("restoreCheckpoint rejects when a turn is active after the async checkpoint lookup", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-restore-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const target = runner as unknown as {
+      repo: { getConversationTurnCheckpoint: ReturnType<typeof vi.fn> };
+      running: Map<string, { controller: AbortController; conversationId: string; steer: unknown }>;
+    };
+    target.repo.getConversationTurnCheckpoint = vi.fn().mockResolvedValue({
+      sha: "b".repeat(40), parentSha: "a".repeat(40), paths: [],
+    });
+    const created = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const conversation = store.getConversation(created.conversationId)!;
+    // 先占用同一会话（模拟正在运行的新消息），再请求还原：还原必须拒绝，避免删掉运行中的轮次。
+    target.running.set(conversation.id, {
+      controller: new AbortController(), conversationId: conversation.id, steer: {} as unknown,
+    });
+
+    await expect(runner.restoreCheckpoint(conversation, created.turnId))
+      .rejects.toThrow(/active/);
   });
 });

@@ -1185,7 +1185,10 @@ export function registerConversationRoutes(app: FastifyInstance, ctx: OpsContext
             });
             return;
           } catch {
-            // 投递成功后轮次已结束：降级为普通下一轮，避免用户补充丢失。
+            // interject 已把文本送进插话通道；持久化失败时不得新建轮次，否则同一条补充
+            // 会被执行两次：一次新轮，一次 Runner 的未送达回灌。返回错误让用户重发。
+            sendJson(reply, 409, { error: "conversation turn is not writable" });
+            return;
           }
         } else if (delivery === "unavailable") {
           // 轮次仍在运行但插话通道不可用：必须入队，不能新建轮次（会被 active turn 检查拒绝）。

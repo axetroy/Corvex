@@ -120,7 +120,8 @@ export class ConversationRunner {
   /** 上次检查 worktree 大小的时间：高频对话不必每轮都遍历（node_modules 可达百万文件）。 */
   private readonly workspaceSizeCheckedAt = new Map<string, number>();
   /** 正在送进各轮次的插话正文，供 SSE delivered 事件复用（SDK 状态回调本身不带文本）。 */
-  private readonly steerTexts = new Map<string, string>();
+  /** 按轮次的插话文本队列；多条插话按顺序对应 delivered 事件，避免单槽覆盖导致文本错配。 */
+  private readonly steerTexts = new Map<string, string[]>();
   /** Server 关闭信号；排队轮次也必须在关闭时中止。 */
   private shutdownSignal: AbortSignal | undefined;
 
@@ -845,6 +846,10 @@ export class ConversationRunner {
       );
       this.workspaces.set(id, { workspace, lastUsedAt: Date.now() });
     }
+    // 再次校验：prepareConversationWorkspace 的异步窗口内用户可能发送新消息占用轮次。
+    if (this.running.has(id) || this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
+      throw new Error("cannot discard changes while a turn is active");
+    }
     await this.repo.discardConversationFile(workspace, id, path, signal);
   }
 
@@ -876,6 +881,8 @@ export class ConversationRunner {
     this.assertNoActiveTurn(conversation.id);
     const checkpoint = await this.getTurnCheckpoint(conversation, turnId, signal);
     if (!checkpoint) throw new Error("this turn has no saved checkpoint");
+    // 再次校验：异步窗口内用户可能发送新消息并占用轮次，必须在破坏性 Git/DB 操作前复核。
+    this.assertNoActiveTurn(conversation.id);
     const workspace = this.workspaces.get(conversation.id)?.workspace;
     await this.repo.restoreConversationCheckpoint(
       conversation.projectId, conversation.id, checkpoint.sha, checkpoint.parentSha, workspace, signal,
@@ -1221,7 +1228,9 @@ export class ConversationRunner {
     if (!running) return "unavailable";
     const disposition = await running.steer.send(text);
     if (disposition === "unavailable") return "unavailable";
-    this.steerTexts.set(turnId, text);
+    const queue = this.steerTexts.get(turnId) ?? [];
+    queue.push(text);
+    this.steerTexts.set(turnId, queue);
     // "delivered" 由 onSteerStatus 回调在 SDK 真正消费补充时推送；这里只兜底推送一次 queued。
     if (disposition === "buffered") {
       this.publishStream(turnId, { type: "interjection", turnId, status: "queued", text });
@@ -1490,18 +1499,20 @@ export class ConversationRunner {
     language: ResponseLanguage,
     compactionSummary?: string,
   ): Promise<void> {
-    if (!this.config.agent.summaryEnabled) return;
-    const boundaryId = dropped.at(-1)?.id ?? turn.history.at(-1)?.id ?? turn.summaryMessageId;
-    if (!boundaryId) return;
-    // SDK 本轮已经压缩过：直接复用它的摘要作为跨轮记忆，避免再调用一次摘要模型。
-    if (compactionSummary) {
-      this.store.saveConversationSummary(turn.conversationId, compactionSummary, boundaryId);
-      return;
-    }
-    if (dropped.length === 0) return;
-    // 分块预算：与对话历史预算同源，并给摘要的系统提示预留固定开销。
-    const chunkBudget = Math.max(4_000, resolveHistoryBudgetTokens(this.config.agent, 4_000));
+    // 整个方法都在 try 内：saveConversationSummary / 预算计算也可能抛，
+    // 不能让摘要失败冒泡到 execute 的 catch 去改判已完成的轮次。
     try {
+      if (!this.config.agent.summaryEnabled) return;
+      const boundaryId = dropped.at(-1)?.id ?? turn.history.at(-1)?.id ?? turn.summaryMessageId;
+      if (!boundaryId) return;
+      // SDK 本轮已经压缩过：直接复用它的摘要作为跨轮记忆，避免再调用一次摘要模型。
+      if (compactionSummary) {
+        this.store.saveConversationSummary(turn.conversationId, compactionSummary, boundaryId);
+        return;
+      }
+      if (dropped.length === 0) return;
+      // 分块预算：与对话历史预算同源，并给摘要的系统提示预留固定开销。
+      const chunkBudget = Math.max(4_000, resolveHistoryBudgetTokens(this.config.agent, 4_000));
       let rolling = turn.summary;
       let summarizedMessageId: string | undefined;
       for (const chunk of chunkForSummary(turn.summary, dropped, chunkBudget)) {
@@ -2369,8 +2380,14 @@ export class ConversationRunner {
                 }),
               onToolDelta: (tool) => this.publishStream(turn.turnId, { type: "tool", tool }),
               onSteerStatus: (status) => {
-                const text = this.steerTexts.get(turn.turnId) ?? "";
-                if (status === "delivered") this.steerTexts.delete(turn.turnId);
+                const queue = this.steerTexts.get(turn.turnId);
+                const text = queue?.[0] ?? "";
+                if (status === "delivered") {
+                  if (queue) {
+                    queue.shift();
+                    if (queue.length === 0) this.steerTexts.delete(turn.turnId);
+                  }
+                }
                 this.publishStream(turn.turnId, { type: "interjection", turnId: turn.turnId, status, text });
               },
               onScheduleCard: (card) => this.publishStream(turn.turnId, { type: "scheduled_task_card", card }),
@@ -2534,7 +2551,17 @@ export class ConversationRunner {
       this.store.saveConversationTurnProcess(turn.turnId, this.collectProcess(turn.turnId, answer.content));
       // 先展示创建时从用户消息派生的标题；done 后再用 LLM 精炼，失败则保留原标题。
       this.publishStream(turn.turnId, { type: "done", status: "completed" });
-      await this.updateSummary(turn, dropped, workspace.path, signal, language, answer.compactionSummary);
+      // 摘要是 best-effort 的收尾：done 已清空 streamSnapshots，若这里抛到外层 catch，
+      // catch 会用空的 collectProcess() 覆盖刚落库的过程轨迹，并把已完成的轮次改判 failed。
+      try {
+        await this.updateSummary(turn, dropped, workspace.path, signal, language, answer.compactionSummary);
+      } catch (error) {
+        console.warn("conversation summary update failed after turn completed", {
+          conversationId: turn.conversationId,
+          turnId: turn.turnId,
+          error: errorMessage(error),
+        });
+      }
     } catch (error) {
       // 验收、解析或落库抛错时模型也可能已经写过文件：先落盘再收尾。
       await persistTurn?.ensure();
