@@ -150,11 +150,17 @@ describe("knowledge-based authentication", () => {
   it("loads stored config on startup and reset disables the gate", async () => {
     await setup();
     kba.save({ enabled: true, questions }, "admin");
-    kba.applyStored();
-    expect(kba.required()).toBe(true);
-    expect(kba.read().questions[0]?.question).toBe(questions[0]!.question);
-    kba.reset();
-    expect(kba.required()).toBe(false);
+    const savedVersion = kba.version();
+    // 必须用新实例模拟进程重启：旧实例内存里已有正确 data，applyStored 失败也会被掩盖。
+    const restarted = new KbaService(store, secret);
+    restarted.applyStored();
+    expect(restarted.required()).toBe(true);
+    expect(restarted.version()).toBe(savedVersion);
+    expect(restarted.read().questions[0]?.question).toBe(questions[0]!.question);
+    const drawn = restarted.sample();
+    expect(restarted.verify(drawn.map((item) => item.id), answerDrawn(drawn))).toBe(true);
+    restarted.reset();
+    expect(restarted.required()).toBe(false);
     expect(store.getKbaConfig()).toBeUndefined();
   });
 });

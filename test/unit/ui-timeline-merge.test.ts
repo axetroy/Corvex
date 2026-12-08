@@ -80,4 +80,13 @@ describe("conversation notice merging", () => {
     expect(original.text).toBe("first");
     expect(segments[0]).toMatchObject({ text: "second", count: 2 });
   });
+
+  it("replaces tool call entries instead of mutating them in place", () => {
+    const page = readFileSync(
+      new URL("../../src/app/ui/pages/ConversationsPage.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(page).toContain("segments[toolIndex] = { ...existing, call }");
+    expect(page).not.toContain("existing.call = call");
+  });
 });

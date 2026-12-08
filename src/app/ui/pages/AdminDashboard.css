@@ -188,16 +188,17 @@
   gap: 24px;
 }
 
-.admin-dashboard-usage .ant-statistic {
+/* antd 运行时样式带三个 class，覆盖需四个 class（见 AGENTS.md）。 */
+.admin-page .admin-dashboard-card .admin-dashboard-usage .ant-statistic {
   min-width: 0;
 }
 
-.admin-dashboard-usage .ant-statistic-title {
+.admin-page .admin-dashboard-card .admin-dashboard-usage .ant-statistic-title {
   color: var(--text-muted);
   font-size: 12px;
 }
 
-.admin-dashboard-usage .ant-statistic-content {
+.admin-page .admin-dashboard-card .admin-dashboard-usage .ant-statistic-content {
   color: var(--text-strong);
   font-size: 18px;
   font-variant-numeric: tabular-nums;
@@ -209,11 +210,11 @@
   margin-top: 12px;
 }
 
-.admin-dashboard-usage-bars .ant-progress {
+.admin-page .admin-dashboard-card .admin-dashboard-usage-bars .ant-progress {
   margin: 0;
 }
 
-.admin-dashboard-usage-bars .ant-progress-text {
+.admin-page .admin-dashboard-card .admin-dashboard-usage-bars .ant-progress-text {
   color: var(--text-muted);
   font-size: 12px;
 }
