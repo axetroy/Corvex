@@ -26,6 +26,16 @@ export function KbaGate({ copy, questions, challenge, onVerified, onRefreshQuest
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [retryAfter, setRetryAfter] = useState(0);
+  // 换一组题后题目与 challenge 都变了：旧答案按 index 留着会必然答错并白耗失败额度。
+  // 在 render 期同步派生状态（React 官方的 "adjusting state when props change" 模式），
+  // 让输入框在换题后立即清空；限流倒计时是服务端状态，换题不解除，故保留。
+  const questionSignature = `${challenge}|${questions.map((item) => item.id).join(",")}`;
+  const [lastSignature, setLastSignature] = useState(questionSignature);
+  if (questionSignature !== lastSignature) {
+    setLastSignature(questionSignature);
+    setAnswers(questions.map(() => ""));
+    setError("");
+  }
 
   // 冷却期间显示倒计时，归零后自动恢复可提交状态。
   useEffect(() => {

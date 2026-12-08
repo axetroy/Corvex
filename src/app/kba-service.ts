@@ -10,11 +10,9 @@ import { errorMessage } from "../errors.js";
  * 每次保存轮换 version，使旧的抽题凭证与通过凭证立即失效。
  */
 
-/** 每次抽题数量。 */
-export const kbaQuestionCount = 3;
-/** 题库容量范围：至少能抽满一组，上限防止配置膨胀。 */
-export const minKbaQuestions = 3;
-export const maxKbaQuestions = 50;
+import { kbaQuestionCount, maxKbaQuestions, minKbaQuestions } from "../kba-constants.js";
+
+export { kbaQuestionCount, maxKbaQuestions, minKbaQuestions };
 /** 题目、提示与答案的长度上限，避免把整段文本塞进配置。 */
 const maxQuestionChars = 300;
 const maxHintChars = 300;
@@ -232,8 +230,13 @@ export class KbaService {
         throw new Error(`question ${index + 1} has an invalid answer hash`);
       }
       // 稳定 ID：沿用提交的原 ID（编辑），否则新建；重复 ID 直接拒绝。
-      const previous = existing?.questions.find((entry) => entry.id === item.id) ?? existing?.questions[index];
-      const id = typeof item.id === "string" && item.id && !ids.has(item.id) ? item.id : randomUUID();
+      // 不能再按 index 回退：题库长度可变，删除中间题后新增的空题会错配到另一道题的哈希。
+      const submittedId = typeof item.id === "string" && item.id ? item.id : "";
+      if (submittedId && ids.has(submittedId)) {
+        throw new Error(`question ${index + 1} has a duplicate id`);
+      }
+      const previous = submittedId ? existing?.questions.find((entry) => entry.id === submittedId) : undefined;
+      const id = submittedId || randomUUID();
       ids.add(id);
       const answerHash = trimmed ? this.hash(trimmed) : previous?.answerHash ?? storedHash;
       return { id, question, hint, answerHash };

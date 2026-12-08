@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { kbaQuestionCount } from "../../kba-constants.js";
 import { readCookie } from "./auth.js";
 
 /**
@@ -89,7 +90,7 @@ export function verifyKbaChallenge(token: string, secret: string, version: strin
   const data = parseSigned(token, secret);
   if (!data || data.v !== 2 || data.ver !== version) return undefined;
   if (typeof data.exp !== "number" || !Number.isFinite(data.exp) || Math.floor(now / 1000) >= data.exp) return undefined;
-  if (!Array.isArray(data.ids) || data.ids.length !== 3 || !data.ids.every((id) => typeof id === "string" && id)) {
+  if (!Array.isArray(data.ids) || data.ids.length !== kbaQuestionCount || !data.ids.every((id) => typeof id === "string" && id)) {
     return undefined;
   }
   return data.ids as string[];

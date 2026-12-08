@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AuthUser } from "../../src/app/auth/model.js";
 import { setCurrentUser } from "../../src/app/auth/context.js";
 import { attachOperationsAuth } from "../../src/app/http/auth.js";
-import { createKbaToken, verifyKbaToken } from "../../src/app/http/kba.js";
+import { createKbaChallenge, createKbaToken, verifyKbaToken } from "../../src/app/http/kba.js";
 import { registerAuthRoutes } from "../../src/app/http/auth-routes.js";
 import { registerAdminRoutes } from "../../src/app/http/ops/admin.js";
 import type { OpsContext } from "../../src/app/http/context.js";
@@ -138,6 +138,18 @@ describe("knowledge authentication HTTP routes", () => {
       payload: JSON.stringify({ answers: ["a", "b", "c"], challenge: "forged.token" }),
     });
     expect(response.statusCode).toBe(400);
+  });
+
+  it("rejects an expired question challenge", async () => {
+    await setup(true);
+    const expired = createKbaChallenge(secret(), kba.version(), ["a", "b", "c"], Date.now() - 10 * 60 * 1000);
+    const response = await app.inject({
+      method: "POST", url: "/api/auth/kba/verify",
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ answers: ["a", "b", "c"], challenge: expired }),
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "invalid or expired question challenge" });
   });
 
   it("accepts normalized answers and writes the verification cookie", async () => {

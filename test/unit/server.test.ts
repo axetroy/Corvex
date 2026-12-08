@@ -305,7 +305,19 @@ describe("CorvexServer", () => {
       const overview = await fetch(`${base}/api/ops/overview`, { headers: authHeaders });
       expect(overview.status).toBe(200);
       expect(overview.headers.get("x-content-type-options")).toBe("nosniff");
-      expect(Array.isArray((await overview.json() as { contextMetrics?: unknown }).contextMetrics)).toBe(true);
+      const overviewBody = await overview.json() as {
+        contextMetrics?: unknown;
+        dailyUsage?: { tokens: number; costUsd: number };
+        dailyTokenBudget?: number;
+        dailyCostBudget?: number;
+        modelCalls?: unknown;
+      };
+      expect(Array.isArray(overviewBody.contextMetrics)).toBe(true);
+      expect(overviewBody.dailyUsage).toMatchObject({ tokens: expect.any(Number), costUsd: expect.any(Number) });
+      expect(typeof overviewBody.dailyTokenBudget).toBe("number");
+      expect(typeof overviewBody.dailyCostBudget).toBe("number");
+      // 模型调用指标已移除出概览响应，继续由 /metrics 与会话统计提供。
+      expect(overviewBody.modelCalls).toBeUndefined();
       const projectsResponse = await fetch(`${base}/api/ops/projects?search=project`, { headers: authHeaders });
       expect(projectsResponse.status).toBe(200);
       expect(await projectsResponse.json()).toMatchObject([{ id: 2, path_with_namespace: "group/project" }]);

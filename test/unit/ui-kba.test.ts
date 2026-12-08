@@ -7,6 +7,14 @@ function source(path: string): string {
 
 describe("knowledge authentication UI", () => {
   const gate = source("src/app/ui/pages/KbaGate.tsx");
+
+  it("clears answers and errors when a new challenge arrives", () => {
+    // 换一组题后 challenge/题 id 变化，必须重置派生状态，否则旧答案按 index 留着必然答错。
+    expect(gate).toContain("questionSignature");
+    expect(gate).toContain("setAnswers(questions.map(() => \"\"))");
+    expect(gate).toContain("setError(\"\")");
+    expect(gate).not.toContain("useEffect(() => {\n    setAnswers");
+  });
   const admin = source("src/app/ui/pages/AdminKbaPage.tsx");
   const app = source("src/app/ui/App.tsx");
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Space, Typography } from "antd";
 import { fetchJson, sendJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
+import { maxKbaQuestions, minKbaQuestions } from "../../../kba-constants.js";
 import type { Copy } from "../lib/i18n.js";
 import { AdminPage } from "../components/AdminPage.js";
 import { ErrorBanner } from "../components/common.js";
@@ -16,7 +17,6 @@ interface Question {
 interface KbaConfig {
   enabled: boolean;
   configured: boolean;
-  questionCount: number;
   questions: Question[];
   updatedAt?: string;
   updatedBy?: string;
@@ -117,7 +117,13 @@ export function AdminKbaPage({ copy }: { copy: Copy }) {
           <div className="kba-admin-question" key={item.id ?? `new-${index}`}>
             <div className="kba-admin-question-head">
               <Typography.Text strong>{copy.kbaAdminQuestion.replace("{index}", String(index + 1))}</Typography.Text>
-              <Button type="link" danger size="small" onClick={() => removeQuestion(index)}>
+              <Button
+                type="link"
+                danger
+                size="small"
+                disabled={questions.length <= minKbaQuestions}
+                onClick={() => removeQuestion(index)}
+              >
                 {copy.kbaAdminRemove}
               </Button>
             </div>
@@ -142,7 +148,9 @@ export function AdminKbaPage({ copy }: { copy: Copy }) {
           </div>
         ))}
         <Space>
-          <Button onClick={() => void addQuestion()}>{copy.kbaAdminAdd}</Button>
+          <Button disabled={questions.length >= maxKbaQuestions} onClick={() => void addQuestion()}>
+            {copy.kbaAdminAdd}
+          </Button>
           <Button type="primary" loading={busy} onClick={() => void save()}>{copy.kbaAdminSave}</Button>
           <Button danger onClick={reset}>{copy.kbaAdminReset}</Button>
         </Space>

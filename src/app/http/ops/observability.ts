@@ -33,8 +33,10 @@ export function registerObservabilityRoutes(app: FastifyInstance, ctx: OpsContex
       ...overview,
       oldestQueueAgeSeconds,
       dailyUsage: ctx.store.getDailyUsage(),
-      dailyTokenBudget: ctx.config.agent.dailyTokenBudget,
-      dailyCostBudget: ctx.config.agent.maxCostUsd,
+      // 运行时设置可能在 config 里缺少这些字段（例如嵌入式/测试配置）；
+      // 兜底为 0 保证响应契约始终是 number，否则前端 .toFixed() 会抛错。
+      dailyTokenBudget: ctx.config.agent.dailyTokenBudget ?? 0,
+      dailyCostBudget: ctx.config.agent.maxCostUsd ?? 0,
       contextMetrics: ctx.store.contextMetrics(),
       workspaceSizeLimitBytes,
       workspaceOverLimitCount,

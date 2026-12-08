@@ -147,6 +147,50 @@ describe("knowledge-based authentication", () => {
     expect(ids).toEqual(previousIds);
   });
 
+  it("does not inherit another question's answer hash when a blank question is added", async () => {
+    await setup();
+    expect(kba.save({ enabled: true, questions }, "admin").ok).toBe(true);
+    const current = kba.read().questions;
+    // 删掉首题，再追加一道没有 id、没有答案的新题（管理页「添加问题」的产物）。
+    const edited = [
+      ...current.slice(1).map((item) => ({ id: item.id, question: item.question, hint: item.hint })),
+      { question: "全新问题", hint: "新提示" },
+    ];
+    expect(kba.save({ enabled: true, questions: edited }, "admin").ok).toBe(false);
+    // 失败的保存不能改动现有配置；尤其不能让新题继承被删题的答案。
+    expect(kba.read().questions.map((item) => item.question)).toEqual(questions.map((item) => item.question));
+    const drawn = kba.sample();
+    const byQuestion = new Map(questions.map((item) => [item.question, item.answer]));
+    expect(kba.verify(drawn.map((item) => item.id), drawn.map((item) => byQuestion.get(item.question) ?? ""))).toBe(true);
+
+    // 补上答案后应能保存，且这道新题只认自己的答案。
+    const withAnswer = edited.map((item, index) => index === edited.length - 1 ? { ...item, answer: "new-answer" } : item);
+    expect(kba.save({ enabled: true, questions: withAnswer }, "admin").ok).toBe(true);
+    const answers = new Map<string, string>([
+      [questions[1]!.question, questions[1]!.answer],
+      [questions[2]!.question, questions[2]!.answer],
+      ["全新问题", "new-answer"],
+    ]);
+    for (let round = 0; round < 8; round += 1) {
+      const sample = kba.sample();
+      expect(kba.verify(sample.map((item) => item.id), sample.map((item) => answers.get(item.question) ?? ""))).toBe(true);
+    }
+  });
+
+  it("rejects duplicate question ids instead of silently reassigning them", async () => {
+    await setup();
+    expect(kba.save({ enabled: true, questions }, "admin").ok).toBe(true);
+    const current = kba.read().questions;
+    expect(kba.save({
+      enabled: true,
+      questions: [
+        { id: current[0]!.id, question: questions[0]!.question, hint: "", answer: questions[0]!.answer },
+        { id: current[0]!.id, question: questions[1]!.question, hint: "", answer: questions[1]!.answer },
+        { id: current[2]!.id, question: questions[2]!.question, hint: "", answer: questions[2]!.answer },
+      ],
+    }, "admin").ok).toBe(false);
+  });
+
   it("loads stored config on startup and reset disables the gate", async () => {
     await setup();
     kba.save({ enabled: true, questions }, "admin");

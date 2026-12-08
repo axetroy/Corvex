@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { currentUser } from "../auth/context.js";
+import { kbaQuestionCount } from "../../kba-constants.js";
 import type { KbaService } from "../kba-service.js";
 import { kbaClientKey, KbaAttemptGuard } from "../kba-attempt-guard.js";
 import { UserDisabledError, type GitLabOAuthService } from "../auth/service.js";
@@ -27,8 +28,36 @@ interface AuthRoutesContext {
 }
 
 /** 注册 GitLab OAuth 登录、回调、登出与当前用户接口。 */
+/** 抽题窗口：每分钟最多 12 次，足够正常使用「换一组题」，但无法枚举 50 题题库。 */
+const drawWindowMs = 60_000;
+const maxDrawsPerWindow = 12;
+
+interface DrawBucket { count: number; resetAt: number }
+
+/** 按来源限制抽题频率；与答题失败计数分开，正常换题不会消耗失败额度。 */
+function checkDrawQuota(buckets: Map<string, DrawBucket>, key: string, now: number): { allowed: boolean; retryAfterSeconds?: number } {
+  const entry = buckets.get(key);
+  if (!entry || entry.resetAt <= now) {
+    // 有界清理：长期运行且来源很多时只清过期桶，不遍历全表。
+    if (buckets.size > 1_000) {
+      for (const [bucketKey, bucket] of buckets) {
+        if (bucket.resetAt <= now) buckets.delete(bucketKey);
+      }
+    }
+    buckets.set(key, { count: 1, resetAt: now + drawWindowMs });
+    return { allowed: true };
+  }
+  if (entry.count >= maxDrawsPerWindow) {
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  entry.count += 1;
+  return { allowed: true };
+}
+
 export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext): void {
   const attempts = ctx.attempts ?? new KbaAttemptGuard();
+  // 每个 Server 实例独立；测试里新建 app 即得到干净的配额。
+  const drawBuckets = new Map<string, DrawBucket>();
   app.get("/auth/gitlab", async (_request, reply) => {
     if (!ctx.oauth.configured) {
       sendText(reply, 503, "GitLab OAuth is not configured\n");
@@ -105,9 +134,16 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
   });
 
   /** 公开抽题：服务端随机抽 3 道，只返回抽中的题与签名凭证；前端拿不到完整题库。 */
-  app.get("/api/auth/kba/questions", async (_request, reply) => {
+  app.get("/api/auth/kba/questions", async (request, reply) => {
     if (!ctx.kba.required()) {
       sendJson(reply, 404, { error: "knowledge verification is not enabled" });
+      return;
+    }
+    // 抽题公开但必须限流：否则反复请求即可还原完整题库，违背「前端拿不到完整题库」。
+    const quota = checkDrawQuota(drawBuckets, kbaClientKey(request), Date.now());
+    if (!quota.allowed) {
+      reply.header("retry-after", String(quota.retryAfterSeconds));
+      sendJson(reply, 429, { error: "too many question draws", retryAfterSeconds: quota.retryAfterSeconds });
       return;
     }
     const picked = ctx.kba.sample();
@@ -128,8 +164,8 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AuthRoutesContext)
     const body = readJsonObject(request, reply);
     if (!body) return;
     const answers = body.answers;
-    if (!Array.isArray(answers) || answers.length !== 3 || answers.some((item) => typeof item !== "string")) {
-      sendJson(reply, 400, { error: "exactly 3 answers are required" });
+    if (!Array.isArray(answers) || answers.length !== kbaQuestionCount || answers.some((item) => typeof item !== "string")) {
+      sendJson(reply, 400, { error: `exactly ${kbaQuestionCount} answers are required` });
       return;
     }
     const ids = verifyKbaChallenge(

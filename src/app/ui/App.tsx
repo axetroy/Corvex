@@ -156,11 +156,16 @@ export function App() {
 
   // 门禁启用时由服务端随机抽题；前端只拿到抽中的题与签名凭证，看不到完整题库。
   const loadKbaQuestions = useCallback(async (): Promise<void> => {
-    const result = await fetchJson<{ questions: KbaQuestionView[]; challenge: string }>(
-      "/api/auth/kba/questions", copy,
-    );
-    setKbaQuestions(result.questions ?? []);
-    setKbaChallenge(result.challenge ?? "");
+    try {
+      const result = await fetchJson<{ questions: KbaQuestionView[]; challenge: string }>(
+        "/api/auth/kba/questions", copy,
+      );
+      setKbaQuestions(result.questions ?? []);
+      setKbaChallenge(result.challenge ?? "");
+    } catch {
+      // 换题按钮走这里：吞掉网络错误，避免 void 调用变成未处理拒绝。
+      // 保留当前题目，用户可重试；服务端 challenge 短时有效，过期后提交会明确报错。
+    }
   }, [copy]);
   useEffect(() => {
     if (!authStatus?.kbaRequired) {
