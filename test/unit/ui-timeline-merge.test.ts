@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { contextSegmentKey, mergeContextNotice, updateLastSegment } from "../../src/app/ui/lib/conversationTimelineMerge.js";
+import { contextSegmentKey, mergeContextNotice, replaceToolCall, updateLastSegment } from "../../src/app/ui/lib/conversationTimelineMerge.js";
 
 interface Segment { kind: string; key: string; text: string; count?: number }
 const make = (key: string, text: string): Segment => ({ kind: "context", key, text });
@@ -82,11 +82,13 @@ describe("conversation notice merging", () => {
   });
 
   it("replaces tool call entries instead of mutating them in place", () => {
-    const page = readFileSync(
-      new URL("../../src/app/ui/pages/ConversationsPage.tsx", import.meta.url),
-      "utf8",
-    );
-    expect(page).toContain("segments[toolIndex] = { ...existing, call }");
-    expect(page).not.toContain("existing.call = call");
+    const original = { kind: "tool", key: "tool-1", id: "call-1", call: { name: "read_file" } };
+    const segments = [original];
+    expect(replaceToolCall(segments, "call-1", { name: "write_file" })).toBe(true);
+    expect(segments[0]).not.toBe(original);
+    expect(segments[0]!.call).toEqual({ name: "write_file" });
+    expect(original.call).toEqual({ name: "read_file" });
+    expect(replaceToolCall(segments, "missing", {})).toBe(false);
+    expect(segments).toHaveLength(1);
   });
 });

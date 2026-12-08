@@ -8,7 +8,7 @@ import { fetchJson } from "../lib/api.js";
 import { errorMessage } from "../../../errors.js";
 import type { Copy } from "../lib/i18n.js";
 import { formatStorageBytes } from "../lib/storage.js";
-import { formatTokenCount } from "../lib/format.js";
+import { budgetPercent, formatTokenCount } from "../lib/format.js";
 import type { ConversationTurnStatus } from "../../../model.js";
 import type { OverviewResponse } from "../lib/types.js";
 import { ErrorBanner, Loading } from "../components/common.js";
@@ -96,12 +96,8 @@ export function AdminDashboard({ copy }: { copy: Copy }) {
     value: data.contextMetrics.find((metric) => metric.key === key)?.value ?? 0,
   }));
 
-  const tokenPercent = data.dailyTokenBudget > 0
-    ? Math.min(100, Math.round((data.dailyUsage.tokens / data.dailyTokenBudget) * 100))
-    : null;
-  const costPercent = data.dailyCostBudget > 0
-    ? Math.min(100, Math.round((data.dailyUsage.costUsd / data.dailyCostBudget) * 100))
-    : null;
+  const tokenPercent = budgetPercent(data.dailyUsage.tokens, data.dailyTokenBudget);
+  const costPercent = budgetPercent(data.dailyUsage.costUsd, data.dailyCostBudget);
   const hasBudget = tokenPercent !== null || costPercent !== null;
 
   return (

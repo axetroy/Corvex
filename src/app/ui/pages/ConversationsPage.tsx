@@ -13,7 +13,7 @@ import { compressImageForUpload } from "../lib/image-compress.js";
 import { formatStorageBytes as formatBytes } from "../lib/storage.js";
 import { streamConversationTurn } from "../lib/stream.js";
 import { resolveWaitingSince, resolveWaitingStage } from "../lib/conversationWaiting.js";
-import { mergeContextNotice, updateLastSegment } from "../lib/conversationTimelineMerge.js";
+import { mergeContextNotice, replaceToolCall, updateLastSegment } from "../lib/conversationTimelineMerge.js";
 import { transcriptWindowSize, transcriptWindowStart } from "../lib/transcriptWindow.js";
 import { expiredPendingReplies, type PendingReply } from "../lib/pendingReplies.js";
 import { normalizeAssistantText } from "../lib/message-text.js";
@@ -1070,12 +1070,7 @@ export function ConversationsPage({
         durationMs: tool.durationMs,
         ...(tool.output ? { output: tool.output } : {}),
       };
-      const toolIndex = segments.findIndex((segment) => segment.kind === "tool" && segment.id === tool.id);
-      const existing = toolIndex >= 0 ? segments[toolIndex] : undefined;
-      if (existing?.kind === "tool") {
-        // 同 updateLast：ToolRow 也是 memo，必须替换对象才能刷新展开的参数/输出。
-        segments[toolIndex] = { ...existing, call };
-      } else {
+      if (!replaceToolCall(segments, tool.id, call)) {
         segments.push({ kind: "tool", key: `tool-${tool.id}`, id: tool.id, call });
       }
       // run_command 开始时先建终端条目，命令原文取自工具参数。

@@ -60,6 +60,11 @@ export function formatTokenCount(value: number): string {
   return integerFormat.format(value);
 }
 
+/** 预算占用百分比：未配置预算返回 null，超支截断到 100%。 */
+export function budgetPercent(used: number, budget: number): number | null {
+  return budget > 0 ? Math.min(100, Math.round((used / budget) * 100)) : null;
+}
+
 export function formatOutputTps(value: number | null, copy: Copy): string {
   return value === null ? copy.none : copy.traceTpsTemplate.replace("{value}", value.toFixed(1));
 }

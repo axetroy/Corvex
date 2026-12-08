@@ -49,3 +49,18 @@ export function updateLastSegment<T extends { kind: string; text?: string }>(
     return;
   }
 }
+
+/**
+ * 替换同 id 的工具调用条目为不可变对象；返回是否找到。
+ * 与 updateLastSegment 同理：ToolRow 是 memo，原地改 call 不会刷新展开的面板。
+ */
+export function replaceToolCall<T extends { kind: string; id?: string }>(
+  segments: T[],
+  id: string,
+  call: unknown,
+): boolean {
+  const index = segments.findIndex((segment) => segment.kind === "tool" && segment.id === id);
+  if (index < 0) return false;
+  segments[index] = { ...segments[index]!, call } as T;
+  return true;
+}
