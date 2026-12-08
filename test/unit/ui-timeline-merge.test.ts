@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { contextSegmentKey, mergeContextNotice } from "../../src/app/ui/lib/conversationTimelineMerge.js";
+import { contextSegmentKey, mergeContextNotice, updateLastSegment } from "../../src/app/ui/lib/conversationTimelineMerge.js";
 
 interface Segment { kind: string; key: string; text: string; count?: number }
 const make = (key: string, text: string): Segment => ({ kind: "context", key, text });
@@ -50,5 +50,34 @@ describe("conversation notice merging", () => {
     mergeContextNotice(segments, "context.compact", "compacted", make);
     mergeContextNotice(segments, "context.trim", "trimmed", make);
     expect(segments.map((segment) => segment.key)).toEqual(["context-context.compact", "context-context.trim"]);
+  });
+
+  it("replaces (not mutates) the updated segment so memoized rows re-render", () => {
+    const first = { kind: "thinking", key: "thinking-0", text: "partial", durationMs: 100 };
+    const segments: Array<{ kind: string; key: string; text: string; durationMs?: number }> = [first];
+    updateLastSegment(segments, "thinking", "partial + more", 200);
+    expect(segments[0]).toMatchObject({ key: "thinking-0", text: "partial + more", durationMs: 200 });
+    // 关键：必须是新对象，memo 的浅比较才会发现变化并刷新已展开的面板。
+    expect(segments[0]).not.toBe(first);
+    expect(first.text).toBe("partial");
+  });
+
+  it("leaves other segments untouched when updating streaming text", () => {
+    const thinking = { kind: "thinking", key: "thinking-0", text: "thinking..." };
+    const tool = { kind: "tool", key: "tool-1", text: "" };
+    const segments = [thinking, tool];
+    updateLastSegment(segments, "thinking", "thinking... done");
+    expect(segments[0]).not.toBe(thinking);
+    expect(segments[1]).toBe(tool);
+  });
+
+  it("replaces context notice objects as well (memo-safe)", () => {
+    const segments: Segment[] = [];
+    mergeContextNotice(segments, "context.compact", "first", make);
+    const original = segments[0]!;
+    mergeContextNotice(segments, "context.compact", "second", make);
+    expect(segments[0]).not.toBe(original);
+    expect(original.text).toBe("first");
+    expect(segments[0]).toMatchObject({ text: "second", count: 2 });
   });
 });
