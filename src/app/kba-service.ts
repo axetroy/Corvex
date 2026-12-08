@@ -174,13 +174,22 @@ export class KbaService {
     return this.read();
   }
 
-  /** 把外部提交规整为内部配置；答案转 HMAC，空缺沿用原值（按 id 优先）。 */
+  /**
+   * 把外部提交或已存配置规整为内部数据；答案转 HMAC，空缺沿用原值。
+   *
+   * `existing === undefined` 表示从 SQLite 恢复（`applyStored()`）：存下来的题目带
+   * `answerHash` 而非明文答案，必须允许该字段并沿用已存 version。管理端提交走
+   * `save()`，此时 `existing` 非 undefined，不接受 `answerHash`，避免绕过答案设置。
+   */
   private normalize(value: unknown, existing: KbaConfigData | undefined): KbaConfigData {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new Error("knowledge authentication config must be an object");
     }
     const input = value as Record<string, unknown>;
-    const known = new Set(["enabled", "questions"]);
+    const restoring = existing === undefined;
+    const known = restoring
+      ? new Set(["enabled", "questions", "version"])
+      : new Set(["enabled", "questions"]);
     for (const key of Object.keys(input)) {
       if (!known.has(key)) throw new Error(`unknown knowledge authentication field "${key}"`);
     }
@@ -194,7 +203,10 @@ export class KbaService {
         throw new Error(`question ${index + 1} must be an object`);
       }
       const item = raw as Record<string, unknown>;
-      if ([...Object.keys(item)].some((key) => key !== "id" && key !== "question" && key !== "hint" && key !== "answer")) {
+      const allowed = restoring
+        ? ["id", "question", "hint", "answerHash"]
+        : ["id", "question", "hint", "answer"];
+      if ([...Object.keys(item)].some((key) => !allowed.includes(key))) {
         throw new Error(`question ${index + 1} has an unknown field`);
       }
       const question = typeof item.question === "string" ? item.question.trim() : "";
@@ -212,16 +224,25 @@ export class KbaService {
       const trimmed = typeof answer === "string" ? answer.trim() : "";
       if (trimmed && trimmed.length > maxAnswerChars) throw new Error(`question ${index + 1} answer is too long`);
 
+      // 存储恢复时 answerHash 必须是 HMAC-SHA256 十六进制串，拒绝被篡改的任意值。
+      const storedHash = restoring && typeof item.answerHash === "string" && /^[0-9a-f]{64}$/.test(item.answerHash)
+        ? item.answerHash
+        : "";
+      if (restoring && item.answerHash !== undefined && !storedHash) {
+        throw new Error(`question ${index + 1} has an invalid answer hash`);
+      }
       // 稳定 ID：沿用提交的原 ID（编辑），否则新建；重复 ID 直接拒绝。
       const previous = existing?.questions.find((entry) => entry.id === item.id) ?? existing?.questions[index];
       const id = typeof item.id === "string" && item.id && !ids.has(item.id) ? item.id : randomUUID();
       ids.add(id);
-      const answerHash = trimmed ? this.hash(trimmed) : previous?.answerHash ?? "";
+      const answerHash = trimmed ? this.hash(trimmed) : previous?.answerHash ?? storedHash;
       return { id, question, hint, answerHash };
     });
     if (input.enabled && questions.some((item) => !item.answerHash)) {
       throw new Error("every question needs an answer before enabling knowledge authentication");
     }
-    return { enabled: input.enabled, questions, version: randomUUID() };
+    // 恢复时沿用原 version，让重启前的通过凭证继续有效；新配置才轮换。
+    const version = restoring && typeof input.version === "string" && input.version ? input.version : randomUUID();
+    return { enabled: input.enabled, questions, version };
   }
 }

@@ -286,11 +286,14 @@ export class CorvexServer {
       done(null, body);
     });
     this.app.server.headersTimeout = config.server.readTimeout;
-    const secure = (config.gitlab.oauthRedirectUri ?? "").startsWith("https:");
+    // 动态判定：gitlab_oauth_redirect_uri 是运行时设置，由 run() 中的 applyStored()
+    // 在启动后才写入 config。若在构造时快照，校验会用旧值去读另一套 cookie 名，
+    // 导致通过答题写入的凭证在后续请求里读不到而反复 403。
+    const secureCookies = () => (config.gitlab.oauthRedirectUri ?? "").startsWith("https:");
     attachOperationsAuth(this.app, {
       hooks: this.hooks,
       oauthConfigured: () => this.oauth.configured,
-      kbaRequired: (request) => this.kba.required() && !isKbaVerified(request, store.getOrCreateSessionSecret(), this.kba.version(), secure),
+      kbaRequired: (request) => this.kba.required() && !isKbaVerified(request, store.getOrCreateSessionSecret(), this.kba.version(), secureCookies()),
       kbaVerifyPath: "/api/auth/kba/verify",
     });
     this.app.setNotFoundHandler((_request, reply) => {
@@ -378,7 +381,6 @@ export class CorvexServer {
   }
 
   async run(signal: AbortSignal): Promise<void> {
-    console.info("CorvexServer.run() entered", { signalAborted: signal.aborted });
     this.settings.applyStored();
     this.executionConfig.applyStored();
     this.kba.applyStored();
