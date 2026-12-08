@@ -818,6 +818,11 @@ export class ConversationRunner {
       throw new Error("cannot discard changes while a turn is active");
     }
     this.workspaces.delete(conversationId);
+    // 再次校验：检查与异步 Git 操作之间用户可能发送新消息占用轮次。
+    if (this.running.has(conversationId) || this.hasActiveTurn(conversationId) ||
+      this.store.activeConversationIds().has(conversationId)) {
+      throw new Error("cannot discard changes while a turn is active");
+    }
     await this.repo.discardConversationChanges(projectId, conversationId);
   }
 
