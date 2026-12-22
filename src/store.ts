@@ -602,11 +602,20 @@ export class AppStore {
   }
 
   /** 已结束但尚未在后续轮次通知的子代理结果。 */
-  listUnnotifiedSubagentResults(): Array<{ runId: string; name: string; status: string; result: string }> {
-    return (this.db.prepare(
-      `SELECT id,name,status,result FROM conversation_subagent_runs
-       WHERE notified=0 AND status IN ('completed','failed','cancelled') AND result IS NOT NULL AND result<>''`,
-    ).all() as Array<{ id: string; name: string; status: string; result: string }>).map((row) => ({
+  listUnnotifiedSubagentResults(conversationId?: string): Array<{ runId: string; name: string; status: string; result: string }> {
+    const rows = (
+      conversationId
+        ? this.db.prepare(
+            `SELECT id,name,status,result FROM conversation_subagent_runs
+             WHERE notified=0 AND status IN ('completed','failed','cancelled') AND result IS NOT NULL AND result<>''
+               AND conversation_id=?`,
+          ).all(conversationId)
+        : this.db.prepare(
+            `SELECT id,name,status,result FROM conversation_subagent_runs
+             WHERE notified=0 AND status IN ('completed','failed','cancelled') AND result IS NOT NULL AND result<>''`,
+          ).all()
+    ) as Array<{ id: string; name: string; status: string; result: string }>;
+    return rows.map((row) => ({
       runId: row.id, name: row.name, status: row.status, result: row.result,
     }));
   }
@@ -3225,10 +3234,10 @@ export class AppStore {
     }));
   }
 
-  /** 全部供应商（管理员视角），包括系统级与用户级。 */
+  /** 系统级模型目录（管理员维护）；用户专属供应商只在个人目录出现，不参与全局激活。 */
   listModelProviders(): ModelProviderDetails[] {
     return this.collectModelProviders(
-      this.db.prepare("SELECT * FROM model_providers ORDER BY created_at,id").all() as Record<string, unknown>[],
+      this.db.prepare("SELECT * FROM model_providers WHERE owner_user_id='' ORDER BY created_at,id").all() as Record<string, unknown>[],
     );
   }
 
@@ -3307,7 +3316,11 @@ export class AppStore {
       const now = new Date().toISOString();
       const id = randomUUID();
       const first = ownerUserId === undefined &&
-        (this.db.prepare("SELECT COUNT(*) AS count FROM provider_models").get() as { count: number }).count === 0;
+        (this.db.prepare(
+          `SELECT COUNT(*) AS count FROM provider_models pm
+           JOIN model_providers mp ON mp.id = pm.provider_id
+           WHERE mp.owner_user_id = ''`,
+        ).get() as { count: number }).count === 0;
       this.db.prepare(
         `INSERT INTO provider_models (id,provider_id,name,context_window,max_output_tokens,supports_vision,active,created_at,updated_at)
          VALUES (?,?,?,?,?,?,?,?,?)`,
@@ -3345,7 +3358,9 @@ export class AppStore {
   }
 
   activateProviderModel(providerId: string, id: string): ProviderModel | undefined {
-    if (!this.getProviderModel(providerId, id)) return undefined;
+    // 全局 active 只对系统级模型生效；用户专属模型通过个人选择激活。
+    const provider = this.getModelProvider(providerId, "");
+    if (!provider || provider.ownerUserId !== "" || !this.getProviderModel(providerId, id)) return undefined;
     this.transaction(() => {
       this.db.prepare("UPDATE provider_models SET active=0 WHERE active=1").run();
       this.db.prepare("UPDATE provider_models SET active=1,updated_at=? WHERE id=?").run(new Date().toISOString(), id);
@@ -3353,12 +3368,17 @@ export class AppStore {
     return this.getProviderModel(providerId, id);
   }
 
-  /** 当前使用的模型及其供应商；没有模型时返回空。 */
+  /** 当前全局使用的系统级模型及其供应商；用户私有模型绝不会成为全局默认。 */
   getActiveModel(): ActiveModel | undefined {
-    const row = this.db.prepare("SELECT * FROM provider_models WHERE active=1 LIMIT 1").get() as Record<string, unknown> | undefined;
+    const row = this.db.prepare(
+      `SELECT pm.* FROM provider_models pm
+       JOIN model_providers mp ON mp.id = pm.provider_id
+       WHERE pm.active=1 AND mp.owner_user_id=''
+       ORDER BY pm.created_at,pm.id LIMIT 1`,
+    ).get() as Record<string, unknown> | undefined;
     if (!row) return undefined;
     const model = this.readProviderModel(row);
-    const provider = this.getModelProvider(model.providerId);
+    const provider = this.getModelProvider(model.providerId, "");
     return provider ? { provider, model } : undefined;
   }
 
@@ -3579,12 +3599,22 @@ export class AppStore {
     return provider && model ? { provider, model } : this.getActiveModel();
   }
 
-  /** 删除或停用模型后保证仍有一个使用中的模型；没有任何模型时保持为空。 */
+  /** 删除或停用模型后保证仍有一个系统级使用中的模型；不会提升用户私有模型。 */
   private promoteFirstProviderModel(): void {
-    const active = this.db.prepare("SELECT id FROM provider_models WHERE active=1 LIMIT 1").get();
+    const active = this.db.prepare(
+      `SELECT pm.id FROM provider_models pm
+       JOIN model_providers mp ON mp.id = pm.provider_id
+       WHERE pm.active=1 AND mp.owner_user_id='' LIMIT 1`,
+    ).get();
     if (active) return;
     this.db.prepare(
-      "UPDATE provider_models SET active=1,updated_at=? WHERE id=(SELECT id FROM provider_models ORDER BY created_at,id LIMIT 1)",
+      `UPDATE provider_models SET active=1,updated_at=?
+       WHERE id=(
+         SELECT pm.id FROM provider_models pm
+         JOIN model_providers mp ON mp.id = pm.provider_id
+         WHERE mp.owner_user_id=''
+         ORDER BY pm.created_at,pm.id LIMIT 1
+       )`,
     ).run(new Date().toISOString());
   }
 

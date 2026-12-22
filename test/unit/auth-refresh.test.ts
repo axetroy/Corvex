@@ -90,10 +90,18 @@ describe("GitLab token refresh failure", () => {
     const application = new CorvexServer(config, store);
     const running = application.run(controller.signal);
     try {
-      for (let i = 0; i < 20; i++) {
-        try { application.getListeningAddress(); break; } catch { await new Promise((r) => setTimeout(r, 10)); }
+      const deadline = Date.now() + 10_000;
+      let port = 0;
+      for (;;) {
+        try {
+          port = application.getListeningAddress().port;
+          break;
+        } catch (error) {
+          if (Date.now() >= deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
       }
-      const base = `http://127.0.0.1:${application.getListeningAddress().port}`;
+      const base = `http://127.0.0.1:${port}`;
       const headers = { cookie: `corvex_session=${sessionId}` };
       const first = await fetch(`${base}/api/ops/conversations?limit=1`, { headers, cache: "no-store" });
       expect(first.status).toBe(401);

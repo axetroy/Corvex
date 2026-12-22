@@ -173,4 +173,47 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
       depth: 1,
     })).rejects.toThrow(/limit 1/);
   });
+
+  it("collects only background subagent results owned by the current conversation", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-subagent-results-"));
+    store = await AppStore.open(join(directory, "state.db"));
+    const config = {
+      storage: { root: directory },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: {
+        subagentMaxConcurrent: 2, subagentMaxDepth: 1, subagentOutputChars: 8_000,
+        subagentResultChars: 1_500, subagentPatchChars: 16_000, subagentMaxSteps: 24,
+      },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const first = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const other = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "other",
+    });
+    const runA = "77777777-7777-4777-8777-777777777777";
+    const runB = "88888888-8888-4888-8888-888888888888";
+    store.startSubagentRun({
+      id: runA, conversationId: first.conversationId, turnId: first.turnId,
+      name: "explore", status: "completed", task: "a", result: "first conversation result",
+      steps: [], startedAt: "2026-11-30T00:00:00.000Z",
+    });
+    store.startSubagentRun({
+      id: runB, conversationId: other.conversationId, turnId: other.turnId,
+      name: "explore", status: "completed", task: "b", result: "other conversation secret",
+      steps: [], startedAt: "2026-11-30T00:00:01.000Z",
+    });
+    const collect = (runner as unknown as {
+      collectBackgroundResults(conversationId?: string): Promise<Array<{ jobId: string; stdout: string }>>;
+    }).collectBackgroundResults.bind(runner);
+    const results = await collect(first.conversationId);
+    expect(results.map((item) => item.jobId)).toContain(`subagent:${runA}`);
+    expect(results.map((item) => item.jobId)).not.toContain(`subagent:${runB}`);
+    expect(results.find((item) => item.jobId === `subagent:${runA}`)?.stdout).toBe("first conversation result");
+    expect(store.listUnnotifiedSubagentResults(first.conversationId)).toHaveLength(0);
+    expect(store.listUnnotifiedSubagentResults(other.conversationId).map((item) => item.runId)).toEqual([runB]);
+  });
 });

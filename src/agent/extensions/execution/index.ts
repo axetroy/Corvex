@@ -370,6 +370,11 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
         }
         const deadline = Date.now() + (params.timeoutMs ?? options.maxTimeoutMs);
         let job = await options.detached.poll(params.jobId);
+        // 后台 job 按会话隔离：jobId 属于其它会话时按不存在处理，避免读取或
+        // 标记通知他人的命令结果；旧版无归属元数据保持兼容。
+        if (job && job.conversationId && options.conversationId && job.conversationId !== options.conversationId) {
+          job = undefined;
+        }
         if (!job) {
           return { content: [{ type: "text" as const, text: `unknown jobId: ${params.jobId}` }], details: {} };
         }

@@ -454,7 +454,7 @@ export class ConversationRunner {
 
   /** 删除一个对话的常驻工作区；正在执行的对话不能删除。 */
   async removeConversationWorkspace(conversationId: string, projectId: number): Promise<boolean> {
-    if (this.running.has(conversationId)) return false;
+    if (this.hasActiveTurn(conversationId) || this.store.activeConversationIds().has(conversationId)) return false;
     this.workspaces.delete(conversationId);
     this.workspaceSizeCheckedAt.delete(conversationId);
     await this.repo.removeConversationWorkspaceById(projectId, conversationId);
@@ -1362,7 +1362,8 @@ export class ConversationRunner {
     }));
     for (const result of results) await jobs.markNotified(result.jobId);
     // 后台子代理与后台命令共用通知段，但不共用磁盘 job 存储；结果已在 SQLite。
-    for (const run of this.store.listUnnotifiedSubagentResults()) {
+    // 同样必须按会话过滤：否则会把他人的后台结果注入本会话，并误标记为已通知。
+    for (const run of this.store.listUnnotifiedSubagentResults(conversationId)) {
       results.push({
         jobId: `subagent:${run.runId}`,
         command: `subagent ${run.name}`,

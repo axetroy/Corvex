@@ -10,11 +10,15 @@ type Tool = {
   execute: (id: string, params: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>;
 };
 
-function collectTool(options: RunCommandToolOptions): Tool {
+function collectTools(options: RunCommandToolOptions): Map<string, Tool> {
   const tools = new Map<string, Tool>();
   const pi = { registerTool: (tool: Tool) => { tools.set(tool.name, tool); } } as unknown as ExtensionAPI;
   createExecutionExtension(options)(pi);
-  return tools.get("run_command")!;
+  return tools;
+}
+
+function collectTool(options: RunCommandToolOptions): Tool {
+  return collectTools(options).get("run_command")!;
 }
 
 function options(): { options: RunCommandToolOptions; run: ReturnType<typeof vi.fn> } {
@@ -105,5 +109,28 @@ describe("run_command commit guard", () => {
       expect(result.content[0]!.text, command).not.toContain("command: rejected");
     }
     expect(run).toHaveBeenCalledTimes(6);
+  });
+
+  it("does not expose or mark background jobs from another conversation", async () => {
+    const { options: opts } = options();
+    const jobId = "99999999-9999-4999-8999-999999999999";
+    const snapshot = {
+      jobId, conversationId: "conversation-a", command: "node build.js", status: "completed",
+      exitCode: 0, stdout: "secret build output", truncated: false, durationMs: 10,
+    };
+    const markNotified = vi.fn(async () => undefined);
+    const poll = vi.fn(async () => snapshot);
+    const detached = { poll, markNotified } as unknown as NonNullable<RunCommandToolOptions["detached"]>;
+
+    const otherConversation = collectTools({ ...opts, conversationId: "conversation-b", detached }).get("wait_exec")!;
+    const denied = await otherConversation.execute("w1", { jobId });
+    expect(denied.content[0]!.text).toContain("unknown jobId");
+    expect(denied.content[0]!.text).not.toContain("secret build output");
+    expect(markNotified).not.toHaveBeenCalled();
+
+    const sameConversation = collectTools({ ...opts, conversationId: "conversation-a", detached }).get("wait_exec")!;
+    const allowed = await sameConversation.execute("w2", { jobId });
+    expect(allowed.content[0]!.text).toContain("secret build output");
+    expect(markNotified).toHaveBeenCalledWith(jobId);
   });
 });

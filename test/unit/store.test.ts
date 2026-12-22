@@ -182,6 +182,42 @@ describe("AppStore", () => {
     expect(store.getActiveModelForUser("user-1")).toBeUndefined();
   });
 
+  it("用户私有模型不会被提升为全局默认模型", async () => {
+    store = await AppStore.open(":memory:");
+    const personalProvider = store.createModelProvider({
+      name: "personal", baseUrl: "https://api.personal.example/v1", apiKey: "sk-personal",
+    }, "user-1");
+    const personalModel = store.createProviderModel(personalProvider.id, {
+      name: "personal-model", contextWindow: 131_072, maxOutputTokens: 8_192,
+    }, "user-1")!;
+    expect(personalModel.active).toBe(false);
+    expect(store.getActiveModel()).toBeUndefined();
+
+    // 即使私有模型先存在，管理员创建的第一个系统模型仍应成为全局默认。
+    const systemProvider = store.createModelProvider({
+      name: "system", baseUrl: "https://api.system.example/v1", apiKey: "sk-system",
+    });
+    const systemModel = store.createProviderModel(systemProvider.id, {
+      name: "system-model", contextWindow: 131_072, maxOutputTokens: 8_192,
+    })!;
+    expect(systemModel.active).toBe(true);
+    expect(store.getActiveModel()?.model.id).toBe(systemModel.id);
+
+    // 私有模型不能通过全局激活接口成为默认，也不出现在管理员目录中。
+    expect(store.activateProviderModel(personalProvider.id, personalModel.id)).toBeUndefined();
+    expect(store.getActiveModel()?.model.id).toBe(systemModel.id);
+    expect(store.listModelProviders().map((provider) => provider.id)).toEqual([systemProvider.id]);
+
+    // 删除全部系统模型后不会把用户私有模型提升为全局默认。
+    expect(store.deleteProviderModel(systemProvider.id, systemModel.id)).toBe(true);
+    expect(store.getActiveModel()).toBeUndefined();
+    expect(store.getProviderModel(personalProvider.id, personalModel.id)?.active).toBe(false);
+
+    // 用户自己的选择仍正常生效。
+    expect(store.setUserModelSelection("user-1", personalProvider.id, personalModel.id)).toBe(true);
+    expect(store.getActiveModelForUser("user-1")?.model.id).toBe(personalModel.id);
+  });
+
   it("累计上下文治理指标", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-store-"));
     store = await AppStore.open(join(directory, "state.db"));

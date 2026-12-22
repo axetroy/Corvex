@@ -78,7 +78,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: OpsContext): void
     const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
     const draftKey = typeof body.apiKey === "string" ? body.apiKey : "";
     const providerId = typeof body.providerId === "string" ? idParam(body.providerId) : undefined;
-    const existing = providerId ? ctx.store.getModelProvider(providerId) : undefined;
+    const existing = providerId ? ctx.store.getModelProvider(providerId, "") : undefined;
     // 编辑时输入框留空表示沿用已保存的密钥；测试仍使用表单里的 Base URL。
     const apiKey = draftKey && draftKey !== secretSettingPlaceholder ? draftKey : (existing?.apiKey ?? "");
     sendJson(reply, 200, await testProviderConnection(baseUrl, apiKey));
@@ -88,7 +88,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: OpsContext): void
     const providerId = idParam((request.params as { id: string }).id);
     const body = readJsonObject(request, reply);
     if (!providerId || !body) return;
-    const provider = ctx.store.getModelProvider(providerId);
+    const provider = ctx.store.getModelProvider(providerId, "");
     if (!provider) {
       sendJson(reply, 404, { error: "model provider not found" });
       return;
@@ -122,7 +122,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: OpsContext): void
       sendJson(reply, 400, { error: "invalid model provider" });
       return;
     }
-    const existing = ctx.store.getModelProvider(providerId);
+    const existing = ctx.store.getModelProvider(providerId, "");
     if (!existing) {
       sendJson(reply, 404, { error: "model provider not found" });
       return;
@@ -144,7 +144,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: OpsContext): void
       methodNotAllowed(reply);
       return;
     }
-    if (!ctx.store.deleteModelProvider(providerId)) {
+    if (!ctx.store.getModelProvider(providerId, "") || !ctx.store.deleteModelProvider(providerId)) {
       sendJson(reply, 404, { error: "model provider not found" });
       return;
     }
@@ -160,6 +160,10 @@ export function registerModelRoutes(app: FastifyInstance, ctx: OpsContext): void
     const input = parseModelBody(body, problems);
     if (!input) {
       sendJson(reply, 400, { error: problems[0] ?? "invalid model" });
+      return;
+    }
+    if (!ctx.store.getModelProvider(providerId, "")) {
+      sendJson(reply, 404, { error: "model provider not found" });
       return;
     }
     const model = ctx.store.createProviderModel(providerId, input);
@@ -183,6 +187,10 @@ export function registerModelRoutes(app: FastifyInstance, ctx: OpsContext): void
       sendJson(reply, 400, { error: problems[0] ?? "invalid model" });
       return;
     }
+    if (!ctx.store.getModelProvider(providerId, "")) {
+      sendJson(reply, 404, { error: "model not found" });
+      return;
+    }
     const updated = ctx.store.updateProviderModel(providerId, modelId, input);
     if (!updated) {
       sendJson(reply, 404, { error: "model not found" });
@@ -200,7 +208,7 @@ export function registerModelRoutes(app: FastifyInstance, ctx: OpsContext): void
       methodNotAllowed(reply);
       return;
     }
-    if (!ctx.store.deleteProviderModel(providerId, modelId)) {
+    if (!ctx.store.getModelProvider(providerId, "") || !ctx.store.deleteProviderModel(providerId, modelId)) {
       sendJson(reply, 404, { error: "model not found" });
       return;
     }

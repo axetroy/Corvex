@@ -82,4 +82,35 @@ describe("subagent run records and trace isolation", () => {
       expect.objectContaining({ runId: second, result: "second report" }),
     );
   });
+
+  it("filters unnotified background results by conversation", async () => {
+    store = await AppStore.open(":memory:");
+    const first = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const other = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "other",
+    });
+    const runA = "55555555-5555-4555-8555-555555555555";
+    const runB = "66666666-6666-4666-8666-666666666666";
+    store.startSubagentRun({
+      id: runA, conversationId: first.conversationId, turnId: first.turnId,
+      name: "explore", status: "completed", task: "a", result: "report A",
+      steps: [], startedAt: "2026-11-30T00:00:00.000Z",
+    });
+    store.startSubagentRun({
+      id: runB, conversationId: other.conversationId, turnId: other.turnId,
+      name: "explore", status: "completed", task: "b", result: "report B",
+      steps: [], startedAt: "2026-11-30T00:00:01.000Z",
+    });
+    expect(store.listUnnotifiedSubagentResults(first.conversationId)).toMatchObject([
+      { runId: runA, result: "report A" },
+    ]);
+    expect(store.listUnnotifiedSubagentResults(other.conversationId)).toMatchObject([
+      { runId: runB, result: "report B" },
+    ]);
+    expect(store.listUnnotifiedSubagentResults()).toHaveLength(2);
+  });
 });

@@ -71,12 +71,18 @@ describe("upload API", () => {
     const controller = new AbortController();
     const running = application.run(controller.signal);
     try {
-      let base = "";
-      for (let attempt = 0; attempt < 20; attempt++) {
-        try { base = `http://127.0.0.1:${application.getListeningAddress().port}`; break; }
-        catch { await new Promise((resolve) => setTimeout(resolve, 10)); }
+      const deadline = Date.now() + 10_000;
+      let port = 0;
+      for (;;) {
+        try {
+          port = application.getListeningAddress().port;
+          break;
+        } catch (error) {
+          if (Date.now() >= deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
       }
-      expect(base).not.toBe("");
+      const base = `http://127.0.0.1:${port}`;
       const limits = await fetch(`${base}/api/ops/me/upload-limits`, { headers: ownerHeaders });
       expect(limits.status).toBe(200);
       expect((await limits.json()) as Record<string, unknown>).toMatchObject({ maxBytes: 262144, maxPerMessage: 10 });
@@ -180,15 +186,18 @@ describe("upload API", () => {
     const controller = new AbortController();
     const running = application.run(controller.signal);
     try {
-      let base = "";
-      for (let attempt = 0; attempt < 20; attempt++) {
+      const deadline = Date.now() + 10_000;
+      let port = 0;
+      for (;;) {
         try {
-          base = `http://127.0.0.1:${application.getListeningAddress().port}`;
+          port = application.getListeningAddress().port;
           break;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 10));
+        } catch (error) {
+          if (Date.now() >= deadline) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 25));
         }
       }
+      const base = `http://127.0.0.1:${port}`;
       const draft = await fetch(`${base}/api/ops/uploads/draft?filename=plan.txt&mime=text/plain`, {
         method: "POST", headers: { ...headers, "content-type": uploadContentType }, body: Buffer.from("plan body"),
       });

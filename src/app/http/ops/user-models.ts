@@ -61,6 +61,21 @@ function parseModelBody(
   return { name, contextWindow, maxOutputTokens, supportsVision: body.supportsVision === true };
 }
 
+/** 供应商连接测试只允许在安全边界内复用已保存的密钥，避免把别人的密钥带到任意地址。 */
+export function selectProviderTestKey(
+  draftKey: string,
+  baseUrl: string,
+  existing: { apiKey: string; baseUrl: string; ownerUserId: string } | undefined,
+): string {
+  if (draftKey && draftKey !== secretSettingPlaceholder) return draftKey;
+  if (!existing) return "";
+  // 用户自己的供应商可以换地址测试；系统级供应商的密钥只能在原 Base URL 上复用，
+  // 否则已登录用户可借测试接口把管理员配置的密钥发送到自己控制的主机。
+  if (existing.ownerUserId !== "") return existing.apiKey;
+  const normalized = (value: string) => value.trim().replace(/\/+$/, "");
+  return normalized(existing.baseUrl) === normalized(baseUrl) ? existing.apiKey : "";
+}
+
 function methodNotAllowed(reply: FastifyReply): void {
   sendJson(reply, 405, { error: "method not allowed" });
 }
@@ -126,8 +141,8 @@ export function registerUserModelRoutes(app: FastifyInstance, ctx: OpsContext): 
         const draftKey = typeof body.apiKey === "string" ? body.apiKey : "";
         const providerId = typeof body.providerId === "string" ? idParam(body.providerId) : undefined;
         const existing = providerId ? ctx.store.getModelProvider(providerId, user.id) : undefined;
-        // 编辑时输入框留空表示沿用已保存的密钥；系统级供应商也可能被用户测试。
-        const apiKey = draftKey && draftKey !== secretSettingPlaceholder ? draftKey : (existing?.apiKey ?? "");
+        // 编辑时输入框留空表示沿用已保存的密钥；系统级供应商只允许在原地址上测试。
+        const apiKey = selectProviderTestKey(draftKey, baseUrl, existing);
         sendJson(reply, 200, await testProviderConnection(baseUrl, apiKey));
       });
 
