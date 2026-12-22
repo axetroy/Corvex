@@ -1221,7 +1221,11 @@ export class ConversationRunner {
   /** 当前正在执行的轮次 ID；排队但未领取的轮次不算，因为没有可插话的会话。 */
   activeTurnId(conversationId: string): string | undefined {
     for (const [turnId, running] of this.running) {
-      if (running.conversationId === conversationId) return turnId;
+      if (running.conversationId !== conversationId) continue;
+      // 轮次可能已落终态但尚未从 running 表移除；此时它不再是活跃轮次，
+      // 否则新消息会误走插话通道，并在 appendUserMessage 时撞 409。
+      const status = this.store.getConversationTurnState(conversationId, turnId)?.status;
+      if (status === "queued" || status === "running") return turnId;
     }
     return undefined;
   }

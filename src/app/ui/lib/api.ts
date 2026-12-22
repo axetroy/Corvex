@@ -145,6 +145,26 @@ async function requestJson<T>(
   return await readResponse<T>(response, copy);
 }
 
+/**
+ * 发送消息遇到 409 时的错误文案映射。
+ *
+ * 后端已不再用 409 表示分支版本变化（过期轮次以 `stale` 终态落库），
+ * 因此未知冲突必须展示服务端原文，不能一律当成「分支版本已变化」误导用户。
+ */
+export function messageConflictError(body: { error?: unknown }, copy: Copy): string {
+  const serverError = typeof body.error === "string" ? body.error.trim() : "";
+  if (serverError === "conversation already has an active turn") return copy.conversationTurnActive;
+  if (serverError === "conversation turn is not running" ||
+      serverError === "conversation turn is not writable") {
+    return copy.interruptUnavailable;
+  }
+  if (serverError.includes("uploads can only be attached") ||
+      serverError.includes("wait for the current turn")) {
+    return copy.attachmentTurnActive;
+  }
+  return serverError || copy.targetChanged;
+}
+
 /** 统一的响应处理：401 跳转、错误文案提取与 JSON 解析。 */
 async function readResponse<T>(response: Response, copy: Copy): Promise<T> {
   if (!response.ok) {

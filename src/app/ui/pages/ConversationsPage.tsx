@@ -7,7 +7,7 @@ import type { BubbleItemType, PromptsItemType } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownCodeComponents } from "../components/MarkdownCode.js";
 import "./ConversationsPage.css";
-import { fetchJson, fetchJsonIfNoneMatch, fetchText, handleUnauthorized, sendBinary, sendJson } from "../lib/api.js";
+import { fetchJson, fetchJsonIfNoneMatch, fetchText, handleUnauthorized, messageConflictError, sendBinary, sendJson } from "../lib/api.js";
 import { imageUploadMaxBytes, maxUploadsPerMessage, uploadContentType, uploadUrl, type PendingAttachment } from "../../../upload-constants.js";
 import { compressImageForUpload } from "../lib/image-compress.js";
 import { formatStorageBytes as formatBytes } from "../lib/storage.js";
@@ -1429,19 +1429,7 @@ export function ConversationsPage({
       }
       if (!result.ok) {
         if (result.status === 409) {
-          const body = await result.json() as { error?: unknown };
-          if (body.error === "conversation already has an active turn") {
-            throw new Error(copy.conversationTurnActive);
-          }
-          if (body.error === "conversation turn is not running") {
-            throw new Error(copy.interruptUnavailable);
-          }
-          if (typeof body.error === "string" && (
-            body.error.includes("uploads can only be attached") || body.error.includes("wait for the current turn")
-          )) {
-            throw new Error(copy.attachmentTurnActive);
-          }
-          throw new Error(copy.targetChanged);
+          throw new Error(messageConflictError(await result.json() as { error?: unknown }, copy));
         }
         throw new Error(copy.requestFailedTemplate
           .replace("{status}", String(result.status))

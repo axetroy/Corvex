@@ -400,4 +400,33 @@ describe("conversation turn terminal state", () => {
     await expect(runner.restoreCheckpoint(conversation, created.turnId))
       .rejects.toThrow(/active/);
   });
+
+  it("does not treat a settled turn as active before in-memory cleanup finishes", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-active-"));
+    store = await AppStore.open(":memory:");
+    const created = store.createConversation({
+      projectId: 7, projectName: "group/project", targetBranch: "main",
+      headSha: "a".repeat(40), actorId: 0, request: "first",
+    });
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const hooks = createCorvexHooks();
+    const runner = new ConversationRunner(config, store, hooks);
+    let activeDuringAfterTurn: string | undefined = "not-called";
+    let stillInRunningMap = false;
+    hooks.conversationAfterTurn.tap("check-active", () => {
+      activeDuringAfterTurn = runner.activeTurnId(created.conversationId);
+      stillInRunningMap = (runner as unknown as { running: Map<string, unknown> }).running.has(created.turnId);
+    });
+
+    await expect(runner.runTurn(created.turnId, new AbortController().signal, {} as GitLabClient, "en", false))
+      .resolves.toBe(true);
+    // 终态已落库、running 表尚未清理的窗口里，不能再把该轮当作活跃轮次，
+    // 否则下一条消息会误走插话通道并收到 409。
+    expect(stillInRunningMap).toBe(true);
+    expect(activeDuringAfterTurn).toBeUndefined();
+  });
 });

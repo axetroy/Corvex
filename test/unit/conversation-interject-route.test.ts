@@ -14,14 +14,13 @@ describe("conversation interjection fallback", () => {
   let user: AuthUser;
   let enqueueFollowUp: ReturnType<typeof vi.fn>;
   let interject: ReturnType<typeof vi.fn>;
-  let addConversationMessage: ReturnType<typeof vi.fn>;
 
   afterEach(async () => {
     await app?.close();
     store?.close();
   });
 
-  it("queues the message when the steer channel is unavailable", async () => {
+  async function setup(interjectImpl: () => Promise<string>) {
     store = await AppStore.open(":memory:");
     // 发送消息要求已选择模型；落库一个带 key 的供应商/模型。
     const provider = store.createModelProvider({ name: "Test", baseUrl: "https://model.example/v1", apiKey: "k" });
@@ -35,8 +34,7 @@ describe("conversation interjection fallback", () => {
       headSha: "a".repeat(40), actorId: 0, request: "first",
     });
     enqueueFollowUp = vi.fn(() => ({ id: "queue-1" }));
-    interject = vi.fn(async () => "unavailable");
-    addConversationMessage = vi.fn();
+    interject = vi.fn(interjectImpl);
     app = Fastify();
     app.removeAllContentTypeParsers();
     app.addContentTypeParser("*", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
@@ -60,7 +58,11 @@ describe("conversation interjection fallback", () => {
     } as unknown as OpsContext;
     app.register((scope) => registerConversationRoutes(scope, ctx));
     await app.ready();
+    return created;
+  }
 
+  it("queues the message when the steer channel is unavailable", async () => {
+    const created = await setup(async () => "unavailable");
     const reply = await app.inject({
       method: "POST",
       url: `/api/ops/conversations/${created.conversationId}/messages`,
@@ -70,6 +72,20 @@ describe("conversation interjection fallback", () => {
     expect(reply.statusCode).toBe(202);
     expect(reply.json()).toMatchObject({ delivery: "queued" });
     expect(enqueueFollowUp).toHaveBeenCalledWith(created.conversationId, "supplement");
-    expect(addConversationMessage).not.toHaveBeenCalled();
+  });
+
+  it("returns a distinguishable 409 when the turn settles before the interjection is persisted", async () => {
+    const created = await setup(async () => "steer");
+    // 模拟轮次已落终态、但 running 表尚未清理：插话通道送达后持久化会失败。
+    store.claimConversationTurn(created.turnId);
+    store.failConversationTurn(created.turnId, "failed", "turn ended");
+    const reply = await app.inject({
+      method: "POST",
+      url: `/api/ops/conversations/${created.conversationId}/messages`,
+      headers: { "content-type": "application/json" },
+      payload: JSON.stringify({ message: "supplement" }),
+    });
+    expect(reply.statusCode).toBe(409);
+    expect(reply.json()).toEqual({ error: "conversation turn is not writable" });
   });
 });
