@@ -30,13 +30,17 @@ describe("conversation render performance", () => {
     expect(page).toContain("items={bubbleItems}");
   });
 
-  it("keeps the history memo stable during streaming by reading SSE maps through refs", () => {
-    // 历史段通过 ref 读取实时 map，依赖里不含 timelineByTurn/execsByTurn/scheduleCardsByTurn，
-    // 否则每 60ms flush 换新引用会让整段历史重算。
-    expect(page).toContain("const timelineByTurnRef = useRef(timelineByTurn)");
+  it("keeps the history memo stable without caching live SSE timelines", () => {
+    // 历史段只用落库快照，依赖里不含 timelineByTurn/execsByTurn/scheduleCardsByTurn，
+    // 否则每 60ms flush 换新引用会让整段历史重算；实时时间线由 streamingBubbleItems 提供。
+    expect(page).not.toContain("timelineByTurnRef");
     expect(page).toContain("const execsByTurnRef = useRef(execsByTurn)");
     expect(page).toContain("const scheduleCardsByTurnRef = useRef(scheduleCardsByTurn)");
-    expect(page).toContain("timelineByTurnRef.current[message.turnId]");
+    expect(page).toContain("const timeline = filterTimeline(persisted, message);");
+    // 实时气泡按 turnId 匹配，不依赖详情快照中可能滞后的 running 状态，
+    // 否则展开的思考块会停在旧时间线、不随 token 刷新。
+    expect(page).toContain('&& message.turnId === turnId);');
+    expect(page).not.toContain('&& message.status === "running"\n      && message.turnId === turnId');
     // 历史 useMemo 的依赖数组不得包含实时 map。
     const historyDeps = /const historyItemGroups[\s\S]*?\}\), \[([^\]]*)\]\)/.exec(page)?.[1] ?? "";
     expect(historyDeps).toContain("visibleMessages");

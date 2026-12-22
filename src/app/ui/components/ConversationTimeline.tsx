@@ -121,6 +121,29 @@ function ToolStatusIcon({ status, label }: { status: string; label: string }) {
   );
 }
 
+/**
+ * 展开动画结束后解除折叠容器的 grid 轨道与裁剪限制。
+ * 部分浏览器在 0fr→1fr 过渡完成后会把 1fr 缓存为展开瞬间的像素高度，
+ * 流式思考/终端内容继续增长时会被 overflow: hidden 裁掉，直到收起再展开才重新测量。
+ */
+function useCollapseSettled(open: boolean): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setSettled(false);
+      return;
+    }
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setSettled(true);
+      return;
+    }
+    // 略长于 180ms 的展开过渡，避免动画尚未结束就切到 block 造成跳变。
+    const timer = window.setTimeout(() => setSettled(true), 220);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  return settled;
+}
+
 /** 思考文本在流式输出时会自动贴底；一旦用户向上翻阅就停止跟随。 */
 const ThinkingContent = memo(function ThinkingContent({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -150,6 +173,7 @@ const ThinkingContent = memo(function ThinkingContent({ text }: { text: string }
 /** 一条思考：默认折叠，点开才显示内容。 */
 const ThinkingRow = memo(function ThinkingRow({ segment, copy }: { segment: ThinkingSegment; copy: Copy }) {
   const [open, setOpen] = useState(false);
+  const settled = useCollapseSettled(open);
   return (
     <div className={`conversation-thinking-row${open ? " is-open" : ""}`}>
       <button
@@ -167,7 +191,7 @@ const ThinkingRow = memo(function ThinkingRow({ segment, copy }: { segment: Thin
           </span>
         )}
       </button>
-      <div className="conversation-collapse-body">
+      <div className={`conversation-collapse-body${settled ? " is-settled" : ""}`}>
         <div className="conversation-collapse-inner">
           <div className="conversation-thinking-body">
             <ThinkingContent text={segment.text} />
@@ -189,6 +213,7 @@ const ToolRow = memo(function ToolRow({
   copy: Copy;
 }) {
   const [open, setOpen] = useState(false);
+  const settled = useCollapseSettled(open);
   const isCommand = segment.call.name === "run_command";
   const exec = isCommand ? execs?.get(segment.id) : undefined;
   return (
@@ -221,7 +246,7 @@ const ToolRow = memo(function ToolRow({
           label={translate(copy.traceStatuses, segment.call.status)}
         />
       </button>
-      <div className="conversation-collapse-body">
+      <div className={`conversation-collapse-body${settled ? " is-settled" : ""}`}>
         <div className="conversation-collapse-inner">
           <div className="conversation-tool-row-body">
           {isCommand && exec ? (
@@ -256,6 +281,77 @@ const ToolRow = memo(function ToolRow({
               <pre className="conversation-tool-call-output">{segment.call.output}</pre>
             </div>
           ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+/** 可折叠的过程组：思考与工具调用按发生顺序排列。 */
+const ProcessGroup = memo(function ProcessGroup({
+  item, isOpen, onToggle, active, copy, execs, conversationId, turnId,
+}: {
+  item: Extract<FlowItem, { type: "process" }>;
+  isOpen: boolean;
+  onToggle: () => void;
+  active: boolean;
+  copy: Copy;
+  execs?: ReadonlyMap<string, ExecDisplay>;
+  conversationId?: string;
+  turnId?: string;
+}) {
+  const settled = useCollapseSettled(isOpen);
+  const summary = summarizeProcess(item.segments, copy);
+  // 只有组内确实还有未结束的工具才转圈。轮次已结束时消息级 active 可能短暂滞后，
+  // 不能仅凭它判断「还在执行」，否则折叠的历史步骤会一直显示 Loading。
+  const hasRunningTool = item.segments.some((segment) =>
+    segment.kind === "tool" &&
+    segment.call.status === "running");
+  return (
+    <div className={`conversation-process-group${isOpen ? " is-open" : ""}`}>
+      <button
+        type="button"
+        className="conversation-process-toggle"
+        aria-expanded={isOpen}
+        onClick={onToggle}
+      >
+        <span className="conversation-tool-chevron conversation-process-chevron" aria-hidden="true">▸</span>
+        {active && hasRunningTool ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
+        {summary.steps > 0 ? (
+          <span className="conversation-process-toggle-title">
+            {copy.conversationProcessTemplate.replace("{count}", String(summary.steps))}
+          </span>
+        ) : null}
+        {summary.thinking > 0 ? (
+          <span className="conversation-process-toggle-detail">
+            {copy.conversationFlowThinking.replace("{count}", String(summary.thinking))}
+          </span>
+        ) : null}
+        {summary.text ? (
+          <span className="conversation-process-toggle-detail">{summary.text}</span>
+        ) : null}
+        {summary.failed > 0 ? (
+          <span className="conversation-flow-failed">
+            {copy.conversationFlowFailed.replace("{count}", String(summary.failed))}
+          </span>
+        ) : null}
+      </button>
+      <div className={`conversation-collapse-body${settled ? " is-settled" : ""}`}>
+        <div className="conversation-collapse-inner">
+          <div className="conversation-process-body">
+          {item.segments.map((segment) => segment.kind === "thinking" ? (
+            <ThinkingRow key={segment.key} segment={segment} copy={copy} />
+          ) : (
+            <ToolRow
+              key={segment.key}
+              segment={segment}
+              execs={execs}
+              conversationId={conversationId}
+              turnId={turnId}
+              copy={copy}
+            />
+          ))}
           </div>
         </div>
       </div>
@@ -348,62 +444,20 @@ export const ConversationTimeline = memo(function ConversationTimeline({
           );
         }
         if (item.type === "process") {
-          const summary = summarizeProcess(item.segments, copy);
-          // 只有组内确实还有未结束的工具才转圈。轮次已结束时消息级 active 可能短暂滞后，
-          // 不能仅凭它判断「还在执行」，否则折叠的历史步骤会一直显示 Loading。
-          const hasRunningTool = item.segments.some((segment) =>
-            segment.kind === "tool" &&
-            segment.call.status === "running");
           // 过程默认折叠；运行中只更新按钮上的计数，用户主动展开才看细节。
           const isOpen = expanded[item.key] ?? false;
           return (
-            <div className={`conversation-process-group${isOpen ? " is-open" : ""}`} key={item.key}>
-              <button
-                type="button"
-                className="conversation-process-toggle"
-                aria-expanded={isOpen}
-                onClick={() => setExpanded((current) => ({ ...current, [item.key]: !isOpen }))}
-              >
-                <span className="conversation-tool-chevron conversation-process-chevron" aria-hidden="true">▸</span>
-                {active && hasRunningTool ? <span className="conversation-process-spinner" aria-hidden="true" /> : null}
-                {summary.steps > 0 ? (
-                  <span className="conversation-process-toggle-title">
-                    {copy.conversationProcessTemplate.replace("{count}", String(summary.steps))}
-                  </span>
-                ) : null}
-                {summary.thinking > 0 ? (
-                  <span className="conversation-process-toggle-detail">
-                    {copy.conversationFlowThinking.replace("{count}", String(summary.thinking))}
-                  </span>
-                ) : null}
-                {summary.text ? (
-                  <span className="conversation-process-toggle-detail">{summary.text}</span>
-                ) : null}
-                {summary.failed > 0 ? (
-                  <span className="conversation-flow-failed">
-                    {copy.conversationFlowFailed.replace("{count}", String(summary.failed))}
-                  </span>
-                ) : null}
-              </button>
-              <div className="conversation-collapse-body">
-                <div className="conversation-collapse-inner">
-                  <div className="conversation-process-body">
-                  {item.segments.map((segment) => segment.kind === "thinking" ? (
-                    <ThinkingRow key={segment.key} segment={segment} copy={copy} />
-                  ) : (
-                    <ToolRow
-                      key={segment.key}
-                      segment={segment}
-                      execs={execs}
-                      conversationId={conversationId}
-                      turnId={turnId}
-                      copy={copy}
-                    />
-                  ))}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <ProcessGroup
+              key={item.key}
+              item={item}
+              isOpen={isOpen}
+              onToggle={() => setExpanded((current) => ({ ...current, [item.key]: !isOpen }))}
+              active={active}
+              copy={copy}
+              execs={execs}
+              conversationId={conversationId}
+              turnId={turnId}
+            />
           );
         }
         const segment = item.segment;

@@ -1806,11 +1806,8 @@ export function ConversationsPage({
   const visibleFrom = transcriptWindowStart(baseTranscript, visibleMessageCount);
   const visibleMessages = useMemo(() => baseTranscript.slice(visibleFrom), [baseTranscript, visibleFrom]);
 
-  // 历史段通过 ref 读取实时 SSE map：正在流式的轮次其历史分组会被 streamingBubbleItems
-  // 原位替换，所以历史段无需在每次 60ms flush 时跟着换引用重算。
-  // ref 始终指向最新 map，但历史 useMemo 的依赖里不含它们，流式期间保持引用稳定。
-  const timelineByTurnRef = useRef(timelineByTurn);
-  timelineByTurnRef.current = timelineByTurn;
+  // 历史段只读落库快照；正在流式的轮次由 streamingBubbleItems 原位替换，
+  // 不再通过 ref 偷读实时 map（useMemo 依赖不含 ref，会缓存住旧时间线）。
   const execsByTurnRef = useRef(execsByTurn);
   execsByTurnRef.current = execsByTurn;
   const scheduleCardsByTurnRef = useRef(scheduleCardsByTurn);
@@ -1906,11 +1903,8 @@ export function ConversationsPage({
     // 窗口第一条消息的上一轮可能在窗口之外，仍要从完整记录里取，检查点才对得上。
     const previousTurnId = baseTranscript[visibleFrom + index - 1]?.turnId ?? undefined;
     const persisted = persistedTimelineFor(message);
-    // 历史段读 ref 里的实时 map（正在流式的轮次其历史副本会被丢弃）；依赖不含 map 本身。
-    const timeline = filterTimeline(
-      message.turnId ? timelineByTurnRef.current[message.turnId] ?? persisted : persisted,
-      message,
-    );
+    // 历史段只用落库快照；实时思考/工具由 streamingBubbleItems 提供，避免 ref 缓存导致展开后不刷新。
+    const timeline = filterTimeline(persisted, message);
     // 已结束轮次从落库输出回放 exec；运行中轮次走流式分支。
     const execs = replayExecsFromProcess(message.process);
     const { cards, cardKeys } = scheduledCardsFor(message);
@@ -1944,8 +1938,9 @@ export function ConversationsPage({
   const streamingBubbleItems: BubbleItemType[] = useMemo(() => {
     const turnId = streamedReply?.turnId;
     if (!turnId) return [];
+    // 只按 turnId 匹配助手消息：详情快照里的 status 可能滞后于 SSE（仍是 queued 或已变终态），
+    // 若要求 status === running 就会退回历史分组，展开的思考块将停在旧快照不随 token 刷新。
     const index = visibleMessages.findIndex((message) => message.role === "assistant"
-      && message.status === "running"
       && message.turnId === turnId);
     if (index < 0) return [];
     const message = visibleMessages[index];

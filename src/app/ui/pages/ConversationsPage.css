@@ -814,6 +814,13 @@
   overflow: hidden;
 }
 
+/* 展开动画结束后解除 grid 轨道与裁剪，流式思考/终端内容增长时高度始终跟随。 */
+.conversation-collapse-body.is-settled,
+.conversation-collapse-body.is-settled > .conversation-collapse-inner {
+  display: block;
+  overflow: visible;
+}
+
 .conversation-process-group.is-open > .conversation-collapse-body,
 .conversation-thinking-row.is-open > .conversation-collapse-body,
 .conversation-tool-row.is-open > .conversation-collapse-body {

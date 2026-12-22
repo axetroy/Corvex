@@ -273,6 +273,9 @@ describe("operations UI trace reconstruction", () => {
     expect(css).toContain("grid-template-rows: 0fr");
     expect(css).toContain("grid-template-rows: 1fr");
     expect(css).toContain("transform: rotate(90deg)");
+    // 展开动画结束后解除 grid 轨道与裁剪，流式内容增长时高度才不会被缓存旧值裁掉。
+    expect(source).toContain("useCollapseSettled");
+    expect(css).toContain(".conversation-collapse-body.is-settled");
   });
 
   it("gives tool calls and thinking rows a leading kind icon", () => {
