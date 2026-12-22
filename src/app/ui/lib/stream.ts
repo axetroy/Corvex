@@ -39,7 +39,14 @@ export function parseSseFrames(buffer: string): {
       typeof event.text === "string" &&
       typeof event.reset === "boolean"
     ) {
-      events.push({ type: event.type, reset: event.reset, text: event.text });
+      events.push({
+        type: event.type,
+        reset: event.reset,
+        text: event.text,
+        ...(event.type === "thinking" && typeof event.durationMs === "number"
+          ? { durationMs: event.durationMs }
+          : {}),
+      });
     } else if (event.type === "exec" && typeof event.execId === "string" && typeof event.chunk === "string" && (event.stream === "stdout" || event.stream === "stderr")) {
       events.push({
         type: "exec",

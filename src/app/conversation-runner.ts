@@ -1111,9 +1111,13 @@ export class ConversationRunner {
     } else {
       const events = this.streamSnapshots.get(turnId) ?? [];
       const previous = events.at(-1);
-      // 同一个 token 流里的连续文本事件只需保留最新一条，避免快照无限增长。
+      // 同一个 token 流里的连续文本/思考事件只需保留最新一条：两者携带的都是累计全文，
+      // 思考阶段逐 token 推送时若每条都留档，快照与重连回放会按输出长度平方级膨胀。
+      // 保留首条的 reset 语义，否则重连回放时前端找不到起点，会丢掉整段思考/文本。
       if (event.type === "text" && previous?.type === "text") {
-        events[events.length - 1] = event;
+        events[events.length - 1] = { ...event, reset: previous.reset };
+      } else if (event.type === "thinking" && previous?.type === "thinking" && !event.reset) {
+        events[events.length - 1] = { ...event, reset: previous.reset };
       } else if (event.type === "subagent" && previous?.type === "subagent" &&
         previous.subagent.id === event.subagent.id) {
         // 同一子代理的活动只保留最新快照；UI 也按 id 合并，重连无需回放每一条增量。

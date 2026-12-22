@@ -429,4 +429,34 @@ describe("conversation turn terminal state", () => {
     expect(stillInRunningMap).toBe(true);
     expect(activeDuringAfterTurn).toBeUndefined();
   });
+
+  it("compacts consecutive cumulative thinking events in the stream snapshot", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-thinking-snapshot-"));
+    store = await AppStore.open(":memory:");
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const runner = new ConversationRunner(config, store, createCorvexHooks());
+    const publish = (runner as unknown as {
+      publishStream: (turnId: string, event: unknown) => void;
+    }).publishStream.bind(runner);
+    const turnId = "turn-thinking-1";
+    publish(turnId, { type: "thinking", reset: true, text: "" });
+    publish(turnId, { type: "thinking", reset: false, text: "第一步" });
+    publish(turnId, { type: "thinking", reset: false, text: "第一步第二步" });
+    publish(turnId, { type: "thinking", reset: false, text: "第一步第二步", durationMs: 1234 });
+    publish(turnId, { type: "thinking", reset: true, text: "" });
+    publish(turnId, { type: "thinking", reset: false, text: "第二轮思考" });
+
+    const replayed: Array<{ type: string; reset?: boolean; text?: string; durationMs?: number }> = [];
+    runner.subscribeTurn(turnId, (event) => replayed.push(event));
+
+    // 同一轮思考只保留最新累计文本并保留首条 reset；新一轮 reset 另起一条。
+    expect(replayed).toEqual([
+      { type: "thinking", reset: true, text: "第一步第二步", durationMs: 1234 },
+      { type: "thinking", reset: true, text: "第二轮思考" },
+    ]);
+  });
 });

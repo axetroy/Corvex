@@ -32,6 +32,17 @@ describe("operations UI conversation stream", () => {
     ]);
   });
 
+  it("preserves thinking duration on final cumulative events", () => {
+    const parsed = parseSseFrames(
+      'data: {"type":"thinking","reset":false,"text":"先读代码"}\n\n' +
+      'data: {"type":"thinking","reset":false,"text":"先读代码","durationMs":179.4}\n\n',
+    );
+    expect(parsed.events).toEqual([
+      { type: "thinking", reset: false, text: "先读代码" },
+      { type: "thinking", reset: false, text: "先读代码", durationMs: 179.4 },
+    ]);
+  });
+
   it("parses tool start and end events with their call id", () => {
     const parsed = parseSseFrames(
       'data: {"type":"tool","tool":{"id":"call-1","name":"read_file","input":"{\\"path\\":\\"a.ts\\"}","status":"running","durationMs":null}}\n\n' +
