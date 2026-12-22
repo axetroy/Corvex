@@ -7,6 +7,7 @@ import type { CorvexConfig } from "../../src/config/config.js";
 import { createSteerChannel, getAgentToolAccess, maxAgentPromptBytes, PiAgent } from "../../src/agent/pi.js";
 import { AppStore } from "../../src/store.js";
 import { createCorvexHooks } from "../../src/app/hooks.js";
+import { isTimeoutError } from "../../src/agent/timeout.js";
 import type { ConversationStreamTool } from "../../src/model.js";
 
 function configureTestModelCredentials(store: AppStore, baseUrl: string): void {
@@ -17,6 +18,30 @@ function configureTestModelCredentials(store: AppStore, baseUrl: string): void {
     maxOutputTokens: 4096,
   });
   if (!model) throw new Error("failed to create test model");
+}
+
+/** 空闲超时相关用例的最小配置，避免每个用例重复整份模板。 */
+function createIdleTimeoutTestConfig(
+  directory: string,
+  overrides: Partial<CorvexConfig["agent"]> = {},
+): CorvexConfig {
+  return {
+    server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
+    operations: { username: "", password: "" },
+    gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
+    storage: { root: directory, database: join(directory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
+    agent: {
+      responseLanguage: "en", providerName: "Acme Models", requestTimeout: 500, sessionTimeout: 30_000,
+      responseStallTimeout: 10_000, maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false,
+      webBlockedHosts: [], skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
+      turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
+      summaryEnabled: false, ...overrides,
+    },
+    review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
+    events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
+    fix: { enabled: false, maxPatchBytes: 128 << 10 },
+    issue: { implementEnabled: false, historyComments: 20 },
+  } satisfies CorvexConfig;
 }
 
 describe("PiAgent", () => {
@@ -1199,23 +1224,7 @@ describe("PiAgent", () => {
     });
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("test API server has no TCP address");
-    const config = {
-      server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
-      operations: { username: "", password: "" },
-      gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
-      storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
-      agent: {
-        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 500, sessionTimeout: 30_000,
-        responseStallTimeout: 10_000, maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false,
-        webBlockedHosts: [], skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
-        turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
-        summaryEnabled: false,
-      },
-      review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
-      events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
-      fix: { enabled: false, maxPatchBytes: 128 << 10 },
-      issue: { implementEnabled: false, historyComments: 20 },
-    } satisfies CorvexConfig;
+    const config = createIdleTimeoutTestConfig(temporaryDirectory);
     store = await AppStore.open(":memory:");
     configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const startedAt = Date.now();
@@ -1264,23 +1273,9 @@ describe("PiAgent", () => {
     });
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("test API server has no TCP address");
-    const config = {
-      server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
-      operations: { username: "", password: "" },
-      gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
-      storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
-      agent: {
-        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 400, sessionTimeout: 30_000,
-        responseStallTimeout: 0, maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false,
-        webBlockedHosts: [], skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
-        turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
-        summaryEnabled: false,
-      },
-      review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
-      events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
-      fix: { enabled: false, maxPatchBytes: 128 << 10 },
-      issue: { implementEnabled: false, historyComments: 20 },
-    } satisfies CorvexConfig;
+    const config = createIdleTimeoutTestConfig(temporaryDirectory, {
+      requestTimeout: 400, responseStallTimeout: 0,
+    });
     store = await AppStore.open(":memory:");
     configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
     const result = await new PiAgent(config, store).generate({
@@ -1330,11 +1325,14 @@ describe("PiAgent", () => {
     } satisfies CorvexConfig;
     store = await AppStore.open(":memory:");
     configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
-    await expect(new PiAgent(config, store).generate({
+    // 无响应看门狗与单次请求空闲超时统一上抛 TimeoutError，让 Runner 归入 timed_out 终态。
+    const error = await new PiAgent(config, store).generate({
       taskType: "conversation",
       systemPrompt: "Be concise.",
       userPrompt: "hello",
-    }, temporaryDirectory)).rejects.toThrow(/No model output/);
+    }, temporaryDirectory).catch((cause: unknown) => cause);
+    expect(isTimeoutError(error)).toBe(true);
+    expect(String(error)).toContain("No model output");
   }, 15_000);
 
   it("fails with an actionable error when no model API key is configured", async () => {

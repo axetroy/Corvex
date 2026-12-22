@@ -339,7 +339,9 @@ export class ConversationRunner {
       console.error("conversation turn failed before completion", { turnId, error: reason });
       try {
         const status = this.store.getConversationTurnState(turn.conversationId, turnId)?.status;
-        if (status === "running") this.store.failConversationTurn(turnId, "failed", reason);
+        if (status === "running") {
+          this.store.failConversationTurn(turnId, isTimeoutError(error) ? "timed_out" : "failed", reason);
+        }
       } catch (stateError) {
         console.warn("conversation turn terminal state could not be saved", {
           turnId, error: errorMessage(stateError),

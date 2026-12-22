@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationRunner } from "../../src/app/conversation-runner.js";
 import { createCorvexHooks } from "../../src/app/hooks.js";
+import { TimeoutError } from "../../src/agent/timeout.js";
 import type { CorvexConfig } from "../../src/config/config.js";
 import type { GitLabClient } from "../../src/gitlab/client.js";
 import { AppStore } from "../../src/store.js";
@@ -46,6 +47,35 @@ describe("conversation turn terminal state", () => {
 
     await expect(runner.runTurn(created.turnId, new AbortController().signal, gitlab, "en", false)).resolves.toBe(true);
     expect(store.getConversationTurn(created.conversationId, created.turnId)?.status).toBe("failed");
+    expect(runner.activeTurnId(created.conversationId)).toBeUndefined();
+  });
+
+  it("marks a turn timed_out when a TimeoutError reaches the runner", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-turn-timeout-"));
+    store = await AppStore.open(":memory:");
+    const created = store.createConversation({
+      projectId: 7,
+      projectName: "group/project",
+      targetBranch: "main",
+      headSha: "a".repeat(40),
+      actorId: 0,
+      request: "Fix the parser",
+    });
+    const config = {
+      storage: { root: directory, database: join(directory, "state.db") },
+      gitlab: { baseUrl: "https://gitlab.example.com" },
+      agent: { responseLanguage: "en", contextWindow: 131_072 },
+    } as unknown as CorvexConfig;
+    const hooks = createCorvexHooks();
+    hooks.conversationBeforeTurn.tap("test-timeout", () => {
+      throw new TimeoutError("model response stall", 800, "No model output for 1s; the turn was aborted");
+    });
+    const runner = new ConversationRunner(config, store, hooks);
+    const gitlab = {} as unknown as GitLabClient;
+
+    // PiAgent 的请求空闲超时与无响应看门狗都上抛 TimeoutError，Runner 必须落到 timed_out 终态。
+    await expect(runner.runTurn(created.turnId, new AbortController().signal, gitlab, "en", false)).resolves.toBe(true);
+    expect(store.getConversationTurn(created.conversationId, created.turnId)?.status).toBe("timed_out");
     expect(runner.activeTurnId(created.conversationId)).toBeUndefined();
   });
 

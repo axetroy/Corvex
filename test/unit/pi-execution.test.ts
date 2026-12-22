@@ -149,7 +149,10 @@ describe("PiAgent run_command integration", () => {
     expect(audit.some((entry) => entry.action === "command_execution" && entry.result.includes("EXEC_OK"))).toBe(true);
   });
 
-  it("does not apply the response stall watchdog while a tool is running", async () => {
+  async function runToolWithTimeouts(
+    requestTimeout: number,
+    responseStallTimeout: number,
+  ): Promise<{ content: string; requestCount: number }> {
     directory = await mkdtemp(join(tmpdir(), "corvex-pi-stall-tool-"));
     let requestCount = 0;
     server = createServer((request, response) => {
@@ -193,8 +196,8 @@ describe("PiAgent run_command integration", () => {
       storage: { root: directory, database: join(directory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
       agent: {
         responseLanguage: "en",
-        requestTimeout: 5_000, sessionTimeout: 10_000, maxOutputTokens: 256,
-        responseStallTimeout: 500, // 0.5s：命令执行 1.2s，若看门狗不暂停就会被误判。
+        requestTimeout, sessionTimeout: 10_000, maxOutputTokens: 256,
+        responseStallTimeout,
         dailyTokenBudget: 0, webEnabled: false, webBlockedHosts: [], webSearchEnabled: false,
         webSearchMaxQueries: 5, skillPaths: [], contextWindow: 32_768, maxInputTokens: 0,
         historyTokenBudget: 8_000, turnToolResultBytes: 64 << 10, compactionReserveTokens: 0,
@@ -230,7 +233,20 @@ describe("PiAgent run_command integration", () => {
         workspace: { projectId: 7, workspaceName: `conversation-${conversation.conversationId}`, path: directory, headSha: "a".repeat(40) },
       },
     );
+    return { content: result.content, requestCount };
+  }
+
+  it("does not apply the response stall watchdog while a tool is running", async () => {
     // 工具执行 1.2s > stall 0.5s，但不应被 stall 看门狗中止。
-    expect(result.content).toBe("Done.");
+    const { content } = await runToolWithTimeouts(5_000, 500);
+    expect(content).toBe("Done.");
+  }, 15_000);
+
+  it("releases the request idle timer before a long tool execution", async () => {
+    // 工具执行 1.2s > requestTimeout 0.4s，且关闭 stall 看门狗；
+    // 若已结束的请求计时器未释放，工具执行途中就会把整轮误判为超时。
+    const { content, requestCount } = await runToolWithTimeouts(400, 0);
+    expect(content).toBe("Done.");
+    expect(requestCount).toBe(2);
   }, 15_000);
 });

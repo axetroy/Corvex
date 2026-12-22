@@ -29,7 +29,7 @@ import { createStreamBridgeExtension } from "./extensions/stream-bridge/index.js
 import { createTaskObserveExtension } from "./extensions/task-observe/index.js";
 import { createToolLoopExtension } from "./extensions/tool-loop/index.js";
 import { createDateTimeExtension } from "./extensions/datetime/index.js";
-import { timeoutAfter, type TimeoutHandle } from "./timeout.js";
+import { timeoutAfter, TimeoutError, type TimeoutHandle } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension } from "./extensions/skill/index.js";
 import { createFollowupsExtension } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
@@ -1710,9 +1710,12 @@ export class PiAgent {
           }
           const idleMs = performance.now() - lastActivityAt;
           if (idleMs >= stallMs) {
-            stallController.abort(new Error(noticeLanguage === "zh-CN"
-              ? `模型超过 ${stallSeconds} 秒无输出，已中止本轮`
-              : `No model output for ${stallSeconds}s; the turn was aborted`));
+            // 与单次请求空闲超时统一为 TimeoutError，让「无输出」与「请求空闲」
+            // 都归入 timed_out 终态，而不是因阈值竞态在 failed / timed_out 间摇摆。
+            stallController.abort(new TimeoutError("model response stall", stallMs,
+              noticeLanguage === "zh-CN"
+                ? `模型超过 ${stallSeconds} 秒无输出，已中止本轮`
+                : `No model output for ${stallSeconds}s; the turn was aborted`));
             return;
           }
           const idleSeconds = Math.floor(idleMs / 1000);
