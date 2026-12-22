@@ -92,7 +92,7 @@ worktree 淘汰不会触碰仍有排队或运行中轮次的对话；空闲 work
 | `agent_submodule_allowed_hosts` | origin 列表 | 额外允许只读拉取的子模块 origin（如 `http://192.168.0.10:8080`）；GitLab 同源始终允许。 |
 | `agent_submodule_host_tokens` | 密钥 JSON 对象 | 为允许的 origin 配置专用只读 token；登录用户的 GitLab 令牌绝不会发给其它主机。 |
 | `reasoning_enabled` | 布尔值 | 让模型在工具调用之间推理；默认开启。 |
-| `agent_request_timeout` | 1–3,600 秒 | 模型请求超时；界面以秒填写、以毫秒保存。 |
+| `agent_request_timeout` | 1–3,600 秒 | 单次模型请求的空闲超时；收到响应头、正文、思考或工具活动时续期，慢模型持续流式输出不会被中断。界面以秒填写、以毫秒保存，默认 `300`。 |
 | `agent_session_timeout` | 1–86,400 秒 | 会话空闲超时，模型有活动时续期；界面以秒填写、以毫秒保存。 |
 | `agent_session_max_wall_time` | 0–604,800 秒 | 单轮墙钟硬顶；`0` 表示不限制；界面以秒填写、以毫秒保存。 |
 | `agent_response_stall_timeout` | 0–3,600 秒 | 模型持续无输出（响应头、正文或工具调用）超过该时长时中止本轮，空闲期间显示等待提示；`0` 关闭看门狗，默认 `180`。 |

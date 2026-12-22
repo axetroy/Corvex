@@ -92,7 +92,7 @@ Tunable settings are edited in the console **Settings** page and stored in the S
 | `agent_submodule_allowed_hosts` | List of origins | Extra read-only submodule origins (e.g. `http://192.168.0.10:8080`); same-origin GitLab is always allowed. |
 | `agent_submodule_host_tokens` | Secret JSON object | Maps an allowed origin to a dedicated read-only token; the signed-in user's GitLab token is never sent to other hosts. |
 | `reasoning_enabled` | Boolean | Let the model reason between tool calls; default on. |
-| `agent_request_timeout` | 1–3,600 seconds | Model request timeout; entered in seconds, stored in milliseconds. |
+| `agent_request_timeout` | 1–3,600 seconds | Idle timeout for one model request; resets on response headers, text, thinking or tool activity, so slow models streaming continuously are not cut off. Entered in seconds, stored in milliseconds. Default `300`. |
 | `agent_session_timeout` | 1–86,400 seconds | Session idle timeout; resets on model activity. Entered in seconds, stored in milliseconds. |
 | `agent_session_max_wall_time` | 0–604,800 seconds | Hard wall-clock limit for one turn; `0` disables it. Entered in seconds, stored in milliseconds. |
 | `agent_response_stall_timeout` | 0–3,600 seconds | Abort a turn when the model produces no output (headers, text or tool calls) for this long; the console shows a waiting notice while idle. `0` disables the watchdog. Default `180`. |

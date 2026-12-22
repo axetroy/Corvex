@@ -410,7 +410,7 @@ describe("PiAgent", () => {
         undefined,
         { scope: { turnId: event.id }, attempt: event.attemptCount, taskType: event.type },
       ),
-    ).rejects.toThrow("Pi agent run failed");
+    ).rejects.toThrow("model request timed out");
     expect(Date.now() - timeoutStartedAt).toBeLessThan(4000);
     expect(store.getConversationTurn(event.conversationId, event.id)?.trajectory[0]).toMatchObject({
       kind: "llm",
@@ -1149,6 +1149,84 @@ describe("PiAgent", () => {
   it("still reports a loop when the same tool is called with identical arguments", async () => {
     const { notices } = await toolLoopNotices(false);
     expect(notices.some((text) => text.includes("same arguments"))).toBe(true);
+  }, 15_000);
+
+  it("keeps a streaming model response alive past the per-request idle timeout", async () => {
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-stream-idle-"));
+    let requestCount = 0;
+    server = createServer((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        if (request.url === "/tokenize") {
+          response.writeHead(404, { "content-type": "application/json" });
+          response.end("{}");
+          return;
+        }
+        requestCount++;
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        const sendChunk = (content: string, finishReason: string | null, usage?: object) => {
+          response.write(`data: ${JSON.stringify({
+            id: "chatcmpl-stream",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "test-model",
+            choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: finishReason }],
+            ...(usage ? { usage } : {}),
+          })}\n\n`);
+        };
+        // 每 80ms 推送一段内容，总时长超过 500ms 的单次请求空闲超时。
+        let step = 0;
+        const timer = setInterval(() => {
+          if (response.destroyed) {
+            clearInterval(timer);
+            return;
+          }
+          step++;
+          if (step <= 12) {
+            sendChunk(`a${step}`, null);
+          } else {
+            clearInterval(timer);
+            sendChunk("", "stop", { prompt_tokens: 10, completion_tokens: 12, total_tokens: 22 });
+            response.end("data: [DONE]\n\n");
+          }
+        }, 80);
+        response.once("close", () => clearInterval(timer));
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server!.once("error", reject);
+      server!.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("test API server has no TCP address");
+    const config = {
+      server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
+      operations: { username: "", password: "" },
+      gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
+      storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
+      agent: {
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 500, sessionTimeout: 30_000,
+        responseStallTimeout: 10_000, maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false,
+        webBlockedHosts: [], skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
+        turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
+        summaryEnabled: false,
+      },
+      review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
+      events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
+      fix: { enabled: false, maxPatchBytes: 128 << 10 },
+      issue: { implementEnabled: false, historyComments: 20 },
+    } satisfies CorvexConfig;
+    store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
+    const startedAt = Date.now();
+    const result = await new PiAgent(config, store).generate({
+      taskType: "conversation",
+      systemPrompt: "Be concise.",
+      userPrompt: "Stream slowly.",
+    }, temporaryDirectory);
+    expect(Date.now() - startedAt).toBeGreaterThan(config.agent.requestTimeout);
+    expect(result.content).toBe(Array.from({ length: 12 }, (_, index) => `a${index + 1}`).join(""));
+    expect(requestCount).toBe(1);
   }, 15_000);
 
   it("aborts a stalled turn with a clear error instead of waiting for SDK retries", async () => {

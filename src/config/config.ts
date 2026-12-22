@@ -229,7 +229,7 @@ const defaults: CorvexConfig = {
     llmRetryMaxAttempts: 3,
     llmRetryBaseDelayMs: 1_000,
     llmRetryMaxDelayMs: 30_000,
-    requestTimeout: 120_000,
+    requestTimeout: 300_000,
     sessionTimeout: 30 * 60_000,
     sessionMaxWallTime: 0,
     responseStallTimeout: 3 * 60_000,

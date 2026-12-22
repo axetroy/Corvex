@@ -29,7 +29,7 @@ import { createStreamBridgeExtension } from "./extensions/stream-bridge/index.js
 import { createTaskObserveExtension } from "./extensions/task-observe/index.js";
 import { createToolLoopExtension } from "./extensions/tool-loop/index.js";
 import { createDateTimeExtension } from "./extensions/datetime/index.js";
-import { timeoutAfter } from "./timeout.js";
+import { timeoutAfter, type TimeoutHandle } from "./timeout.js";
 import { buildSkillCatalogSection, createSkillExtension } from "./extensions/skill/index.js";
 import { createFollowupsExtension } from "./extensions/followups/index.js";
 import { createClaimVerificationExtension } from "./extensions/claim-verification/index.js";
@@ -544,9 +544,11 @@ export class PiAgent {
     // 无响应看门狗独立于上级信号：超时后中止当前会话，让轮次尽快以明确错误收尾，
     // 而不是在「运行中」状态下空等 SDK 多次重试。
     const stallController = new AbortController();
+    // 单次模型请求的空闲超时也经此信号上抛，让上层拿到 TimeoutError 并归入 timed_out 终态。
+    const requestAbortController = new AbortController();
     const signal = parentSignal
-      ? AbortSignal.any([parentSignal, stallController.signal])
-      : stallController.signal;
+      ? AbortSignal.any([parentSignal, stallController.signal, requestAbortController.signal])
+      : AbortSignal.any([stallController.signal, requestAbortController.signal]);
     const agentDir = resolve(join(config.storage.root, "pi-agent"));
     // 对话轮次恢复同一会话的完整消息（含 tool_use/tool_result），而不是每轮新会话 + 文本历史。
     const sessionKey = request.taskType === "conversation" && request.conversationId && !request.noTools && !request.subagent
@@ -666,8 +668,12 @@ export class PiAgent {
       undiciFetch(input as string | URL, { ...init, dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
     // 任意模型活动（响应头、正文、思考、工具调用）都会重置看门狗计时。
     let lastActivityAt = performance.now();
+    // 单次模型请求的空闲计时器：慢模型的流式输出只要持续有活动就续期，
+    // 不把「生成耗时较长」误判成超时；总时长的硬顶由 sessionMaxWallTime 控制。
+    let activeRequestTimer: TimeoutHandle | undefined;
     const markActivity = () => {
       lastActivityAt = performance.now();
+      activeRequestTimer?.refresh();
       onActivity?.();
     };
     // 工具执行期间模型本就在等待：工具自带 timeout，不能被"模型无输出"看门狗抢先中止。
@@ -688,7 +694,14 @@ export class PiAgent {
       responseHeadersMs?: number;
     } | undefined;
     const requestOptions = (options: StreamOptions | undefined) => {
-      const timeoutSignal = timeoutAfter(requestTimeout, "model request").signal;
+      activeRequestTimer?.dispose();
+      const requestTimer = timeoutAfter(requestTimeout, "model request");
+      activeRequestTimer = requestTimer;
+      requestTimer.signal.addEventListener("abort", () => {
+        if (!requestAbortController.signal.aborted) {
+          requestAbortController.abort(requestTimer.signal.reason);
+        }
+      }, { once: true });
       const requestStartedAtMono = performance.now();
       const requestStartedAt = new Date().toISOString();
       const requestTiming: {
@@ -700,9 +713,8 @@ export class PiAgent {
       return {
         ...options,
         signal: options?.signal
-          ? AbortSignal.any([options.signal, timeoutSignal])
-          : timeoutSignal,
-        timeoutMs: requestTimeout,
+          ? AbortSignal.any([options.signal, requestTimer.signal])
+          : requestTimer.signal,
         fetch: timedFetch,
         onResponse: async (response: Parameters<NonNullable<StreamOptions["onResponse"]>>[0], responseModel: Parameters<NonNullable<StreamOptions["onResponse"]>>[1]) => {
           markActivity();
@@ -1840,6 +1852,7 @@ export class PiAgent {
       signal?.removeEventListener("abort", abort);
       unsubscribe();
       if (stallTimer) clearInterval(stallTimer);
+      activeRequestTimer?.dispose();
       void dispatcher.close();
       if (activeModelCall) {
         const endedAt = performance.now();

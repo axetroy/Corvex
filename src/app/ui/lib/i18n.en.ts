@@ -956,7 +956,7 @@ export const en = {
   settingsUnitBytes: "bytes",
   settingsUnitSeconds: "s",
   settingsAgentRequestTimeout: "Model request timeout",
-  settingsAgentRequestTimeoutHint: "Upper bound for one model request, including SDK retries.",
+  settingsAgentRequestTimeoutHint: "Idle timeout for one model request; resets on model output or tool activity so slow models streaming continuously are not cut off.",
   settingsAgentSessionTimeout: "Agent session idle timeout",
   settingsAgentSessionTimeoutHint: "Resets on model activity; a turn ends only after this long without progress.",
   settingsAgentSessionMaxWallTime: "Agent session wall-clock limit",

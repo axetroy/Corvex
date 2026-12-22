@@ -959,7 +959,7 @@ export const zhCN: Copy = {
   settingsUnitBytes: "字节",
   settingsUnitSeconds: "秒",
   settingsAgentRequestTimeout: "模型请求超时",
-  settingsAgentRequestTimeoutHint: "单次模型请求的上限，包含 SDK 重试。",
+  settingsAgentRequestTimeoutHint: "单次模型请求持续无响应的上限，收到模型输出或工具活动时续期；慢模型持续输出不会中断。",
   settingsAgentSessionTimeout: "Agent 会话空闲超时",
   settingsAgentSessionTimeoutHint: "模型有活动时自动续期；只有持续这么久没有进展才结束本轮。",
   settingsAgentSessionMaxWallTime: "Agent 会话总时长上限",
