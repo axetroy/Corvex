@@ -1229,6 +1229,69 @@ describe("PiAgent", () => {
     expect(requestCount).toBe(1);
   }, 15_000);
 
+  it("releases the per-request idle timer while waiting for an SDK auto retry", async () => {
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-retry-idle-"));
+    let requestCount = 0;
+    server = createServer((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        if (request.url === "/tokenize") {
+          response.writeHead(404, { "content-type": "application/json" });
+          response.end("{}");
+          return;
+        }
+        requestCount++;
+        if (requestCount === 1) {
+          response.writeHead(429, { "content-type": "application/json", "retry-after": "1" });
+          response.end(JSON.stringify({ error: { message: "rate limited", type: "rate_limit_error" } }));
+          return;
+        }
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write(`data: ${JSON.stringify({
+          id: "chatcmpl-retry",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "test-model",
+          choices: [{ index: 0, delta: { role: "assistant", content: "recovered" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 },
+        })}\n\n`);
+        response.end("data: [DONE]\n\n");
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server!.once("error", reject);
+      server!.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("test API server has no TCP address");
+    const config = {
+      server: { listen: "127.0.0.1:8080", readTimeout: 5000, shutdownTimeout: 30000 },
+      operations: { username: "", password: "" },
+      gitlab: { baseUrl: "https://gitlab.example.com", blockedUserIds: [], botUsername: "" },
+      storage: { root: temporaryDirectory, database: join(temporaryDirectory, "state.db"), retentionDays: 90, auditRetentionDays: 365 },
+      agent: {
+        responseLanguage: "en", providerName: "Acme Models", requestTimeout: 400, sessionTimeout: 30_000,
+        responseStallTimeout: 0, maxOutputTokens: 4096, dailyTokenBudget: 0, webEnabled: false,
+        webBlockedHosts: [], skillPaths: [], contextWindow: 131_072, maxInputTokens: 0, historyTokenBudget: 24_000,
+        turnToolResultBytes: 2 << 20, compactionReserveTokens: 16_384, compactionKeepRecentTokens: 20_000,
+        summaryEnabled: false,
+      },
+      review: { maxFiles: 100, maxFindings: 30, maxContextBytes: 2 << 20, batchConcurrency: 2 },
+      events: { pollInterval: 2000, eventTimeout: 30 * 60_000 },
+      fix: { enabled: false, maxPatchBytes: 128 << 10 },
+      issue: { implementEnabled: false, historyComments: 20 },
+    } satisfies CorvexConfig;
+    store = await AppStore.open(":memory:");
+    configureTestModelCredentials(store, `http://127.0.0.1:${address.port}/v1`);
+    const result = await new PiAgent(config, store).generate({
+      taskType: "conversation",
+      systemPrompt: "Be concise.",
+      userPrompt: "Retry after rate limit.",
+    }, temporaryDirectory);
+    expect(requestCount).toBe(2);
+    expect(result.content).toBe("recovered");
+  }, 15_000);
+
   it("aborts a stalled turn with a clear error instead of waiting for SDK retries", async () => {
     temporaryDirectory = await mkdtemp(join(tmpdir(), "corvex-pi-stall-"));
     server = createServer((request, response) => {

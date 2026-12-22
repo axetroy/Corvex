@@ -48,8 +48,10 @@ export function timeoutAfter(ms: number, label: string): TimeoutHandle {
   const duration = Number.isFinite(ms) && ms > 0 ? Math.max(1, Math.trunc(ms)) : 1;
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
+  let disposed = false;
   const arm = () => {
     timer = setTimeout(() => {
+      timer = undefined;
       controller.abort(new TimeoutError(label, duration));
     }, duration);
     timer.unref?.();
@@ -58,12 +60,15 @@ export function timeoutAfter(ms: number, label: string): TimeoutHandle {
   return {
     signal: controller.signal,
     refresh: () => {
-      if (controller.signal.aborted || !timer) return;
+      // dispose 之后刷新必须无效，否则已结束的请求/会话会被延迟回调「复活」计时器。
+      if (disposed || controller.signal.aborted || !timer) return;
       clearTimeout(timer);
       arm();
     },
     dispose: () => {
+      disposed = true;
       if (timer) clearTimeout(timer);
+      timer = undefined;
     },
   };
 }

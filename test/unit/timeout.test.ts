@@ -40,6 +40,22 @@ describe("timeout helpers", () => {
     }
   });
 
+  it("stays disposed even if refresh is called later", () => {
+    vi.useFakeTimers();
+    try {
+      const handle = timeoutAfter(40, "model request");
+      let aborted = false;
+      handle.signal.addEventListener("abort", () => { aborted = true; });
+      handle.dispose();
+      handle.refresh();
+      vi.advanceTimersByTime(200);
+      expect(aborted).toBe(false);
+      expect(handle.signal.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("identifies a timeout error through the cause chain", () => {
     const timeout = new TimeoutError("agent session", 30_000);
     expect(timeout.label).toBe("agent session");

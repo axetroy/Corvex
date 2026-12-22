@@ -659,10 +659,12 @@ export class PiAgent {
     const requestTimeout = config.agent.requestTimeout;
     // Node 内置 fetch 的 headersTimeout 固定 300 秒，会让 agent_request_timeout 形同虚设。
     // 用同包 undici 的 fetch + Agent，让连接/响应头/响应体都遵循运行时配置的超时。
+    // 响应头/响应体超时略大于 Corvex 的空闲超时，确保由后者先触发并上抛 TimeoutError，
+    // 而不是 undici 的 HeadersTimeoutError / BodyTimeoutError 把轮次归为普通 failed。
     const dispatcher = new UndiciAgent({
       connect: { timeout: Math.min(requestTimeout, 30_000) },
-      headersTimeout: requestTimeout,
-      bodyTimeout: requestTimeout,
+      headersTimeout: requestTimeout + 5_000,
+      bodyTimeout: requestTimeout + 5_000,
     });
     const timedFetch: typeof globalThis.fetch = (input, init) =>
       undiciFetch(input as string | URL, { ...init, dispatcher } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
@@ -675,6 +677,12 @@ export class PiAgent {
       lastActivityAt = performance.now();
       activeRequestTimer?.refresh();
       onActivity?.();
+    };
+    // 单次模型请求结束（正常完成、失败或转工具执行）后立即释放空闲计时器，
+    // 避免请求间隙或长工具执行期间旧计时器误中止整轮。
+    const finishRequestTimer = () => {
+      activeRequestTimer?.dispose();
+      activeRequestTimer = undefined;
     };
     // 工具执行期间模型本就在等待：工具自带 timeout，不能被"模型无输出"看门狗抢先中止。
     let runningToolCount = 0;
@@ -694,7 +702,7 @@ export class PiAgent {
       responseHeadersMs?: number;
     } | undefined;
     const requestOptions = (options: StreamOptions | undefined) => {
-      activeRequestTimer?.dispose();
+      finishRequestTimer();
       const requestTimer = timeoutAfter(requestTimeout, "model request");
       activeRequestTimer = requestTimer;
       requestTimer.signal.addEventListener("abort", () => {
@@ -1436,6 +1444,7 @@ export class PiAgent {
       }
       // SDK 自动重试：只展示提示，不把它当成模型输出（看门狗不续期）。
       if (event.type === "auto_retry_start") {
+        finishRequestTimer();
         try {
           request.onContextDelta?.({
             id: `context-llm-retry-${event.attempt}`,
@@ -1455,6 +1464,7 @@ export class PiAgent {
       }
       // 只在真正产出内容时重置看门狗：失败响应与 SDK 重试不算「模型有输出」。
       if (event.type === "tool_execution_start") {
+        finishRequestTimer();
         runningToolCount += 1;
         // 本轮一旦执行过工具，SDK 的整轮重试会重放工具调用，可能重复外部写入；关闭自动重试。
         session.setAutoRetryEnabled(false);
@@ -1552,6 +1562,7 @@ export class PiAgent {
         streamToolInputs.delete(event.toolCallId);
       }
       if (event.type === "message_end" && event.message.role === "assistant") {
+        finishRequestTimer();
         lastAssistantError = event.message.stopReason === "error" || event.message.stopReason === "aborted"
           ? event.message.errorMessage ?? `model request ${event.message.stopReason}`
           : undefined;
@@ -1852,7 +1863,7 @@ export class PiAgent {
       signal?.removeEventListener("abort", abort);
       unsubscribe();
       if (stallTimer) clearInterval(stallTimer);
-      activeRequestTimer?.dispose();
+      finishRequestTimer();
       void dispatcher.close();
       if (activeModelCall) {
         const endedAt = performance.now();
