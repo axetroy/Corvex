@@ -9,46 +9,57 @@ import { GitManager, type Workspace } from "../../src/git/manager.js";
 
 const run = promisify(execFileCallback);
 
-/** 本地 git http-backend，提供只读/可推送的 http 远端，不依赖外网。 */
+/**
+ * 本地 Git Smart HTTP 远端，直接调用 git 自带的 upload-pack / receive-pack，
+ * 不依赖 git http-backend（Windows 的 Git 发行版通常没有安装该子命令）。
+ */
 async function startGitHttp(reposRoot: string): Promise<{ port: number; close: () => Promise<void> }> {
   const server: Server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
-    const child = spawn("git", ["http-backend"], {
+    const match = /^\/([^/]+\.git)\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(url.pathname);
+    if (!match) {
+      response.statusCode = 404;
+      response.end();
+      return;
+    }
+    const repo = join(reposRoot, match[1]);
+    const service = match[2] === "info/refs" ? url.searchParams.get("service") : match[2];
+    if (service !== "git-upload-pack" && service !== "git-receive-pack") {
+      response.statusCode = 400;
+      response.end();
+      return;
+    }
+    const advertise = match[2] === "info/refs";
+    const child = spawn("git", [
+      service.replace(/^git-/, ""), "--stateless-rpc", ...(advertise ? ["--advertise-refs"] : []), repo,
+    ], {
       env: {
         ...process.env,
-        GIT_PROJECT_ROOT: reposRoot,
-        GIT_HTTP_EXPORT_ALL: "1",
-        PATH_INFO: url.pathname,
-        QUERY_STRING: url.searchParams.toString(),
-        REQUEST_METHOD: request.method ?? "GET",
-        CONTENT_TYPE: String(request.headers["content-type"] ?? ""),
-        CONTENT_LENGTH: String(request.headers["content-length"] ?? 0),
+        ...(request.headers["git-protocol"] ? { GIT_PROTOCOL: String(request.headers["git-protocol"]) } : {}),
       },
     });
-    let buffer = Buffer.alloc(0);
-    let headersSent = false;
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (headersSent) {
-        response.write(chunk);
+    const chunks: Buffer[] = [];
+    const errors: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => errors.push(chunk));
+    request.on("data", (chunk: Buffer) => child.stdin.write(chunk));
+    request.on("end", () => child.stdin.end());
+    child.on("close", (code) => {
+      if (code !== 0) {
+        response.statusCode = 500;
+        response.end(Buffer.concat(errors));
         return;
       }
-      buffer = Buffer.concat([buffer, chunk]);
-      const split = buffer.indexOf("\r\n\r\n");
-      if (split < 0) return;
-      headersSent = true;
-      const head = buffer.subarray(0, split).toString();
-      const status = /^Status:\s*(\d+)/im.exec(head);
-      response.statusCode = status ? Number(status[1]) : 200;
-      for (const line of head.split("\r\n")) {
-        const match = /^([^:]+):\s*(.*)$/.exec(line);
-        if (match && !/^status$/i.test(match[1])) response.setHeader(match[1].trim(), match[2].trim());
+      response.statusCode = 200;
+      response.setHeader("Content-Type", `application/x-${service}-${advertise ? "advertisement" : "result"}`);
+      response.setHeader("Cache-Control", "no-cache");
+      if (advertise) {
+        // Smart HTTP 的 refs 广告需要以服务声明 pkt-line 和 flush-pkt 开头。
+        const declaration = `# service=${service}\n`;
+        response.write(`${(4 + Buffer.byteLength(declaration)).toString(16).padStart(4, "0")}${declaration}0000`);
       }
-      const body = buffer.subarray(split + 4);
-      if (body.length) response.write(body);
+      response.end(Buffer.concat(chunks));
     });
-    child.stdout.on("end", () => response.end());
-    child.stderr.on("data", () => undefined);
-    request.pipe(child.stdin);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();

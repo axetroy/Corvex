@@ -632,11 +632,18 @@ describe("Git workflows", () => {
     await mkdir(projectRoot, { recursive: true });
 
     // 模拟 prepareConversationWorkspace 持锁期间的窗口：目录刚建好还是空的，
-    // 另一个清理动作并发进来。由于两者共用项目锁，清理必须等到 worktree 建好才看到非空目录。
+    // 另一个清理动作并发进来。两者共用项目锁，清理必须等到 worktree 建好才看到非空目录。
     const worktree = join(projectRoot, "conversation-abc");
-    const prune = manager.pruneEmptyWorkspaceDirs();
-    await mkdir(worktree, { recursive: true });
-    await writeFile(join(worktree, "file.txt"), "work in progress");
+    const locked = manager as unknown as {
+      withProjectLock: <T>(projectId: number, fn: () => Promise<T>) => Promise<T>;
+    };
+    // 清理在持锁窗口启动，但必须等 prepare 释放锁后才进入目录检查。
+    let prune: Promise<number> | undefined;
+    await locked.withProjectLock(7, async () => {
+      prune = manager.pruneEmptyWorkspaceDirs();
+      await mkdir(worktree, { recursive: true });
+      await writeFile(join(worktree, "file.txt"), "work in progress");
+    });
     await prune;
 
     // worktree 未被清理误删。
