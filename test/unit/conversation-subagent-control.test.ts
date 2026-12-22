@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CorvexConfig } from "../../src/config/config.js";
 import { AppStore } from "../../src/store.js";
 import { ConversationRunner } from "../../src/app/conversation-runner.js";
@@ -112,6 +112,9 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
     } as unknown as CorvexConfig;
     const runner = new ConversationRunner(config, store, createCorvexHooks());
     const runId = "44444444-4444-4444-8444-444444444444";
+    let releaseGenerate: () => void = () => undefined;
+    const generateGate = new Promise<void>((resolve) => { releaseGenerate = resolve; });
+    let generateCompleted = false;
     const hooks = (runner as unknown as {
       subagentHooks: (...args: unknown[]) => { spawn: (input: unknown) => Promise<string> };
     }).subagentHooks(
@@ -123,22 +126,33 @@ describe("ConversationRunner subagent steer and cancel isolation", () => {
       },
       {
         generate: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          await generateGate;
+          generateCompleted = true;
           return { content: "background report", usage: {} };
         },
       },
       { path: directory, projectId: 7, workspaceName: "ws", headSha: "a".repeat(40), submodules: [] },
       new AbortController().signal, "zh-CN", {},
     );
-    const started = Date.now();
-    const reply = await hooks.spawn({
-      definition: { name: "explore", description: "", systemPrompt: "", allowedTools: [] },
-      task: "inspect", runId, depth: 1, background: true,
-    });
-    expect(Date.now() - started).toBeLessThan(100);
-    expect(reply).toContain(runId);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(store.getSubagentRun(runId)?.status).toBe("completed");
+    try {
+      // 用可控的生成闸门验证非阻塞，避免慢速 CI 上用墙钟阈值断言引发抖动。
+      const reply = await Promise.race([
+        hooks.spawn({
+          definition: { name: "explore", description: "", systemPrompt: "", allowedTools: [] },
+          task: "inspect", runId, depth: 1, background: true,
+        }),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error("background subagent blocked the parent turn")), 2_000);
+        }),
+      ]);
+      expect(reply).toContain(runId);
+      expect(generateCompleted).toBe(false);
+    } finally {
+      releaseGenerate();
+    }
+    await vi.waitFor(() => {
+      expect(store?.getSubagentRun(runId)?.status).toBe("completed");
+    }, { timeout: 5_000 });
     expect(store.listUnnotifiedSubagentResults().some((item) => item.runId === runId)).toBe(true);
   });
 
