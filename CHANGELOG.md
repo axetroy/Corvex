@@ -1,5 +1,15 @@
 # @axetroy/corvex
 
+## 1.1.1
+
+### Patch Changes
+
+- [`cb69054`](https://github.com/axetroy/Corvex/commit/cb69054d80956ecee2510788c887e04e031eacb8) Thanks [@axetroy](https://github.com/axetroy)! - 升级 pnpm 至 12.30.1 并通过 overrides / 兼容补丁修补传递依赖漏洞，依赖审计不再报高危或严重问题。
+
+- [`ec7d71e`](https://github.com/axetroy/Corvex/commit/ec7d71e325066f7b7c5aac68bba48ceace58ac0d) Thanks [@axetroy](https://github.com/axetroy)! - 修复 Docker 镜像构建：在依赖安装前复制 `patches/` 目录，避免补丁文件缺失导致构建失败。
+
+- [`39b76eb`](https://github.com/axetroy/Corvex/commit/39b76eb443c7608fb187e8580883cf7c877da8a4) Thanks [@axetroy](https://github.com/axetroy)! - 沙箱容器不再强制注入 `NODE_ENV=production`，避免 npm / yarn 安装依赖时跳过 devDependencies。
+
 ## 1.1.0
 
 ### Minor Changes
