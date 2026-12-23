@@ -149,7 +149,8 @@ export function buildContainerArgs(
     "--env", `YARN_CACHE_FOLDER=${cacheMount}/yarn`,
     "--env", `PIP_CACHE_DIR=${cacheMount}/pip`,
     "--env", "CI=1",
-    "--env", "NODE_ENV=production",
+    // 不注入 NODE_ENV=production：npm / yarn 会据此在安装依赖时跳过 devDependencies，
+    // 导致沙箱内无法安装开发依赖、运行测试或构建。
   ];
   for (const mount of config.readOnlyMounts) {
     args.push("--mount", `type=bind,source=${hostPath(mount)},target=${mount},readonly`);

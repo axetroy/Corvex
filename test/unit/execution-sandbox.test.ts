@@ -46,6 +46,8 @@ describe("sandbox container args", () => {
     expect(tmpfs).toBe("/tmp:rw,size=512m");
     expect(args).toContain("HOME=/tmp");
     expect(args).toContain("npm_config_cache=/corvex-cache/npm");
+    // 注入 NODE_ENV=production 会让 npm / yarn 安装时跳过 devDependencies。
+    expect(args.some((arg) => arg.startsWith("NODE_ENV="))).toBe(false);
     expect(args).toContain("--pids-limit");
     expect(args).toContain("--rm");
     expect(args).toContain("--name");
