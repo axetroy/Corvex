@@ -2,7 +2,7 @@
 
 ## 运行环境要求
 
-- 从源码构建或运行需要 Node.js 26.12.1 及 pnpm 12.4.1；使用 `pnpm install --frozen-lockfile` 按锁文件安装依赖。
+- 从源码构建或运行需要 Node.js 26.12.1 及 pnpm 12.30.1；使用 `pnpm install --frozen-lockfile` 按锁文件安装依赖。
 - Server 需要出站访问 GitLab API（OAuth、项目与分支发现、仓库抓取）与配置的模型 API；用户浏览器需要能访问 `/ops`。不需要入站 Webhook 地址。
 - Server 需要 `git` 可执行程序用于对话的仓库操作。项目提供的 Docker 镜像包含 Git。
 - SQLite 与 Git 数据必须存储在持久且可写的卷中，不能依赖容器临时文件系统。Corvex 使用 SQLite WAL 模式；应选择可靠支持 SQLite 锁定的本地文件系统/卷，不要假定任意网络文件系统都适用。

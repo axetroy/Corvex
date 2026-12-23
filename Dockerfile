@@ -1,7 +1,7 @@
 FROM node:26.12.1-alpine AS builder
 
 WORKDIR /app
-RUN npm install --global pnpm@12.4.1
+RUN npm install --global pnpm@12.30.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY tsconfig.json eslint.config.js ./

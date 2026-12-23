@@ -2,7 +2,7 @@
   "name": "@axetroy/corvex",
   "version": "1.1.0",
   "type": "module",
-  "packageManager": "pnpm@12.4.1",
+  "packageManager": "pnpm@12.30.1",
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",

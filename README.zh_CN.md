@@ -33,7 +33,7 @@ corvex server
 npx @axetroy/corvex server
 ```
 
-从源码构建（pnpm 12.4.1）：
+从源码构建（pnpm 12.30.1）：
 
 ```sh
 pnpm install --frozen-lockfile

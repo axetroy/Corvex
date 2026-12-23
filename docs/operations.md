@@ -2,7 +2,7 @@
 
 ## Runtime requirements
 
-- Use Node.js 26.12.1 and pnpm 12.4.1 to build or run from source. `pnpm install --frozen-lockfile` installs the locked dependencies.
+- Use Node.js 26.12.1 and pnpm 12.30.1 to build or run from source. `pnpm install --frozen-lockfile` installs the locked dependencies.
 - The Server needs outbound access to the configured GitLab API, outbound HTTPS access to the model API, and the `git` executable for conversation worktrees. No inbound webhook URL is required. The supplied Docker image installs Git.
 - SQLite and Git data need persistent, writable storage. Avoid ephemeral container filesystems. Since Corvex uses SQLite WAL mode, use a local filesystem/volume with reliable SQLite locking rather than assuming arbitrary network filesystems are suitable.
 - Keep system time synchronized. Daily model budget accounting uses UTC.

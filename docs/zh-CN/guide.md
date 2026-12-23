@@ -9,7 +9,7 @@ Corvex 是面向 GitLab 的自托管代码协作代理，唯一运行模式是 `
 
 ## 环境要求
 
-- 从源码运行需要 Node.js 26.12.1 和 pnpm 12.4.1；使用 `pnpm install --frozen-lockfile` 按锁文件安装依赖。
+- 从源码运行需要 Node.js 26.12.1 和 pnpm 12.30.1；使用 `pnpm install --frozen-lockfile` 按锁文件安装依赖。
 - Server 需要出站访问 GitLab API（OAuth、项目与分支发现、仓库抓取）和模型 API；用户浏览器需要能访问 `/ops`。不需要入站 Webhook 地址。
 - Server 主机需要 `git` 可执行程序；项目提供的 Docker 镜像已安装 Git。
 - 需要一个 OpenAI 兼容的 Chat Completions 接口及 API Key；Agent Runtime 由 Pi SDK 提供。

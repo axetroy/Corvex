@@ -8,7 +8,7 @@ Corvex 是单一的自托管进程。本页介绍三种受支持的运行方式�
 |---|---|---|
 | **npm**（`@axetroy/corvex`） | 已运行 Node.js、希望轻量安装的主机 | Node.js 26.12.1+、宿主 `PATH` 中有 `git` |
 | **Docker 镜像 / Compose** | 大多数自托管部署；开箱即用的隔离与加固 | Docker Engine + Compose v2 |
-| **源码构建** | 开发与贡献 | Node.js 26.12.1+、pnpm 12.4.1、`git` |
+| **源码构建** | 开发与贡献 | Node.js 26.12.1+、pnpm 12.30.1、`git` |
 
 三种方式运行的是同一个 `server` 单进程，数据存储方式也相同。选其一即可。
 

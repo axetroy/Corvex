@@ -31,7 +31,7 @@ Or run without installing:
 npx @axetroy/corvex server
 ```
 
-To build from a source checkout (pnpm 12.4.1):
+To build from a source checkout (pnpm 12.30.1):
 
 ```sh
 pnpm install --frozen-lockfile

@@ -8,7 +8,7 @@ Corvex 是自托管的 GitLab 协作 Agent，单进程 `server` 模式：Fastify
 
 ## 环境与命令
 
-- Node 26.12.1 / pnpm 12.4.1；用 `pnpm install --frozen-lockfile`，不要手改 `pnpm-lock.yaml` 或换包管理器。
+- Node 26.12.1 / pnpm 12.30.1；用 `pnpm install --frozen-lockfile`，不要手改 `pnpm-lock.yaml` 或换包管理器。
 - `git` 必须在 PATH；SQLite 只用内置 `node:sqlite`，不要引入数据库驱动、ORM 或查询构造器。
 - 常用：`pnpm run build` / `typecheck` / `lint` / `test`；单文件用 `pnpm vitest run test/unit/xxx.test.ts`，按名用 `-t`。`pnpm dev` 本地启动。
 - 提交前跑 lint、typecheck、test。CI 覆盖 Ubuntu/macOS/Windows，路径与文件处理要跨平台。

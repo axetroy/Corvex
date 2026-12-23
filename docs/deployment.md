@@ -8,7 +8,7 @@ Corvex is a single self-hosted process. This page covers the three supported way
 |---|---|---|
 | **npm** (`@axetroy/corvex`) | Hosts that already run Node.js and want a lightweight install | Node.js 26.12.1+, `git` on `PATH` |
 | **Docker image / Compose** | Most self-hosted deployments; isolation and hardening out of the box | Docker Engine + Compose v2 |
-| **Source build** | Development and contributing | Node.js 26.12.1+, pnpm 12.4.1, `git` |
+| **Source build** | Development and contributing | Node.js 26.12.1+, pnpm 12.30.1, `git` |
 
 All three run the same single `server` process and store data the same way. Pick one.
 

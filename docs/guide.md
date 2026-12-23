@@ -9,7 +9,7 @@ Persistent conversations are the only execution path. Once the service is runnin
 
 ## Requirements
 
-- Node.js 26.12.1 and pnpm 12.4.1 to run from source. Install the locked dependencies with `pnpm install --frozen-lockfile`.
+- Node.js 26.12.1 and pnpm 12.30.1 to run from source. Install the locked dependencies with `pnpm install --frozen-lockfile`.
 - A GitLab instance and an OAuth2 application so users can sign in to the console. Each user only sees projects visible to their own GitLab account.
 - GitLab OAuth2 credentials for console sign-in. All GitLab API and Git network operations run as the signed-in user, using that user's token; the service has no shared PAT.
 - The `git` executable on the Server host. The supplied Docker image includes it.
