@@ -61,6 +61,9 @@ import { TurnPersistence } from "./conversation-persistence.js";
 /** 单条 stream 快照里 exec 增量的最大字节：超过后不再合并，避免单条快照膨胀。 */
 const MAX_EXEC_SNAPSHOT_CHUNK_BYTES = 256 << 10;
 
+/** 排队消息单条最大重试次数，超过后放弃不再入队，避免一条失败消息无限拖累整个队列。 */
+const MAX_FOLLOWUP_ATTEMPTS = 5;
+
 interface CachedConversationWorkspace {
   workspace: Workspace;
   lastUsedAt: number;
@@ -120,6 +123,8 @@ export class ConversationRunner {
   private readonly draining = new Set<string>();
   /** 排队消息连续失败后的指数退避，避免同一失败项被高频重试。 */
   private readonly followUpBackoff = new Map<string, { attempts: number; nextAt: number }>();
+  /** 按消息 id 记录的排队消息重试次数，超过上限后放弃。key 为 conversationId:messageId。 */
+  private readonly followUpAttempts = new Map<string, number>();
   /** 上次检查 worktree 大小的时间：高频对话不必每轮都遍历（node_modules 可达百万文件）。 */
   private readonly workspaceSizeCheckedAt = new Map<string, number>();
   /** 正在送进各轮次的插话正文，供 SSE delivered 事件复用（SDK 状态回调本身不带文本）。 */
@@ -1300,8 +1305,8 @@ export class ConversationRunner {
 
   /**
    * 当前轮结束后按 FIFO 执行排队的补充消息。每条消息都在真正开始时重新获取分支
-   * 快照，避免排队期间分支移动导致整队 stale；某个排队项失败时放回队首并停止，
-   * 防止同一个失败项反复重试。
+   * 快照，避免排队期间分支移动导致整队 stale；某条消息失败时放回队尾，其它待执行
+   * 消息可继续消费；单条消息失败超过上限后放弃，避免一条故障消息无限拖累整个队列。
    */
   async drainFollowUps(
     conversationId: string,
@@ -1315,9 +1320,9 @@ export class ConversationRunner {
       const signal = this.shutdownSignal ?? new AbortController().signal;
       // 本次调用中已尝试过的消息 id，避免失败消息被放回队尾后在本次循环里重复取出、无限循环。
       const attempted = new Set<string>();
+      // 本次调用成功处理的消息数，为 0 时设置短退避，防止空轮询。
+      let processedCount = 0;
       while (!this.hasActiveTurn(conversationId)) {
-        const backoff = this.followUpBackoff.get(conversationId);
-        if (backoff && Date.now() < backoff.nextAt) break;
         const item = this.store.takeNextFollowUp(conversationId);
         if (!item) break;
         if (attempted.has(item.id)) break;
@@ -1345,19 +1350,44 @@ export class ConversationRunner {
           });
           // 排出来的轮次不再触发下一轮消费，避免递归；下面的 while 继续处理队列。
           await this.runTurn(created.turnId, signal, client, responseLanguage, false);
-          this.followUpBackoff.delete(conversationId);
+          this.followUpAttempts.delete(`${conversationId}:${item.id}`);
+          processedCount += 1;
         } catch (error) {
-          this.store.restoreFollowUp(conversationId, item.id, item.content);
-          this.publishQueue(conversationId);
-          // 指数退避：连续失败时逐步拉长重试间隔，上限 30 分钟。不再 break 整个队列，
-          // 失败消息已放回队尾，其它待执行消息可继续消费。
-          const attempts = (this.followUpBackoff.get(conversationId)?.attempts ?? 0) + 1;
-          const delayMs = Math.min(30_000 * 2 ** (attempts - 1), 30 * 60_000);
-          this.followUpBackoff.set(conversationId, { attempts, nextAt: Date.now() + delayMs });
+          const attemptKey = `${conversationId}:${item.id}`;
+          const attempts = (this.followUpAttempts.get(attemptKey) ?? 0) + 1;
+          let shouldRestore = true;
+          if (attempts >= MAX_FOLLOWUP_ATTEMPTS) {
+            // 超过最大重试次数，放弃该消息，不再入队，避免无限拖累整个队列。
+            this.followUpAttempts.delete(attemptKey);
+            shouldRestore = false;
+            console.warn("queued conversation follow-up gave up after max attempts", {
+              conversationId, messageId: item.id, error: errorMessage(error),
+            });
+          } else {
+            this.followUpAttempts.set(attemptKey, attempts);
+            this.store.restoreFollowUp(conversationId, item.id, item.content);
+            this.publishQueue(conversationId);
+          }
+          // 指数退避仅用于控制本次 drainFollowUps 之后的下次调用间隔，防止空轮询；
+          // 不再用它阻塞 while 循环，失败消息不再拖累同队其它消息。
+          const backoffAttempts = (this.followUpBackoff.get(conversationId)?.attempts ?? 0) + 1;
+          const delayMs = Math.min(30_000 * 2 ** (backoffAttempts - 1), 30 * 60_000);
+          this.followUpBackoff.set(conversationId, { attempts: backoffAttempts, nextAt: Date.now() + delayMs });
           console.warn("queued conversation follow-up could not start", {
-            conversationId,
-            error: errorMessage(error),
+            conversationId, messageId: item.id, error: errorMessage(error),
           });
+          if (shouldRestore) {
+            // 已放回队尾，本次调用不再重复取出，避免在 attempted 检查前被再次 takeNextFollowUp 删失。
+            break;
+          }
+        }
+      }
+      // 本次调用未处理任何消息（队列为空或全部在 attempted 中），才设置会话级短退避，
+      // 避免外部高频触发 drainFollowUps 时空轮询；有消息被处理时不设置，让后续调用可立即继续。
+      if (processedCount === 0) {
+        const existing = this.followUpBackoff.get(conversationId);
+        if (!existing || Date.now() >= existing.nextAt) {
+          this.followUpBackoff.set(conversationId, { attempts: 0, nextAt: Date.now() + 1_000 });
         }
       }
     } finally {
