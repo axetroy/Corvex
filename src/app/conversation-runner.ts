@@ -493,12 +493,18 @@ export class ConversationRunner {
       const bytes = Buffer.byteLength(content);
       if (bytes > maxWriteBytes) throw new Error(`file content exceeds the ${maxWriteBytes}-byte limit`);
       const { target, path } = await resolveWritable(requested);
+      // 写入前再次 lstat，避免 resolveWorktreePath 与 writeFileFs 之间的 TOCTOU 符号链接竞态。
+      const stat = await lstat(target).catch(() => undefined);
+      if (stat?.isSymbolicLink()) throw new Error("cannot write through a symbolic link");
       await mkdir(dirname(target), { recursive: true });
       await writeFileFs(target, content, "utf8");
       return { path, bytes };
     };
     const editFile = async (requested: string, oldString: string, newString: string, replaceAll: boolean) => {
       const { target, path } = await resolveWritable(requested);
+      // 写入前再次 lstat，避免 resolveWorktreePath 与 writeFileFs 之间的 TOCTOU 符号链接竞态。
+      const stat = await lstat(target).catch(() => undefined);
+      if (stat?.isSymbolicLink()) throw new Error("cannot write through a symbolic link");
       const current = await readFileFs(target, "utf8");
       const { updated, replaced } = replaceTextExactly(current, oldString, newString, replaceAll);
       // 片段大小已由 replaceTextExactly 限制，不能拿「整个文件多大」当编辑上限：
