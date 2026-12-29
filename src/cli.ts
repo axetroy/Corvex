@@ -21,6 +21,11 @@ function loadEnvironmentFile(args: string[]): string[] {
       if (!value || value.startsWith("--")) throw new Error("--env requires a path");
       envPath = value;
       index++;
+    } else if (arg.startsWith("--env=")) {
+      if (envPath !== undefined) throw new Error("--env may only be specified once");
+      const value = arg.slice("--env=".length);
+      if (!value) throw new Error("--env requires a path");
+      envPath = value;
     } else {
       remaining.push(arg);
     }
@@ -34,9 +39,15 @@ async function runBackup(args: string[]): Promise<void> {
   let output = "";
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
-    if (arg === "--database") database = resolve(args[++index] ?? "");
-    else if (arg === "--output") output = args[++index] ?? "";
-    else throw new Error(`unknown backup option "${arg}"`);
+    if (arg === "--database") {
+      const value = args[++index];
+      if (!value) throw new Error("--database requires a path");
+      database = resolve(value);
+    } else if (arg === "--output") {
+      const value = args[++index];
+      if (!value) throw new Error("--output requires a path");
+      output = value;
+    } else throw new Error(`unknown backup option "${arg}"`);
   }
   if (!database || !output) {
     throw new Error("usage: corvex backup [--database <path>] --output <new-path>");
@@ -161,6 +172,11 @@ async function run(): Promise<void> {
   const positional = args.filter((arg) => !arg.startsWith("--"));
   if (positional.length > 1 || (positional[0] && positional[0] !== "server")) {
     throw new Error("usage: corvex [--env path] [server|backup|storage cleanup|context-report]");
+  }
+  // server 命令不接受额外标志，所有配置走环境变量或 --env dotenv 文件。
+  const unknownFlags = args.filter((arg) => arg.startsWith("--") && !arg.startsWith("--env"));
+  if (positional[0] === "server" && unknownFlags.length > 0) {
+    throw new Error(`server command does not accept flags: ${unknownFlags.join(", ")}`);
   }
 
   const config = await loadConfig();
