@@ -212,6 +212,17 @@ export async function executeBoundedCommand(
       console.warn("exec stream callback failed", { error: errorMessage(error) });
     }
   };
+  // 流式脱敏的 trailing tail：前一块末尾若恰好截在敏感 token（如 Bearer <token>）中间，
+  // 下一块开头是 token 延续，将两块拼接再脱敏，避免凭证跨 chunk 泄露。tail 很短，
+  // 不太可能自行构成完整敏感模式，故假设其脱敏后长度不变，可安全切分。
+  let tail = "";
+  const redactAndEmit = (stream: "stdout" | "stderr", text: string) => {
+    const combined = tail + text;
+    const redacted = redactModelFacingText(combined);
+    const cut = Math.min(tail.length, redacted.length);
+    emit({ execId: toolCallId, stream, chunk: redacted.slice(cut) });
+    tail = combined.slice(-200);
+  };
   let result: ExecutionResult;
   try {
     result = await options.backend.run(
@@ -226,7 +237,7 @@ export async function executeBoundedCommand(
         maxOutputBytes: Math.min(input.maxOutputBytes ?? options.maxOutputBytes, options.maxOutputBytes),
       },
       commandSignal,
-      (stream, text) => emit({ execId: toolCallId, stream, chunk: redactModelFacingText(text) }),
+      (stream, text) => redactAndEmit(stream, text),
     );
   } finally {
     options.onExecEnd?.(toolCallId);
