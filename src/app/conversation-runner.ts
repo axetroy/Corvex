@@ -815,13 +815,13 @@ export class ConversationRunner {
   }
 
   async discardConversationChanges(conversationId: string, projectId: number): Promise<void> {
-    if (this.running.has(conversationId) || this.hasActiveTurn(conversationId) ||
+    if (this.hasActiveTurn(conversationId) ||
       this.store.activeConversationIds().has(conversationId)) {
       throw new Error("cannot discard changes while a turn is active");
     }
     this.workspaces.delete(conversationId);
     // 再次校验：检查与异步 Git 操作之间用户可能发送新消息占用轮次。
-    if (this.running.has(conversationId) || this.hasActiveTurn(conversationId) ||
+    if (this.hasActiveTurn(conversationId) ||
       this.store.activeConversationIds().has(conversationId)) {
       throw new Error("cannot discard changes while a turn is active");
     }
@@ -836,7 +836,7 @@ export class ConversationRunner {
     signal?: AbortSignal,
   ): Promise<void> {
     const id = conversation.id;
-    if (this.running.has(id) || this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
+    if (this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
       throw new Error("cannot discard changes while a turn is active");
     }
     let workspace = this.workspaces.get(id)?.workspace;
@@ -854,7 +854,7 @@ export class ConversationRunner {
       this.workspaces.set(id, { workspace, lastUsedAt: Date.now() });
     }
     // 再次校验：prepareConversationWorkspace 的异步窗口内用户可能发送新消息占用轮次。
-    if (this.running.has(id) || this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
+    if (this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
       throw new Error("cannot discard changes while a turn is active");
     }
     await this.repo.discardConversationFile(workspace, id, path, signal);
@@ -874,7 +874,7 @@ export class ConversationRunner {
   }
 
   private assertNoActiveTurn(conversationId: string): void {
-    if (this.running.has(conversationId) || this.hasActiveTurn(conversationId) ||
+    if (this.hasActiveTurn(conversationId) ||
       this.store.activeConversationIds().has(conversationId)) {
       throw new Error("cannot change checkpoints while a turn is active");
     }
