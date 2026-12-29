@@ -58,6 +58,9 @@ import { createProviderTokenCounter } from "../agent/token-counter.js";
 import { callAsyncHook, type CorvexHooks } from "./hooks.js";
 import { TurnPersistence } from "./conversation-persistence.js";
 
+/** 单条 stream 快照里 exec 增量的最大字节：超过后不再合并，避免单条快照膨胀。 */
+const MAX_EXEC_SNAPSHOT_CHUNK_BYTES = 256 << 10;
+
 interface CachedConversationWorkspace {
   workspace: Workspace;
   lastUsedAt: number;
@@ -1125,7 +1128,13 @@ export class ConversationRunner {
       } else if (event.type === "exec" && !event.done && previous?.type === "exec" &&
         previous.execId === event.execId && previous.stream === event.stream && !previous.done) {
         // 同一条命令的连续输出增量合并为一条，防止高频 chunk 撑大重连快照。
-        events[events.length - 1] = { ...previous, chunk: previous.chunk + event.chunk };
+        // 合并后若超过上限，不再追加，改为另起一条，避免单条快照无限膨胀。
+        const merged = previous.chunk + event.chunk;
+        if (Buffer.byteLength(merged) <= MAX_EXEC_SNAPSHOT_CHUNK_BYTES) {
+          events[events.length - 1] = { ...previous, chunk: merged };
+        } else {
+          events.push(event);
+        }
       } else {
         events.push(event);
       }
