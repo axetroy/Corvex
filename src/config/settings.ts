@@ -374,30 +374,43 @@ export function applyRuntimeSettingRows(
   rows: readonly { key: string; value: string }[],
 ): string[] {
   const applied: string[] = [];
+  // 先解析所有 rows，收集到 values 对象，再统一做跨字段约束校验；
+  // 只有全部通过后才批量应用，避免单行损坏或跨字段冲突的值进入 live config。
+  const values: Record<string, unknown> = {};
+  const parsed: { key: string; value: unknown; definition: (typeof runtimeSettingDefinitions)[number] }[] = [];
   for (const row of rows) {
     const definition = definitionsByKey.get(row.key);
     if (!definition) continue;
     try {
       const value = parseSettingValue(definition, row.value);
-      const target = sectionOf(config, definition.section);
-      // 与 applyRuntimeSettings 保持一致：列表项要转回原生类型，带 scale 的
-      // 秒值要换算成毫秒，否则启动/热加载后配置里会留下未换算的值。
-      if (definition.type === "list") {
-        target[definition.field] = definition.item === "integer"
-          ? (value as string[]).map(Number)
-          : value;
-      } else if (definition.scale !== undefined && typeof value === "number") {
-        target[definition.field] = value * definition.scale;
-      } else {
-        target[definition.field] = value;
-      }
-      applied.push(row.key);
+      parsed.push({ key: row.key, value, definition });
+      values[row.key] = value;
     } catch (error) {
       console.warn("ignored invalid runtime setting", {
         key: row.key,
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+  const relationProblems = checkRelations(values as RuntimeSettingValues);
+  if (relationProblems.length > 0) {
+    console.warn("ignored runtime settings due to cross-field validation", {
+      problems: relationProblems,
+    });
+    return applied;
+  }
+  for (const { key, value, definition } of parsed) {
+    const target = sectionOf(config, definition.section);
+    if (definition.type === "list") {
+      target[definition.field] = definition.item === "integer"
+        ? (value as string[]).map(Number)
+        : value;
+    } else if (definition.scale !== undefined && typeof value === "number") {
+      target[definition.field] = value * definition.scale;
+    } else {
+      target[definition.field] = value;
+    }
+    applied.push(key);
   }
   return applied;
 }
