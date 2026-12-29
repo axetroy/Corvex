@@ -87,7 +87,14 @@ export class DetachedJobStore {
   /** 已被用户停止的 job，避免 close/error 竞争把 stopped 覆盖成 completed。 */
   private readonly stopped = new Set<string>();
 
-  constructor(private readonly root: string) {}
+  constructor(private readonly root: string) {
+    // 进程退出时杀掉所有 tracked 子进程，避免留下孤儿。
+    const exitHandler = () => {
+      void this.killAllTrackedChildren();
+    };
+    process.on("SIGTERM", exitHandler);
+    process.on("SIGINT", exitHandler);
+  }
 
   private metaPath(jobId: string): string {
     return join(this.root, `${jobId}.json`);
@@ -183,8 +190,37 @@ export class DetachedJobStore {
         clearSettled();
       });
     });
-    child.unref();
+    // 不调用 child.unref()，避免 Node 进程在子进程仍在运行时退出而留下孤儿。
+    // 进程退出时由下方的 SIGTERM/SIGINT 监听器统一杀掉 tracked 子进程。
     return this.snapshot(jobId, meta);
+  }
+
+  /** 进程退出时杀掉所有 tracked 子进程，避免留下孤儿。 */
+  private async killAllTrackedChildren(): Promise<void> {
+    await Promise.all(
+      [...this.children.entries()].map(async ([jobId, child]) => {
+        try {
+          if (process.platform !== "win32" && child.pid) {
+            process.kill(-child.pid, "SIGKILL");
+          } else if (child.pid) {
+            spawnBestEffort("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+          }
+        } catch {
+          // 忽略错误，进程可能已退出。
+        }
+        // 将对应 job 标记为 stopped
+        try {
+          const meta = JSON.parse(await readFile(this.metaPath(jobId), "utf8")) as DetachedJobMeta;
+          if (meta.status === "running") {
+            meta.status = "stopped";
+            meta.reason = "process exit";
+            await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
+          }
+        } catch {
+          // 忽略。
+        }
+      }),
+    );
   }
 
   /** 读取当前状态与输出；进程重启后通过 PID 存活检查推断是否仍在运行。 */
@@ -211,9 +247,20 @@ export class DetachedJobStore {
         // 读回失败时沿用原状态。
       }
     }
-    if (meta.status === "running" && !this.isAlive(meta)) {
-      meta.status = "completed";
-      meta.exitCode = null;
+    if (meta.status === "running") {
+      // 检查 PID 是否被 OS 重用（通过 proc starttime），避免把孤儿 job 永远标为 running。
+      if (process.platform === "linux" && meta.pid && meta.procStarttime !== undefined) {
+        const currentStarttime = readProcStarttime(meta.pid);
+        if (currentStarttime === undefined || currentStarttime !== meta.procStarttime) {
+          meta.status = "completed";
+          meta.exitCode = null;
+          return this.snapshot(jobId, meta);
+        }
+      }
+      if (!this.isAlive(meta)) {
+        meta.status = "completed";
+        meta.exitCode = null;
+      }
     }
     return this.snapshot(jobId, meta);
   }
