@@ -1243,6 +1243,8 @@ export class ConversationRunner {
     if (!running) return "unavailable";
     const disposition = await running.steer.send(text);
     if (disposition === "unavailable") return "unavailable";
+    // "handled" 已立即送入模型，无需入队等待 delivered；"queued"/"buffered" 才需入队。
+    if (disposition === "handled") return "steer";
     const queue = this.steerTexts.get(turnId) ?? [];
     queue.push(text);
     this.steerTexts.set(turnId, queue);

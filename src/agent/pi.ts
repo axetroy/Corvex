@@ -270,6 +270,7 @@ export function createSteerChannel(): SteerChannel {
         deliveredNotified += newlyDelivered;
         notify("delivered");
       }
+      return newlyDelivered;
     },
   };
 }
@@ -1472,7 +1473,10 @@ export class PiAgent {
       if (event.type === "tool_execution_end") runningToolCount = Math.max(0, runningToolCount - 1);
       // 插话进入模型上下文：SDK 把它从 steering 队列移除时会再次发 queue_update。
       if (event.type === "queue_update" && request.steer) {
-        request.steer.markDelivered(event.steering);
+        const delivered = request.steer.markDelivered(event.steering);
+        for (let i = 0; i < delivered; i++) {
+          request.onSteerStatus?.("delivered");
+        }
       }
       if (event.type === "message_update" || event.type === "tool_execution_start" ||
           event.type === "tool_execution_end" || event.type === "compaction_start" ||

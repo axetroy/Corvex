@@ -49,8 +49,8 @@ export interface SteerChannel {
   delivered(): readonly string[];
   /** 注册状态回调：排队（等当前工具轮结束）与送达（已进入模型上下文）。 */
   onStatus(listener: (status: SteerStatus) => void): void;
-  /** 由 SDK 的 queue_update 事件驱动：pending 文本减少即视为已送达。 */
-  markDelivered(pendingSteering: readonly string[]): void;
+  /** 由 SDK 的 queue_update 事件驱动：pending 文本减少即视为已送达；返回本次新送达的条目数。 */
+  markDelivered(pendingSteering: readonly string[]): number;
 }
 
 /** 一次模型调用的输入与回调；Runner 按任务类型选择注入哪些字段。 */
