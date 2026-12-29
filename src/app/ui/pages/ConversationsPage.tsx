@@ -292,7 +292,6 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
   return (
     <XMarkdown
       content={text}
-      escapeRawHtml
       openLinksInNewTab
       components={markdownCodeComponents}
       componentsProps={codeComponentsProps}
