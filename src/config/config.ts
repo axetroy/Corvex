@@ -335,12 +335,29 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(value) ? value : fallback;
 }
 
+/** 检查路径字符串是否包含 `..` 路径段，防止通过环境变量进行目录遍历写入预期目录之外。 */
+function hasPathTraversal(raw: string): boolean {
+  return raw.split(/[/\\]+/).includes("..");
+}
+
 /** 环境变量是唯一的启动覆盖来源；没有配置文件可读。 */
 export function applyEnvOverrides(config: CorvexConfig): void {
   if (process.env.CORVEX_LISTEN) config.server.listen = process.env.CORVEX_LISTEN;
   if (process.env.CORVEX_GITLAB_BASE_URL) config.gitlab.baseUrl = process.env.CORVEX_GITLAB_BASE_URL;
-  if (process.env.CORVEX_STORAGE_ROOT) config.storage.root = resolve(process.env.CORVEX_STORAGE_ROOT);
-  if (process.env.CORVEX_DATABASE) config.storage.database = resolve(process.env.CORVEX_DATABASE);
+  const storageRoot = process.env.CORVEX_STORAGE_ROOT;
+  if (storageRoot) {
+    if (hasPathTraversal(storageRoot)) {
+      throw new Error(`CORVEX_STORAGE_ROOT must not contain '..' path segments: ${storageRoot}`);
+    }
+    config.storage.root = resolve(storageRoot);
+  }
+  const database = process.env.CORVEX_DATABASE;
+  if (database) {
+    if (hasPathTraversal(database)) {
+      throw new Error(`CORVEX_DATABASE must not contain '..' path segments: ${database}`);
+    }
+    config.storage.database = resolve(database);
+  }
 
   const execution = config.execution;
   if (process.env.CORVEX_EXECUTION_ENABLED !== undefined) {

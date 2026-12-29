@@ -162,9 +162,21 @@ export function buildContainerArgs(
   return args;
 }
 
-/** docker CLI 的主机地址；socket 路径来自配置，避免依赖宿主默认。 */
+/** docker CLI 的主机地址；socket 路径来自配置，避免依赖宿主默认。
+ *
+ * 只保留必要的最小环境，绝不把 Corvex 主进程的全部 env（含密钥、令牌、
+ * 代理变量等）泄露给 docker 客户端进程；容器内传给命令的 env 由
+ * buildContainerArgs 的 --env 列表显式指定，与这里无关。
+ */
 function runtimeEnv(socket: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const allow = new Set([
+    "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ",
+    "CI", "NODE_PATH", "USER", "LOGNAME", "SHELL", "TERM",
+  ]);
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of allow) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
   if (socket.trim()) env.DOCKER_HOST = `unix://${socket.replace(/^unix:\/\//, "")}`;
   return env;
 }

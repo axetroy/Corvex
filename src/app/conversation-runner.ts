@@ -127,6 +127,8 @@ export class ConversationRunner {
   private readonly followUpAttempts = new Map<string, number>();
   /** 上次检查 worktree 大小的时间：高频对话不必每轮都遍历（node_modules 可达百万文件）。 */
   private readonly workspaceSizeCheckedAt = new Map<string, number>();
+  /** 已终结的 turnId 集合：done 事件发布后加入，避免后续异步回调（如 checkWorkspaceSize）在 done 后重建无人消费的 stream snapshot。 */
+  private readonly completedTurns = new Set<string>();
   /** 正在送进各轮次的插话正文，供 SSE delivered 事件复用（SDK 状态回调本身不带文本）。 */
   /** 按轮次的插话文本队列；多条插话按顺序对应 delivered 事件，避免单槽覆盖导致文本错配。 */
   private readonly steerTexts = new Map<string, string[]>();
@@ -205,6 +207,8 @@ export class ConversationRunner {
         this.workspaces.delete(context.conversationId);
         // 排队补充消息的消费者也按会话记账；删除后不应继续向已消失的会话投递。
         this.draining.delete(context.conversationId);
+        // 同时回收运行时状态 Map 中该会话的残留条目，避免长期运行后内存泄漏。
+        this.clearConversationRuntimeState(context.conversationId);
         for (const turnId of context.turnIds) {
           this.streamSnapshots.delete(turnId);
           this.streamListeners.delete(turnId);
@@ -1115,8 +1119,13 @@ export class ConversationRunner {
   /** 推送流式事件；订阅者的异常不能影响轮次执行。 */
   private publishStream(turnId: string, event: ConversationStreamEvent): void {
     if (event.type === "done") {
+      this.completedTurns.add(turnId);
       this.streamSnapshots.delete(turnId);
+      this.streamListeners.delete(turnId);
     } else {
+      // turn 已终结（done 已发布）后不再重建快照，避免后续异步回调（如 checkWorkspaceSize）
+      // 在 done 之后重新创建无人消费的 snapshot 导致内存泄漏。
+      if (this.completedTurns.has(turnId)) return;
       const events = this.streamSnapshots.get(turnId) ?? [];
       const previous = events.at(-1);
       // 同一个 token 流里的连续文本/思考事件只需保留最新一条：两者携带的都是累计全文，
@@ -1177,6 +1186,7 @@ export class ConversationRunner {
     this.followUpBackoff.clear();
     this.workspaceSizeCheckedAt.clear();
     this.followUpAttempts.clear();
+    this.completedTurns.clear();
     for (const entry of cached) {
       try {
         await this.repo.removeConversationWorkspace(entry.workspace);
