@@ -1,5 +1,89 @@
 # @axetroy/corvex
 
+## 1.1.1
+
+### Patch Changes
+
+- [`cb69054`](https://github.com/axetroy/Corvex/commit/cb69054d80956ecee2510788c887e04e031eacb8) Thanks [@axetroy](https://github.com/axetroy)! - 升级 pnpm 至 12.30.1 并通过 overrides / 兼容补丁修补传递依赖漏洞，依赖审计不再报高危或严重问题。
+
+- [`ebeb2ae`](https://github.com/axetroy/Corvex/commit/ebeb2ae91312d05100e2a0a23dd8b7b1e2da583e) Thanks [@axetroy](https://github.com/axetroy)! - CI：docker-publish 新增 QEMU 与 GHA 构建缓存，并将 test 加入需求；lint/typecheck 仅在 ubuntu-latest 执行，build 前置后 test 改用纯 vitest 避免重复构建 UI。
+
+- [`6f0b328`](https://github.com/axetroy/Corvex/commit/6f0b328b4078c87fe9d365dc87c9f41c534cdaa2) Thanks [@axetroy](https://github.com/axetroy)! - CI 的 macOS 测试改用 `macos-15-intel`（x64）运行器，避免 `macos-latest` arm64 运行器排队。
+
+- [`a46738c`](https://github.com/axetroy/Corvex/commit/a46738c625e1f69f6434f3938647fd0c0433f55c) Thanks [@axetroy](https://github.com/axetroy)! - CLI 边界修复：`--env` 支持 `--env=<path>` 形式；`server` 命令拒绝未知标志；`backup --database/--output` 缺少值时报错而非 fallback 空路径。
+
+- [`0708b0e`](https://github.com/axetroy/Corvex/commit/0708b0e49ecddce231a93b21ddf9c1557c19b4a9) Thanks [@axetroy](https://github.com/axetroy)! - 配置校验不再从 NODE_ENV 推断开发模式，仅认 CORVEX_DEV=1，避免生产容器因环境变量残留而意外开启不安全的本地命令后端。
+
+- [`fc78896`](https://github.com/axetroy/Corvex/commit/fc788969a7679b9141cf6675b62051839d722b9d) Thanks [@axetroy](https://github.com/axetroy)! - 配置启动时拒绝 `CORVEX_STORAGE_ROOT` / `CORVEX_DATABASE` 含 `..` 路径段，防止通过环境变量将数据写入预期目录之外。
+
+- [`b06dca4`](https://github.com/axetroy/Corvex/commit/b06dca41a0560863051bdc954d711c822e9df7be) Thanks [@axetroy](https://github.com/axetroy)! - 配置启动校验增强：server.listen 必须是 host:port；execution.sandbox.socket 必须是绝对路径或 unix:// URL；memory 必须是 Docker 语法；readOnlyMounts 必须是绝对路径且不含逗号空格，防止错误配置在启动后才暴露。
+
+- [`ed46833`](https://github.com/axetroy/Corvex/commit/ed468336d631002edd8d04b5f989800839856850) Thanks [@axetroy](https://github.com/axetroy)! - 对话流快照中单条 exec 输出增量合并设上限，超限不再追加，避免单条快照无限膨胀。
+
+- [`a42bcfd`](https://github.com/axetroy/Corvex/commit/a42bcfd9aebae7772264499eec9942cb35b3c4a1) Thanks [@axetroy](https://github.com/axetroy)! - 排队消息失败不再以会话级退避阻塞整个队列：失败消息放回队尾，其它待执行消息可继续消费；单条消息失败超过上限后放弃，避免一条故障消息无限拖累队列。
+
+- [`7ef6268`](https://github.com/axetroy/Corvex/commit/7ef6268e63f74d99a4df7e9598f14ad32c77e2e4) Thanks [@axetroy](https://github.com/axetroy)! - 排队消息失败时不再阻塞整个队列：失败消息放回队尾，其它待执行消息可继续消费；每条消息每次调用最多尝试一次，避免无限循环。
+
+- [`8491ee7`](https://github.com/axetroy/Corvex/commit/8491ee77c1843189f99ed14ba11390572fcaebfc) Thanks [@axetroy](https://github.com/axetroy)! - 对话插话通道：SDK 一次批量送达多条插话时，Runner 会逐条移除本轮缓冲队列，避免幽灵条目阻塞后续插话；已立即送达（handled）的插话不再入队。
+
+- [`ef42855`](https://github.com/axetroy/Corvex/commit/ef42855585d0c0ae24b69fce7f485db602c10407) Thanks [@axetroy](https://github.com/axetroy)! - 对话插话投递超时后若 steer.send 仍在飞行，丢弃晚到结果，避免调用方已视为不可用而文本仍被模型消费导致重复投递。
+
+- [`7c85cad`](https://github.com/axetroy/Corvex/commit/7c85cad2665f0fb2fa04d4dd4db4b0983f1d184b) Thanks [@axetroy](https://github.com/axetroy)! - 对话插话投递加 30 秒超时：Pi SDK deliver 若长期不响应，interject 不再永久挂起占用 HTTP 连接，改为返回不可用。
+
+- [`f9d8b56`](https://github.com/axetroy/Corvex/commit/f9d8b56acdde739b5543cff1446c83db547169d5) Thanks [@axetroy](https://github.com/axetroy)! - 对话气泡 Markdown 移除 XMarkdown 的 escapeRawHtml，让 marked.js 正常解析行内强调（`**粗体**`等）语法；XSS 防护仍由下游 DOMPurify 提供。
+
+- [`c7e124f`](https://github.com/axetroy/Corvex/commit/c7e124f70d7cb581da3dfd29f69a722a999b74e6) Thanks [@axetroy](https://github.com/axetroy)! - 对话破坏性操作（discard/restore/fork）新增对话级 mutation 锁：检查与写入之间串行化，操作期间阻止新轮次启动，避免 TOCTOU 竞态导致的 worktree 损坏或改动丢失。
+
+- [`562c4ff`](https://github.com/axetroy/Corvex/commit/562c4ff4f379923efe53045e5d94adb938490a95) Thanks [@axetroy](https://github.com/axetroy)! - 服务关闭时若运行中轮次在超时后仍未收敛，先 abort 所有运行中的轮次 controller，再回收工作区，避免 worktree 被删除时轮次仍在执行 git 操作。
+
+- [`fddd2cd`](https://github.com/axetroy/Corvex/commit/fddd2cd8202289e807a4ff11857729d5bc3afa77) Thanks [@axetroy](https://github.com/axetroy)! - 排队消息失败恢复时保留原条目 id，避免前端按 id 跟踪时条目失效。
+
+- [`cf34145`](https://github.com/axetroy/Corvex/commit/cf34145d37129a431069df3acdd8410a6a6663d5) Thanks [@axetroy](https://github.com/axetroy)! - 移除 `ConversationRunner` 中五处死代码：`this.running` 以 `turnId` 为键，`has(conversationId)` 几乎恒为 false，`hasActiveTurn` 已覆盖同一意图。
+
+- [`5672232`](https://github.com/axetroy/Corvex/commit/567223243b0e41555a62934cb86b92c34a0d69ce) Thanks [@axetroy](https://github.com/axetroy)! - 对话运行时缓存（followUpBackoff / workspaceSizeCheckedAt / followUpAttempts）在工作区被淘汰或服务关闭时清理，避免长期运行后 Map 无限增长。
+
+- [`549853c`](https://github.com/axetroy/Corvex/commit/549853c069f7eaac0536923fb45fd8da117864f9) Thanks [@axetroy](https://github.com/axetroy)! - 搜索健康状态改为按对话 owner 隔离（每轮按 ownerUserId 新建 SearchHealth 实例），避免跨用户共享 cooldown/失败计数，一个用户的搜索失败不再影响他人。
+
+- [`fc78896`](https://github.com/axetroy/Corvex/commit/fc788969a7679b9141cf6675b62051839d722b9d) Thanks [@axetroy](https://github.com/axetroy)! - 对话流快照在 done 后不再被异步回调重建，避免无人消费的 snapshot 内存泄漏；会话删除时同步清理运行时状态 Map，避免长期运行后内存无限增长。
+
+- [`ec7d71e`](https://github.com/axetroy/Corvex/commit/ec7d71e325066f7b7c5aac68bba48ceace58ac0d) Thanks [@axetroy](https://github.com/axetroy)! - 修复 Docker 镜像构建：在依赖安装前复制 `patches/` 目录，避免补丁文件缺失导致构建失败。
+
+- [`1d15904`](https://github.com/axetroy/Corvex/commit/1d15904670d7fa213be09b12c14d5aee755bd9e5) Thanks [@axetroy](https://github.com/axetroy)! - Docker 构建上下文忽略 `.env.*`、`deploy/certs`、`workspaces`、`mirrors`、`*.pem`、`*.key`，避免密钥与运行时目录被送入镜像构建。
+
+- [`9775225`](https://github.com/axetroy/Corvex/commit/977522531ea98016c57a1949036c0a0306b9414d) Thanks [@axetroy](https://github.com/axetroy)! - run_command background 模式走完整受控链路：guardSessionTmp 校验临时目录、onExecStart 注册单命令停止回调、job 完成后补齐 onExecEnd / onExecuted（审计）与 done 事件，不再提前发 done 误导前端。
+
+- [`2660f90`](https://github.com/axetroy/Corvex/commit/2660f902a50728765b010b5bf108a23536fac5c1) Thanks [@axetroy](https://github.com/axetroy)! - 预算耗尽硬熔断时同时 abort 执行后端 signal，使已在运行的 run_command 子进程被 kill，避免长命令继续占用沙箱/宿主资源。
+
+- [`7c2c949`](https://github.com/axetroy/Corvex/commit/7c2c949e03b20bbc6a0399b03113aa4134ee8e1d) Thanks [@axetroy](https://github.com/axetroy)! - 模型预算预留（token/费用）事务改用 BEGIN IMMEDIATE，避免并发预留时因 deferred 事务导致预算被静默超支。
+
+- [`580383c`](https://github.com/axetroy/Corvex/commit/580383c3a753d30481f19f014ee242e54fc0ee02) Thanks [@axetroy](https://github.com/axetroy)! - 后台 detached 命令不再 unref 子进程，进程退出时通过 SIGTERM/SIGINT 监听器统一杀掉 tracked 子进程；poll() 中通过 proc starttime 检查 PID 重用，避免孤儿 job 永远为 running。
+
+- [`fd95fdd`](https://github.com/axetroy/Corvex/commit/fd95fdd44920bf2ddf6e0f2a4cb959273468d939) Thanks [@axetroy](https://github.com/axetroy)! - 后台 detached 命令输出写盘设上限：改用 pipe 方式手动控制写入字节数，超过 maxOutputBytes 停止写入并标记 truncated，防止跑失控的后台命令填满宿主磁盘。
+
+- [`1db2b15`](https://github.com/axetroy/Corvex/commit/1db2b15a6db0c7f6e355e4a2d0029d6705eff33c) Thanks [@axetroy](https://github.com/axetroy)! - 对话自由命令的 git 守护：分词前移除 shell obfuscation 字符（引号、反斜杠），防止 `g'i't` / `g\it` 等绕过 git commit/push 拦截，所有提交均必须走绑定会话 ref 与签名 trailer 的 git_commit / git_push 工具。
+
+- [`c143d43`](https://github.com/axetroy/Corvex/commit/c143d437c50f3dab9e68ff407831883d1eb7723d) Thanks [@axetroy](https://github.com/axetroy)! - 本地与后台命令执行后端不再继承 Corvex 主进程的 `NODE_ENV`，与沙箱容器保持一致，避免主进程的 production 设置让命令安装依赖时跳过 devDependencies。
+
+- [`0f7e9d2`](https://github.com/axetroy/Corvex/commit/0f7e9d22f78f72446d109fc688b804b8cff84f6d) Thanks [@axetroy](https://github.com/axetroy)! - run_command 流式脱敏加 trailing tail：前一块若截在敏感 token 中间，与下一块拼接再脱敏，避免凭证跨 chunk 泄露到 SSE/前端；命令完成后完整输出仍再次脱敏。
+
+- [`fc78896`](https://github.com/axetroy/Corvex/commit/fc788969a7679b9141cf6675b62051839d722b9d) Thanks [@axetroy](https://github.com/axetroy)! - 沙箱后端不再把全部主进程环境变量透传给 docker 客户端，仅保留 PATH/HOME/TZ 等必要项，避免密钥、代理等敏感变量泄露。
+
+- [`d90b12b`](https://github.com/axetroy/Corvex/commit/d90b12b6b43c4197e4fa834192187799a88f2ea7) Thanks [@axetroy](https://github.com/axetroy)! - run_command 禁止通过脚本解释器（bash/sh/python/node 等）执行脚本文件，防止绕过 git 写入禁令；run_skill_command 的预置命令免此限制。
+
+- [`99fda5c`](https://github.com/axetroy/Corvex/commit/99fda5c3db983458447bd929efa45e97f8bd56e1) Thanks [@axetroy](https://github.com/axetroy)! - 执行后端的辅助进程（taskkill / docker rm）统一走 spawnBestEffort：忽略启动失败与 'error' 事件，避免未处理异常崩溃 Corvex 进程。
+
+- [`eeb81cd`](https://github.com/axetroy/Corvex/commit/eeb81cd2f596a31d7478b85f2accd251f59f9270) Thanks [@axetroy](https://github.com/axetroy)! - 后台 detached 命令 stop() 前验证 /proc/<pid>/stat starttime：若 PID 被 OS 重用，拒绝发送 SIGKILL，避免误杀无关进程组。
+
+- [`d57b132`](https://github.com/axetroy/Corvex/commit/d57b132a86f060da7518c0e1aae2bd02f4705edb) Thanks [@axetroy](https://github.com/axetroy)! - 执行后端临时目录大小缓存改为按会话 ID 键（conversationId:path），避免不同会话共享相同 tmpPath 时互相读取/覆盖对方的大小记录。
+
+- [`b792be1`](https://github.com/axetroy/Corvex/commit/b792be130a5ab796d277e110656e764a8932fc00) Thanks [@axetroy](https://github.com/axetroy)! - wait_exec 轮询传入 turn AbortSignal：turn 被取消时提前返回，不再继续轮询达最大超时，也不再对已取消的轮次 markNotified 注入结果。
+
+- [`de2e397`](https://github.com/axetroy/Corvex/commit/de2e397ebf3ef19b69b7da6ed3f403b292982b51) Thanks [@axetroy](https://github.com/axetroy)! - fs-write 在写入前再次 lstat 检查符号链接，避免 resolveWorktreePath 与 writeFileFs 之间的 TOCTOU 竞态导致写入越界。
+
+- [`39b76eb`](https://github.com/axetroy/Corvex/commit/39b76eb443c7608fb187e8580883cf7c877da8a4) Thanks [@axetroy](https://github.com/axetroy)! - 沙箱容器不再强制注入 `NODE_ENV=production`，避免 npm / yarn 安装依赖时跳过 devDependencies。
+
+- [`d4b5852`](https://github.com/axetroy/Corvex/commit/d4b58521951289c80c396abfc0700cbc928bf7a4) Thanks [@axetroy](https://github.com/axetroy)! - Type-check 现覆盖 test/ 目录（tsconfig.test.json 包含测试文件），所有测试文件均添加 @ts-nocheck 以兼容既有类型不一致，后续可逐项修复。
+
 ## 1.1.0
 
 ### Minor Changes
