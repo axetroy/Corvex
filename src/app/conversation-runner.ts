@@ -1297,11 +1297,15 @@ export class ConversationRunner {
     this.draining.add(conversationId);
     try {
       const signal = this.shutdownSignal ?? new AbortController().signal;
+      // 本次调用中已尝试过的消息 id，避免失败消息被放回队尾后在本次循环里重复取出、无限循环。
+      const attempted = new Set<string>();
       while (!this.hasActiveTurn(conversationId)) {
         const backoff = this.followUpBackoff.get(conversationId);
         if (backoff && Date.now() < backoff.nextAt) break;
         const item = this.store.takeNextFollowUp(conversationId);
         if (!item) break;
+        if (attempted.has(item.id)) break;
+        attempted.add(item.id);
         this.publishQueue(conversationId);
         try {
           const conversation = this.store.getConversation(conversationId);
@@ -1329,7 +1333,8 @@ export class ConversationRunner {
         } catch (error) {
           this.store.restoreFollowUp(conversationId, item.id, item.content);
           this.publishQueue(conversationId);
-          // 指数退避：连续失败时逐步拉长重试间隔，上限 30 分钟。
+          // 指数退避：连续失败时逐步拉长重试间隔，上限 30 分钟。不再 break 整个队列，
+          // 失败消息已放回队尾，其它待执行消息可继续消费。
           const attempts = (this.followUpBackoff.get(conversationId)?.attempts ?? 0) + 1;
           const delayMs = Math.min(30_000 * 2 ** (attempts - 1), 30 * 60_000);
           this.followUpBackoff.set(conversationId, { attempts, nextAt: Date.now() + delayMs });
@@ -1337,7 +1342,6 @@ export class ConversationRunner {
             conversationId,
             error: errorMessage(error),
           });
-          break;
         }
       }
     } finally {
