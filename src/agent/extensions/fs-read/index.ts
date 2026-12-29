@@ -1,4 +1,5 @@
 import { opendir, open, realpath, stat, type FileHandle } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -149,7 +150,7 @@ export async function readAllowedDirectory(
 
   // 限制目录结果数量，避免仓库根目录或生成目录导致工具输出过大。
   const directory = await opendir(resolvedPath.path);
-  const allEntries = [];
+  const allEntries: Dirent[] = [];
   let truncated = false;
   for await (const entry of directory) {
     if (allEntries.length >= maxDirectoryEntries) {

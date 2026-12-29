@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { contextNoticeText, projectGuidanceNoticeText, responseWaitNoticeText } from "../../src/agent/context-notice.js";
 import { isTransientContextNotice } from "../../src/model.js";

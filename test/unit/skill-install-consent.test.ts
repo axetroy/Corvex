@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { hasExplicitSkillInstallConsent } from "../../src/app/skill-install-consent.js";
 

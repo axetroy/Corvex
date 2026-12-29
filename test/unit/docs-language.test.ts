@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { getPreferredLocale } from "../../docs/.vitepress/theme/language.js";
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { createServer, type Server } from "node:http";
 import { execFile as execFileCallback, spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";

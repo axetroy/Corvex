@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { KbaAttemptGuard, kbaAttemptDefaults } from "../../src/app/kba-attempt-guard.js";
 

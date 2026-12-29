@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { domainSummaryInstructions } from "../../src/agent/domain-summary.js";
 

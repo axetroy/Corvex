@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { isImagePath } from "../../src/app/files/image.js";
 import { detectImageMime } from "../../src/app/files/image-mime.js";

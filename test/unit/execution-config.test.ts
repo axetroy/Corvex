@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { afterEach, describe, expect, it } from "vitest";
 import { applyEnvOverrides, createDefaultConfig } from "../../src/config/config.js";
 

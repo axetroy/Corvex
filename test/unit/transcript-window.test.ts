@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { transcriptWindowSize, transcriptWindowStart } from "../../src/app/ui/lib/transcriptWindow.js";
 

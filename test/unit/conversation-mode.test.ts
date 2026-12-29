@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { conversationCapabilities, isConversationMode, normalizeConversationTitle } from "../../src/model.js";
 

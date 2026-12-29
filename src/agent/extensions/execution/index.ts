@@ -384,7 +384,7 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
               console.warn("background job monitor failed", { jobId: job.jobId, error: errorMessage(error) });
             }
           })();
-          const noticeLines = [];
+          const noticeLines: string[] = [];
           if (tmpNotice) noticeLines.push(tmpNotice);
           noticeLines.push(`background job ${job.jobId} started: ${previewCommand(params.command)}`);
           noticeLines.push("Call wait_exec with this jobId to collect the result; you may do other work first.");

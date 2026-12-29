@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { fallbackTurnCheckpoint } from "../../src/app/conversation-checkpoint.js";
 

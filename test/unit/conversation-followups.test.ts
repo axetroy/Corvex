@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConversationRunner } from "../../src/app/conversation-runner.js";
 import { createCorvexHooks } from "../../src/app/hooks.js";

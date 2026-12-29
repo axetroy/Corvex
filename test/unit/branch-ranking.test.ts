@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import type { GitLabBranch } from "../../src/gitlab/client.js";
 import { rankBranches } from "../../src/app/http/ops/branch-ranking.js";

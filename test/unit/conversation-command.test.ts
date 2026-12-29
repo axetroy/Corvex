@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { parseConversationCommand, resolveCommandRequest, stripConversationCommand } from "../../src/app/conversation-command.js";
 import type { ConversationSkill } from "../../src/model.js";

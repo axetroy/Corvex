@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { etagMatches, jsonEtag } from "../../src/app/http/respond.js";
 

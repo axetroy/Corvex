@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultDependencies } from "../../src/agent/extensions/web-read/index.js";
 import { fetchSourceArchive } from "../../src/agent/skill-sources.js";

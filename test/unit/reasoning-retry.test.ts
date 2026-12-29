@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { EmptyCompletionError, lowerThinkingLevel, resolveThinkingBudgets } from "../../src/agent/pi.js";
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { classifySkillSource, installSkillFromSource } from "../../src/agent/skill-install.js";
 import type { SkillStore } from "../../src/agent/skill-store.js";

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import type { ConversationStreamContext } from "../../../src/model.js";

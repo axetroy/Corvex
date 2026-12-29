@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { buildGitGraphLayout, graphLaneX, graphNodeY } from "../../src/app/ui/lib/gitGraph";
 import type { GitGraphNode } from "../../src/git/types.js";

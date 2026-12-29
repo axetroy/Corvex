@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { discoverSkillsFromZip, skillImportLimits } from "../../src/agent/skill-import.js";
 

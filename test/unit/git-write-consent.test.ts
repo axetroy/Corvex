@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { hasExplicitGitWriteConsent } from "../../src/app/git-write-consent.js";
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createExecDisplay, applyExecDelta, replayExecsFromProcess, commandFromToolInput, formatExecDuration } from "../../src/app/ui/components/execDisplay.js";

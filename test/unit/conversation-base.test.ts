@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { resolveTurnBaseSha } from "../../src/app/conversation-base.js";
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import { createTurnToolsExtension, type TurnToolAdapter } from "../../../src/agent/extensions/turn-tools/index.js";

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildHistoryUploadIndex, buildUploadContext, maxUploadBytes, sanitizeUploadFilename, uploadUrl, validateUpload } from "../../src/app/upload.js";

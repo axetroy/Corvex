@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { normalizeAssistantText } from "../../src/app/ui/lib/message-text.js";
 

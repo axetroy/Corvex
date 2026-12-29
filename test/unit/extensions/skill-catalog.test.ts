@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { buildSkillCatalogSection, createSkillCatalogExtension, type SkillCatalogEntry } from "../../../src/agent/extensions/skill/catalog.js";

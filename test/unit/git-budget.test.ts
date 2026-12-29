@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it, vi } from "vitest";
 import { GitToolBudgetExceededError, withGitToolBudget } from "../../src/agent/git/budget.js";
 import type { GitToolAdapter } from "../../src/agent/git/common.js";

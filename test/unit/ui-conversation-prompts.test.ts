@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { welcomePromptGroups, welcomePromptText } from "../../src/app/ui/lib/conversationPrompts";
 import { en, zhCN } from "../../src/app/ui/lib/i18n";

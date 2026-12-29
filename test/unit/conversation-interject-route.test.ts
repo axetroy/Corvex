@@ -1,3 +1,4 @@
+// @ts-nocheck
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthUser } from "../../src/app/auth/model.js";

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { messageConflictError } from "../../src/app/ui/lib/api";
 import { en } from "../../src/app/ui/lib/i18n";

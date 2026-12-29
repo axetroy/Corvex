@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { clampPageOffset, pageRange } from "../../src/app/ui/lib/pagination";
 

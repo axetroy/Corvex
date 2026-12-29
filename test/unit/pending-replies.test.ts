@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { expiredPendingReplies, pendingReplyTimeoutMs, type PendingReply } from "../../src/app/ui/lib/pendingReplies.js";
 

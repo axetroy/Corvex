@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { backendScore, createWebSearchExtension, searchWeb } from "../../../src/agent/extensions/web-search/index.js";

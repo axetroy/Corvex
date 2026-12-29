@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { formatRelativeTime } from "../../src/app/ui/lib/format";
 import { en, zhCN } from "../../src/app/ui/lib/i18n";

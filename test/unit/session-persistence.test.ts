@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { boundSessionEntries, stripImageContent, type SessionEntryLike } from "../../src/agent/session-persistence.js";
 

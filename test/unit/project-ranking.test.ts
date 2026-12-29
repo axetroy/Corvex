@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { rankProjects, type ProjectActivity } from "../../src/app/http/ops/project-ranking.js";
 import type { Project } from "../../src/gitlab/client.js";

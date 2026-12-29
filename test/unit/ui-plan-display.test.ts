@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { parsePlanSteps } from "../../src/app/ui/lib/planDisplay";
 

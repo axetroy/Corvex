@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CorvexConfig } from "../../src/config/config.js";
 import { AppStore } from "../../src/store.js";

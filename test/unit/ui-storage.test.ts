@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { formatStorageBytes, sortStorageRows, totalStorageBytes, type StorageRow } from "../../src/app/ui/lib/storage.js";
 

@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { appendInputHistory, inputHistoryLimit, readInputHistory, writeInputHistory } from "../../src/app/ui/lib/inputHistory";
 

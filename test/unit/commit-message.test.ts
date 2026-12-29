@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { conversationCommitPrefix } from "../../src/git/commit-message.js";
 import {

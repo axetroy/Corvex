@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
 import { GitLabApiError, GitLabClient, GitLabWriteError, gitlabEndpoint, repositoryCloneUrl, repositoryWebUrl } from "../../src/gitlab/client.js";

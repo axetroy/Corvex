@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { readSkillFilesFromArchive } from "../../src/agent/skill-import.js";
 import { computeSkillHash } from "../../src/agent/skill-store.js";

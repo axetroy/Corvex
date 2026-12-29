@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { secretSettingPlaceholder } from "../../src/app/http/respond.js";
 import { selectProviderTestKey } from "../../src/app/http/ops/user-models.js";

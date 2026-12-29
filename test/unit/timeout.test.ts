@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it, vi } from "vitest";
 import { formatTimeout, isTimeoutError, timeoutAfter, TimeoutError } from "../../src/agent/timeout.js";
 

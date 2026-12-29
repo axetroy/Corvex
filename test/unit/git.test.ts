@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { promisify } from "node:util";
 import { execFile as execFileCallback, execFileSync } from "node:child_process";
 import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";

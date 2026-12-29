@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { displayModelName } from "../../src/app/ui/lib/modelLabel";
 

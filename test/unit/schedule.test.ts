@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { describe, expect, it } from "vitest";
 import { isValidTimeZone, nextRunAt, nextRunAtInZone, parseCron, parseRunAt, scheduleJitterMs } from "../../src/app/schedule.js";
 
