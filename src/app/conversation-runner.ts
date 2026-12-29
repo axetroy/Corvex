@@ -129,6 +129,8 @@ export class ConversationRunner {
   private readonly workspaceSizeCheckedAt = new Map<string, number>();
   /** 已终结的 turnId 集合：done 事件发布后加入，避免后续异步回调（如 checkWorkspaceSize）在 done 后重建无人消费的 stream snapshot。 */
   private readonly completedTurns = new Set<string>();
+  /** 正在进行破坏性操作（discard/restore/fork）的对话：锁住期间不允许新轮次启动，避免 TOCTOU 竞态。 */
+  private readonly mutationLocks = new Map<string, Promise<void>>();
   /** 正在送进各轮次的插话正文，供 SSE delivered 事件复用（SDK 状态回调本身不带文本）。 */
   /** 按轮次的插话文本队列；多条插话按顺序对应 delivered 事件，避免单槽覆盖导致文本错配。 */
   private readonly steerTexts = new Map<string, string[]>();
@@ -322,6 +324,8 @@ export class ConversationRunner {
     });
     const turn = this.store.claimConversationTurn(turnId);
     if (!turn) return false;
+    // 等待正在进行的破坏性操作完成，避免 TOCTOU；操作期间新轮次启动会被拒绝。
+    await this.mutationLocks.get(turn.conversationId);
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort, { once: true });
@@ -827,17 +831,19 @@ export class ConversationRunner {
   }
 
   async discardConversationChanges(conversationId: string, projectId: number): Promise<void> {
-    if (this.hasActiveTurn(conversationId) ||
-      this.store.activeConversationIds().has(conversationId)) {
-      throw new Error("cannot discard changes while a turn is active");
-    }
-    this.workspaces.delete(conversationId);
-    // 再次校验：检查与异步 Git 操作之间用户可能发送新消息占用轮次。
-    if (this.hasActiveTurn(conversationId) ||
-      this.store.activeConversationIds().has(conversationId)) {
-      throw new Error("cannot discard changes while a turn is active");
-    }
-    await this.repo.discardConversationChanges(projectId, conversationId);
+    await this.withMutationLock(conversationId, async () => {
+      if (this.hasActiveTurn(conversationId) ||
+        this.store.activeConversationIds().has(conversationId)) {
+        throw new Error("cannot discard changes while a turn is active");
+      }
+      this.workspaces.delete(conversationId);
+      // 再次校验：检查与异步 Git 操作之间用户可能发送新消息占用轮次。
+      if (this.hasActiveTurn(conversationId) ||
+        this.store.activeConversationIds().has(conversationId)) {
+        throw new Error("cannot discard changes while a turn is active");
+      }
+      await this.repo.discardConversationChanges(projectId, conversationId);
+    });
   }
 
   /** 撤销会话改动中的单个文件；worktree 被淘汰时按会话基线重建后再操作。 */
@@ -848,28 +854,30 @@ export class ConversationRunner {
     signal?: AbortSignal,
   ): Promise<void> {
     const id = conversation.id;
-    if (this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
-      throw new Error("cannot discard changes while a turn is active");
-    }
-    let workspace = this.workspaces.get(id)?.workspace;
-    if (!workspace) {
-      const project = await gitlab.getProject(conversation.projectId, signal);
-      workspace = await this.repo.prepareConversationWorkspace(
-        conversation.projectId,
-        id,
-        repositoryCloneUrl(this.config.gitlab.baseUrl, project),
-        conversation.baseSha,
-        signal,
-        gitlab.authToken,
-        this.submoduleOptions(),
-      );
-      this.workspaces.set(id, { workspace, lastUsedAt: Date.now() });
-    }
-    // 再次校验：prepareConversationWorkspace 的异步窗口内用户可能发送新消息占用轮次。
-    if (this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
-      throw new Error("cannot discard changes while a turn is active");
-    }
-    await this.repo.discardConversationFile(workspace, id, path, signal);
+    await this.withMutationLock(id, async () => {
+      if (this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
+        throw new Error("cannot discard changes while a turn is active");
+      }
+      let workspace = this.workspaces.get(id)?.workspace;
+      if (!workspace) {
+        const project = await gitlab.getProject(conversation.projectId, signal);
+        workspace = await this.repo.prepareConversationWorkspace(
+          conversation.projectId,
+          id,
+          repositoryCloneUrl(this.config.gitlab.baseUrl, project),
+          conversation.baseSha,
+          signal,
+          gitlab.authToken,
+          this.submoduleOptions(),
+        );
+        this.workspaces.set(id, { workspace, lastUsedAt: Date.now() });
+      }
+      // 再次校验：prepareConversationWorkspace 的异步窗口内用户可能发送新消息占用轮次。
+      if (this.hasActiveTurn(id) || this.store.activeConversationIds().has(id)) {
+        throw new Error("cannot discard changes while a turn is active");
+      }
+      await this.repo.discardConversationFile(workspace, id, path, signal);
+    });
   }
 
   /** 读取某一轮结束时的检查点；旧会话没有 ref 时用该轮 pin 的分支快照兜底。 */
@@ -893,27 +901,49 @@ export class ConversationRunner {
   }
 
   /**
+   * 执行破坏性操作（discard/restore/fork）时持对话级锁：先等待已有操作完成，
+   * 再检查是否有活跃轮次，操作期间阻止新轮次启动，避免检查与写入之间的 TOCTOU 竞态。
+   */
+  private async withMutationLock<T>(conversationId: string, op: () => Promise<T>): Promise<T> {
+    // 等待已有操作完成
+    const existing = this.mutationLocks.get(conversationId);
+    if (existing) await existing;
+    // 创建新锁，期间新轮次启动会被拒绝（见 runTurnInner）
+    let resolveLock!: () => void;
+    const lock = new Promise<void>((resolve) => { resolveLock = resolve; });
+    this.mutationLocks.set(conversationId, lock);
+    try {
+      return await op();
+    } finally {
+      this.mutationLocks.delete(conversationId);
+      resolveLock();
+    }
+  }
+
+  /**
    * 把当前会话的改动 ref 指向某一轮检查点，并把基线设为该提交的父提交。
    * 丢弃当前未发布改动；调用方必须先让用户确认。
    */
   async restoreCheckpoint(conversation: Conversation, turnId: string, signal?: AbortSignal) {
-    this.assertNoActiveTurn(conversation.id);
-    const checkpoint = await this.getTurnCheckpoint(conversation, turnId, signal);
-    if (!checkpoint) throw new Error("this turn has no saved checkpoint");
-    // 再次校验：异步窗口内用户可能发送新消息并占用轮次，必须在破坏性 Git/DB 操作前复核。
-    this.assertNoActiveTurn(conversation.id);
-    const workspace = this.workspaces.get(conversation.id)?.workspace;
-    await this.repo.restoreConversationCheckpoint(
-      conversation.projectId, conversation.id, checkpoint.sha, checkpoint.parentSha, workspace, signal,
-    );
-    // Git 状态先回到检查点，再把会话记录、轨迹与附件一并截断到那一刻。
-    await this.store.restoreConversationToTurn(conversation.id, turnId);
-    this.store.setConversationBaseSha(
-      conversation.id, checkpoint.parentSha, conversation.baseBranch || conversation.targetBranch,
-    );
-    // 下一轮需要按新基线重新校验/检出，避免复用旧工作区缓存。
-    this.workspaces.delete(conversation.id);
-    return checkpoint;
+    return this.withMutationLock(conversation.id, async () => {
+      this.assertNoActiveTurn(conversation.id);
+      const checkpoint = await this.getTurnCheckpoint(conversation, turnId, signal);
+      if (!checkpoint) throw new Error("this turn has no saved checkpoint");
+      // 再次校验：异步窗口内用户可能发送新消息并占用轮次，必须在破坏性 Git/DB 操作前复核。
+      this.assertNoActiveTurn(conversation.id);
+      const workspace = this.workspaces.get(conversation.id)?.workspace;
+      await this.repo.restoreConversationCheckpoint(
+        conversation.projectId, conversation.id, checkpoint.sha, checkpoint.parentSha, workspace, signal,
+      );
+      // Git 状态先回到检查点，再把会话记录、轨迹与附件一并截断到那一刻。
+      await this.store.restoreConversationToTurn(conversation.id, turnId);
+      this.store.setConversationBaseSha(
+        conversation.id, checkpoint.parentSha, conversation.baseBranch || conversation.targetBranch,
+      );
+      // 下一轮需要按新基线重新校验/检出，避免复用旧工作区缓存。
+      this.workspaces.delete(conversation.id);
+      return checkpoint;
+    });
   }
 
   /** 把检查点提交复制到新会话 ref；原会话不受影响。 */
@@ -924,10 +954,12 @@ export class ConversationRunner {
     baselineSha: string,
     signal?: AbortSignal,
   ): Promise<void> {
-    this.assertNoActiveTurn(conversation.id);
-    await this.repo.cloneConversationRef(
-      conversation.projectId, conversation.id, targetConversationId, sha, baselineSha, signal,
-    );
+    await this.withMutationLock(conversation.id, async () => {
+      this.assertNoActiveTurn(conversation.id);
+      await this.repo.cloneConversationRef(
+        conversation.projectId, conversation.id, targetConversationId, sha, baselineSha, signal,
+      );
+    });
   }
 
   /** 控制台文件操作后把 worktree 改动写入会话 ref，避免淘汰 worktree 时丢失。 */
