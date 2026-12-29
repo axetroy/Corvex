@@ -86,6 +86,11 @@ describe("run_command commit guard", () => {
       "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!git commit -m pwn' git x",
       "git config core.hooksPath /tmp/hooks",
       "$(git commit -m pwn)",
+      // shell obfuscation: quotes / backslashes must not break git detection
+      "g'i't commit -m pwn",
+      "g\\it commit -m pwn",
+      "'git' commit -m pwn",
+      '`git` commit -m pwn',
     ];
     for (const [index, command] of blocked.entries()) {
       const result = await tool.execute(`blocked-${index}`, { command });

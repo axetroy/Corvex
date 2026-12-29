@@ -52,7 +52,10 @@ function rejectCommitCommand(command: string): string | undefined {
   )) {
     assignedNames.add(match[1]!.toLowerCase());
   }
-  const tokens = command.split(/[\s"'`<>();&|]+/).filter(Boolean);
+  // 移除 shell obfuscation 字符（引号、反斜杠），防止 g'i't / g\it 等绕过 git 命令检查。
+  // 仅用于命令扫描，不影响实际执行的 command 字符串。
+  const deobfuscated = command.replace(/["'`\\]/g, "");
+  const tokens = deobfuscated.split(/[\s<>();&|]+/).filter(Boolean);
   for (let index = 0; index < tokens.length; index++) {
     if (!isGitExecutable(tokens[index]!, assignedNames)) continue;
     let cursor = index + 1;
