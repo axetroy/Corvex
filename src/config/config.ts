@@ -475,9 +475,10 @@ export function validateConfig(config: CorvexConfig): void {
   if (config.agent.gitToolCallLimit < 0 || config.agent.gitToolCallLimit > 200) {
     problems.push("agent.git_tool_call_limit must be between 0 and 200");
   }
-  // 执行环境：安全边界配置，fail-closed。开发模式由环境变量显式声明。
+  // 执行环境：安全边界配置，fail-closed。开发模式由显式环境变量声明，
+  // 不再从 NODE_ENV 推断，避免生产容器因环境变量残留而意外开启本地后端。
   const execution = config.execution;
-  const devMode = process.env.CORVEX_DEV === "1" || process.env.NODE_ENV === "development";
+  const devMode = process.env.CORVEX_DEV === "1";
   if (execution?.enabled) {
     if (execution.backend === "local" && !devMode) {
       problems.push("execution.backend=local is only allowed in development (set CORVEX_DEV=1); use sandbox in production");
