@@ -185,12 +185,13 @@ const tmpSizeCacheTtlMs = 10_000;
 /** 缓存条目上限；会话临时目录路径随会话增长，超过上限时顺带清理过期项。 */
 const tmpSizeCacheMaxEntries = 1_000;
 
-async function directoryBytesCached(path: string): Promise<number> {
-  const cached = tmpSizeCache.get(path);
+async function directoryBytesCached(conversationId: string, path: string): Promise<number> {
+  const key = `${conversationId}:${path}`;
+  const cached = tmpSizeCache.get(key);
   const now = Date.now();
   if (cached && now - cached.at < tmpSizeCacheTtlMs) return cached.bytes;
   const bytes = await directoryBytes(path);
-  tmpSizeCache.set(path, { bytes, at: now });
+  tmpSizeCache.set(key, { bytes, at: now });
   // 防止跨会话长期增长：超过上限时删除所有已过期条目，仍超则丢弃最早写入的。
   if (tmpSizeCache.size > tmpSizeCacheMaxEntries) {
     for (const [key, entry] of tmpSizeCache) {
@@ -215,10 +216,10 @@ async function guardSessionTmp(options: RunCommandToolOptions): Promise<string> 
   const limit = options.tmpMaxBytes;
   if (!path || !limit || limit <= 0) return "";
   await mkdir(path, { recursive: true, mode: 0o750 }).catch(() => undefined);
-  if (await directoryBytesCached(path) <= limit) return "";
+  if (await directoryBytesCached(options.conversationId ?? "", path) <= limit) return "";
   await rm(path, { recursive: true, force: true }).catch(() => undefined);
   await mkdir(path, { recursive: true, mode: 0o750 }).catch(() => undefined);
-  tmpSizeCache.set(path, { bytes: 0, at: Date.now() });
+  tmpSizeCache.set(`${options.conversationId}:${path}`, { bytes: 0, at: Date.now() });
   return `notice: session temporary directory exceeded the size limit and was cleared; files written to /tmp in earlier commands are gone. Store cross-command data in /workspace or /corvex-cache instead.`;
 }
 
