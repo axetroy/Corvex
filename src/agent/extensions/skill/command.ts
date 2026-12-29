@@ -81,6 +81,7 @@ export function createSkillCommandExtension(options: SkillCommandToolOptions): (
         }
         const result = await executeBoundedCommand(options, toolCallId, {
           command: declared.command,
+          skipCommitGuard: true,
           ...(skillDir ? { cwd: skillDir, readonlyCwd: true } : {}),
           ...(declared.timeoutMs !== undefined ? { timeoutMs: declared.timeoutMs } : {}),
           ...(declared.maxOutputBytes !== undefined ? { maxOutputBytes: declared.maxOutputBytes } : {}),

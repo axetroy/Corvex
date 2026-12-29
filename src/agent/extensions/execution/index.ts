@@ -36,6 +36,21 @@ const gitOptionWithValue = /^(?:-c|-C|--git-dir|--work-tree|--namespace|--exec-p
 /** 其它 git 全局选项（含 --git-dir=... 与短选项组合）。 */
 const gitOption = /^(?:--[a-z0-9-]+(?:=[^\s]*)?|-[a-z]{1,2})$/i;
 
+/** 脚本解释器：通过这些解释器执行的脚本文件内容无法被 git 写入禁令扫描，故拒绝执行脚本文件。 */
+const scriptInterpreters = new Set([
+  "bash", "sh", "zsh", "dash", "ksh",
+  "python", "python3", "python2",
+  "node", "nodejs",
+  "ruby", "perl", "php",
+]);
+
+/** 判断 token 是否看起来像脚本文件路径：含路径分隔符、以 ./ 或 ../ 开头、或含常见脚本扩展名。 */
+function looksLikeScriptFile(token: string): boolean {
+  const bare = token.replace(/^["'`]+|["'`]+$/g, "");
+  return bare.includes("/") || bare.startsWith("./") || bare.startsWith("../") ||
+    /\.(sh|bash|zsh|py|pyw|js|ts|rb|pl|php)$/i.test(bare);
+}
+
 /** 识别 git 可执行文件本身、带路径/扩展名的形式，以及被赋值给变量的别名。 */
 function isGitExecutable(token: string, assignedNames: ReadonlySet<string>): boolean {
   const bare = token.replace(/^["'`$({]+|["'`$)}]+$/g, "").toLowerCase();
@@ -56,6 +71,25 @@ function rejectCommitCommand(command: string): string | undefined {
   // 仅用于命令扫描，不影响实际执行的 command 字符串。
   const deobfuscated = command.replace(/["'`\\]/g, "");
   const tokens = deobfuscated.split(/[\s<>();&|]+/).filter(Boolean);
+  // 检查是否通过脚本解释器执行脚本文件：脚本内容无法被 git 写入禁令扫描，
+  // 一经发现解释器后跟脚本文件路径，直接拒绝。
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!.toLowerCase();
+    if (!scriptInterpreters.has(token)) continue;
+    // 解释器后的第一个非选项参数若是脚本文件路径，拒绝执行。
+    for (let j = index + 1; j < tokens.length; j++) {
+      const arg = tokens[j]!;
+      if (arg.startsWith("-")) continue;
+      if (looksLikeScriptFile(arg)) {
+        return [
+          "command: rejected",
+          "reason: running scripts through an interpreter is not allowed through run_command, because script contents cannot be scanned for git write operations. Use direct commands instead.",
+          `command: ${previewCommand(command)}`,
+        ].join("\n");
+      }
+      break;
+    }
+  }
   for (let index = 0; index < tokens.length; index++) {
     if (!isGitExecutable(tokens[index]!, assignedNames)) continue;
     let cursor = index + 1;
@@ -195,10 +229,12 @@ async function guardSessionTmp(options: RunCommandToolOptions): Promise<string> 
 export async function executeBoundedCommand(
   options: RunCommandToolOptions,
   toolCallId: string,
-  input: { command: string; timeoutMs?: number; maxOutputBytes?: number; cwd?: string; readonlyCwd?: boolean },
+  input: { command: string; timeoutMs?: number; maxOutputBytes?: number; cwd?: string; readonlyCwd?: boolean; skipCommitGuard?: boolean },
 ): Promise<BoundedCommandResult> {
-  const rejected = rejectCommitCommand(input.command);
-  if (rejected) return { text: rejected, failed: true };
+  if (!input.skipCommitGuard) {
+    const rejected = rejectCommitCommand(input.command);
+    if (rejected) return { text: rejected, failed: true };
+  }
   const tmpNotice = await guardSessionTmp(options);
   // 每条命令用自己的 AbortController：停止单条命令不能 abort 整个 turn 的 signal。
   // 但与 turn signal 关联，整轮取消时命令同样被 kill。

@@ -92,6 +92,11 @@ describe("run_command commit guard", () => {
       "g\\it commit -m pwn",
       "'git' commit -m pwn",
       '`git` commit -m pwn',
+      // script interpreter indirection: script contents cannot be scanned for git writes
+      "bash script.sh",
+      "sh ./deploy.sh",
+      "python3 commit_script.py",
+      "node git-commit.js",
     ];
     for (const [index, command] of blocked.entries()) {
       const result = await tool.execute(`blocked-${index}`, { command });
