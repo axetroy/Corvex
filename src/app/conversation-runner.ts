@@ -1150,6 +1150,13 @@ export class ConversationRunner {
     while ((this.running.size > 0 || this.backgroundSubagents.size > 0) && Date.now() < deadline) {
       await new Promise((resolvePromise) => setTimeout(resolvePromise, 50));
     }
+    // 超时后仍在运行的轮次：先发出取消信号，让模型循环和命令尽快停止，
+    // 再回收工作区，避免 worktree 被删除时轮次仍在执行 git 操作。
+    for (const running of this.running.values()) {
+      running.controller.abort();
+    }
+    // 给 abort 信号一点时间传播，让轮次有机会进入收尾并保存已写入的改动。
+    await new Promise((resolve) => setTimeout(resolve, 200));
     const cached = [...this.workspaces.values()];
     this.workspaces.clear();
     for (const entry of cached) {
