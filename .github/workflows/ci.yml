@@ -26,7 +26,8 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-          - macos-latest
+          # macos-latest 是 arm64（3 CPU / 7 GB），排队久；改用 Intel x64（4 CPU / 14 GB）。
+          - macos-15-intel
           - windows-latest
     steps:
       - name: Check out source
