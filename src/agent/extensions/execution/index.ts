@@ -417,7 +417,12 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
           return { content: [{ type: "text" as const, text: `unknown jobId: ${params.jobId}` }], details: {} };
         }
         while (job.status === "running" && Date.now() < deadline) {
-          await delay(250);
+          try {
+            await delay(250, undefined, { signal: options.signal });
+          } catch {
+            // turn 被取消：不再轮询，也不标记通知，避免结果被注入已取消的轮次。
+            return { content: [{ type: "text" as const, text: `wait_exec for ${params.jobId} was cancelled` }], details: {} };
+          }
           job = await options.detached.poll(params.jobId);
           if (!job) break;
         }
