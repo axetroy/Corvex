@@ -29,6 +29,8 @@ interface DetachedJobMeta {
   reason?: string;
   /** 结果是否已作为完成通知注入过后续轮次，避免重复提醒。 */
   notified?: boolean;
+  /** 输出是否已因达到 maxOutputBytes 被截断。 */
+  truncated?: boolean;
 }
 
 export interface DetachedJobSnapshot {
@@ -83,12 +85,27 @@ export class DetachedJobStore {
     const jobId = randomUUID();
     const file = await open(this.outputPath(jobId), "w", 0o600);
     let child: ChildProcess;
+    let writtenBytes = 0;
+    let truncated = false;
+    const appendOutput = async (chunk: Buffer) => {
+      if (truncated) return;
+      const remaining = maxOutputBytes - writtenBytes;
+      if (remaining <= 0) {
+        truncated = true;
+        await persist({ truncated: true });
+        return;
+      }
+      const piece = chunk.subarray(0, remaining);
+      writtenBytes += piece.length;
+      // 对同一文件句柄的 write 调用由 Node.js 按顺序执行，无需 await 即可保证顺序。
+      void file.write(piece);
+    };
     try {
       child = spawn(command, {
         cwd,
         env: sanitizeEnv(),
         shell: true,
-        stdio: ["ignore", file.fd, file.fd],
+        stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
       });
     } catch (error) {
@@ -96,7 +113,11 @@ export class DetachedJobStore {
       await file.close().catch(() => undefined);
       throw error;
     }
-    file.close();
+    child.stdout?.on("data", appendOutput);
+    child.stderr?.on("data", appendOutput);
+    child.on("close", () => {
+      void file.close().catch(() => undefined);
+    });
     const meta: DetachedJobMeta = {
       jobId,
       ...(conversationId ? { conversationId } : {}),
@@ -134,6 +155,7 @@ export class DetachedJobStore {
     });
     child.on("close", (code) => {
       this.children.delete(jobId);
+      void file.close().catch(() => undefined);
       if (this.stopped.has(jobId) || meta.status === "stopped") return;
       void persist({ status: "completed", exitCode: code }).finally(() => {
         settle();
@@ -308,15 +330,16 @@ export class DetachedJobStore {
 
   private async snapshot(jobId: string, meta: DetachedJobMeta): Promise<DetachedJobSnapshot> {
     let stdout = "";
-    let truncated = false;
+    let fileSize = 0;
     try {
       const content = await readFile(this.outputPath(jobId));
-      const budget = Math.max(0, Math.min(meta.maxOutputBytes, content.length));
-      stdout = content.subarray(0, budget).toString("utf8");
-      truncated = content.length > budget;
+      stdout = content.toString("utf8");
+      fileSize = content.length;
     } catch {
       // 输出文件还没落盘时按空输出处理。
     }
+    // 以文件大小作为后备：若写入已达上限，即使 meta.truncated 尚未落盘，也应标记截断。
+    const truncated = meta.truncated ?? fileSize >= meta.maxOutputBytes;
     return {
       jobId,
       ...(meta.conversationId ? { conversationId: meta.conversationId } : {}),
