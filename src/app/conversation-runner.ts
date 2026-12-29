@@ -1274,21 +1274,32 @@ export class ConversationRunner {
    * 把用户在执行期间的补充消息送进当前轮次。会话未就绪的消息由通道缓冲；
    * 轮次已结束时返回 unavailable，由调用方降级为普通的下一轮。
    */
+  /** 插话投递超时：SDK deliver 函数若长期不响应，避免 interject 永久挂起占用 HTTP 连接。 */
+  private readonly interjectTimeoutMs = 30_000;
+
   async interject(turnId: string, text: string): Promise<"steer" | "unavailable"> {
     const running = this.running.get(turnId);
     if (!running) return "unavailable";
-    const disposition = await running.steer.send(text);
-    if (disposition === "unavailable") return "unavailable";
-    // "handled" 已立即送入模型，无需入队等待 delivered；"queued"/"buffered" 才需入队。
-    if (disposition === "handled") return "steer";
-    const queue = this.steerTexts.get(turnId) ?? [];
-    queue.push(text);
-    this.steerTexts.set(turnId, queue);
-    // "delivered" 由 onSteerStatus 回调在 SDK 真正消费补充时推送；这里只兜底推送一次 queued。
-    if (disposition === "buffered") {
-      this.publishStream(turnId, { type: "interjection", turnId, status: "queued", text });
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<"unavailable">((resolve) => {
+      timeoutId = setTimeout(() => resolve("unavailable"), this.interjectTimeoutMs);
+    });
+    try {
+      const disposition = await Promise.race([running.steer.send(text), timeout]);
+      if (disposition === "unavailable") return "unavailable";
+      // "handled" 已立即送入模型，无需入队等待 delivered；"queued"/"buffered" 才需入队。
+      if (disposition === "handled") return "steer";
+      const queue = this.steerTexts.get(turnId) ?? [];
+      queue.push(text);
+      this.steerTexts.set(turnId, queue);
+      // "delivered" 由 onSteerStatus 回调在 SDK 真正消费补充时推送；这里只兜底推送一次 queued。
+      if (disposition === "buffered") {
+        this.publishStream(turnId, { type: "interjection", turnId, status: "queued", text });
+      }
+      return "steer";
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
     }
-    return "steer";
   }
 
   private publishQueue(conversationId: string): void {
