@@ -398,6 +398,9 @@ function validBlockedWebHost(value: string): boolean {
 export function validateConfig(config: CorvexConfig): void {
   const problems: string[] = [];
   if (!config.server.listen.trim()) problems.push("server.listen is required");
+  else if (!/^(?:\[[^\]]+\]|[^:]+):\d+$/.test(config.server.listen)) {
+    problems.push("server.listen must be host:port, e.g. 0.0.0.0:8080 or [::1]:8080");
+  }
   if (config.server.readTimeout <= 0 || config.server.shutdownTimeout <= 0) {
     problems.push("server timeouts must be positive");
   }
@@ -485,6 +488,12 @@ export function validateConfig(config: CorvexConfig): void {
     if (execution.backend === "sandbox") {
       if (!execution.sandbox.image.trim()) problems.push("execution.sandbox.image is required when backend=sandbox");
       if (!execution.sandbox.socket.trim()) problems.push("execution.sandbox.socket is required when backend=sandbox");
+      else if (
+        !execution.sandbox.socket.startsWith("/") &&
+        !execution.sandbox.socket.startsWith("unix://")
+      ) {
+        problems.push("execution.sandbox.socket must be an absolute path or unix:// URL");
+      }
       if (execution.sandbox.cpus <= 0) problems.push("execution.sandbox.cpus must be positive");
       if (execution.sandbox.pidsLimit < 1) problems.push("execution.sandbox.pids_limit must be at least 1");
       if (execution.sandbox.tmpfsSizeMb < 16 || execution.sandbox.tmpfsSizeMb > 4096) {
@@ -495,6 +504,18 @@ export function validateConfig(config: CorvexConfig): void {
       }
       if (!Number.isInteger(execution.sandbox.logMaxFile) || execution.sandbox.logMaxFile < 1 || execution.sandbox.logMaxFile > 100) {
         problems.push("execution.sandbox.log_max_file must be an integer between 1 and 100");
+      }
+      // Docker memory 语法：数字可选单位 K/M/G，如 2g、512m、1024
+      if (execution.sandbox.memory && !/^\d+[KMG]?$/i.test(execution.sandbox.memory.trim())) {
+        problems.push("execution.sandbox.memory must be Docker memory syntax, e.g. 2g / 512m / 1024");
+      }
+      for (const mount of execution.sandbox.readOnlyMounts) {
+        if (!mount.startsWith("/")) {
+          problems.push(`execution.sandbox.readOnlyMounts "${mount}" must be an absolute path`);
+        }
+        if (/,/.test(mount) || /\s/.test(mount)) {
+          problems.push(`execution.sandbox.readOnlyMounts "${mount}" must not contain commas or spaces`);
+        }
       }
     }
     const limits = execution.backend === "sandbox" ? execution.sandbox : execution.local;
