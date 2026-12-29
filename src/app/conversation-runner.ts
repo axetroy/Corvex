@@ -1173,6 +1173,10 @@ export class ConversationRunner {
     await new Promise((resolve) => setTimeout(resolve, 200));
     const cached = [...this.workspaces.values()];
     this.workspaces.clear();
+    // 服务关闭时也清空运行时缓存，避免长期运行后 Map 无限增长。
+    this.followUpBackoff.clear();
+    this.workspaceSizeCheckedAt.clear();
+    this.followUpAttempts.clear();
     for (const entry of cached) {
       try {
         await this.repo.removeConversationWorkspace(entry.workspace);
@@ -1200,6 +1204,7 @@ export class ConversationRunner {
     );
     for (const [conversationId, entry] of stale) {
       this.workspaces.delete(conversationId);
+      this.clearConversationRuntimeState(conversationId);
       try {
         await this.repo.removeConversationWorkspace(entry.workspace);
       } catch (error) {
@@ -1216,6 +1221,7 @@ export class ConversationRunner {
         .sort((left, right) => left[1].lastUsedAt - right[1].lastUsedAt)[0];
       if (!candidate) break;
       this.workspaces.delete(candidate[0]);
+      this.clearConversationRuntimeState(candidate[0]);
       try {
         await this.repo.removeConversationWorkspace(candidate[1].workspace);
         evicted += 1;
@@ -1228,6 +1234,15 @@ export class ConversationRunner {
     }
     if (evicted > 0) {
       console.info("evicted conversation workspaces by capacity", { evicted, maxWorkspaces });
+    }
+  }
+
+  /** 清理某会话在运行时缓存中的残留条目，避免长期运行后 Map 无限增长。 */
+  private clearConversationRuntimeState(conversationId: string): void {
+    this.followUpBackoff.delete(conversationId);
+    this.workspaceSizeCheckedAt.delete(conversationId);
+    for (const key of this.followUpAttempts.keys()) {
+      if (key.startsWith(`${conversationId}:`)) this.followUpAttempts.delete(key);
     }
   }
 
