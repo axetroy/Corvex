@@ -46,7 +46,8 @@ export interface DetachedJobSnapshot {
 function sanitizeEnv(): NodeJS.ProcessEnv {
   const allow = new Set([
     "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ",
-    "CI", "NODE_ENV", "NODE_PATH", "USER", "LOGNAME", "SHELL", "TERM",
+    // 不继承 NODE_ENV：与沙箱一致，避免主进程的 production 让命令安装时跳过 devDependencies。
+    "CI", "NODE_PATH", "USER", "LOGNAME", "SHELL", "TERM",
   ]);
   const env: NodeJS.ProcessEnv = {};
   for (const key of allow) {

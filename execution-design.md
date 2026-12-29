@@ -68,7 +68,7 @@ interface ExecutionBackend {
 ### 4.1 本地后端（`local`）
 
 - 仅用于本地开发。直接在宿主机 `spawn` 到 worktree。
-- **env 白名单**：复用 `buildGitEnvironment` 的净化思路——剥离 `GIT_*` 注入、askpass、代理、令牌类变量，只保留必要项（`PATH`、`HOME=<临时目录>`、`CI=1`、`NODE_ENV` 等）。
+- **env 白名单**：复用 `buildGitEnvironment` 的净化思路——剥离 `GIT_*` 注入、askpass、代理、令牌类变量，只保留必要项（`PATH`、`HOME=<临时目录>`、`CI=1`、`NODE_PATH` 等）；不继承主进程的 `NODE_ENV`，与沙箱后端一致。
 - 超时、stdout/stderr 字节上限、进程组 kill。
 - **明确标注不安全**：仓库代码能接触宿主机网络与文件。生产禁用（见 §5 fail-closed）。
 

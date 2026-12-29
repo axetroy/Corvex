@@ -112,6 +112,26 @@ describe("detached execution", () => {
     expect(await store.poll(b.jobId)).toBeDefined();
   });
 
+  it("does not inherit NODE_ENV from the Corvex process", async () => {
+    root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
+    const store = new DetachedJobStore(join(root, "jobs"));
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const job = await store.start(
+        `node -e "process.stdout.write(process.env.NODE_ENV ?? '<unset>')"`,
+        root,
+        1_024,
+      );
+      const current = await waitForJob(store, job.jobId);
+      expect(current?.status).toBe("completed");
+      expect(current?.stdout).toBe("<unset>");
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    }
+  });
+
   it("cleans up jobs older than the cutoff", async () => {
     root = await mkdtemp(join(tmpdir(), "corvex-detached-"));
     const store = new DetachedJobStore(join(root, "jobs"));

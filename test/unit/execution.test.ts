@@ -140,6 +140,26 @@ describe("local execution backend", () => {
     expect(result.exitCode).toBeNull();
   });
 
+  it("does not inherit NODE_ENV from the Corvex process", async () => {
+    directory = await mkdtemp(join(tmpdir(), "corvex-exec-"));
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const backend = new LocalExecutionBackend();
+      const result = await backend.run({
+        command: `node -e "process.stdout.write(process.env.NODE_ENV ?? '<unset>')"`,
+        cwd: directory,
+        timeoutMs: 5_000,
+        maxOutputBytes: 1_024,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe("<unset>");
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    }
+  });
+
   it("honors cancellation", async () => {
     directory = await mkdtemp(join(tmpdir(), "corvex-exec-"));
     const backend = new LocalExecutionBackend();
