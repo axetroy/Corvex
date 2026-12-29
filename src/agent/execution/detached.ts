@@ -1,9 +1,27 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { open, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorMessage } from "../../errors.js";
 import { spawnBestEffort } from "./spawn-safe.js";
+
+/** Linux 下读取 /proc/<pid>/stat 的 starttime（第 22 字段，时钟滴答数），用于 stop() 前验证 PID 未被重用。 */
+function readProcStarttime(pid: number): number | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.split(/\s+/);
+    // /proc/pid/stat 格式：pid (comm) state ppid pgrp session tty_nr ... starttime(第22字段)
+    // 由于 comm 可能包含空格，需从右侧解析；starttime 是第 22 个字段（1-based），即索引 21（0-based，在去掉 pid 和 comm 后）
+    // 更简单的方式：最后 14 个字段固定，starttime 是倒数第 14 个
+    const tailFields = fields.slice(fields.length - 14);
+    const starttime = Number(tailFields[1]); // starttime 是倒数第 14 个字段中的第 2 个
+    return Number.isFinite(starttime) ? starttime : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * 脱离前台等待的命令执行：长构建/测试超时后不必被 kill，模型可以先做别的，
@@ -31,6 +49,8 @@ interface DetachedJobMeta {
   notified?: boolean;
   /** 输出是否已因达到 maxOutputBytes 被截断。 */
   truncated?: boolean;
+  /** Linux 下 /proc/<pid>/stat 的 starttime，用于 stop() 前验证 PID 未被 OS 重用，避免误杀无关进程组。 */
+  procStarttime?: number;
 }
 
 export interface DetachedJobSnapshot {
@@ -128,6 +148,7 @@ export class DetachedJobStore {
       maxOutputBytes,
       status: "running",
       exitCode: null,
+      ...(child.pid ? { procStarttime: readProcStarttime(child.pid) } : {}),
     };
     await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
     this.children.set(jobId, child);
@@ -297,6 +318,19 @@ export class DetachedJobStore {
       return false;
     }
     if (!child && !this.isAlive(meta)) return false;
+    // Linux 下验证 PID 未被 OS 重用：对比 /proc/<pid>/stat 的 starttime，避免误杀无关进程组。
+    if (process.platform === "linux" && meta.pid && meta.procStarttime !== undefined) {
+      const currentStarttime = readProcStarttime(meta.pid);
+      if (currentStarttime === undefined || currentStarttime !== meta.procStarttime) {
+        meta.status = "stopped";
+        meta.reason = "stopped by user (pid reused)";
+        this.stopped.add(jobId);
+        this.children.delete(jobId);
+        this.settled.delete(jobId);
+        await writeFile(this.metaPath(jobId), JSON.stringify(meta), { mode: 0o600 });
+        return false;
+      }
+    }
     try {
       if (process.platform !== "win32" && meta.pid) {
         process.kill(-meta.pid, "SIGKILL");
