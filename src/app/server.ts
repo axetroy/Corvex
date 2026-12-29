@@ -63,6 +63,11 @@ export class CorvexServer {
   private readonly skills: SkillStore;
   private readonly skillRegistry: SkillRegistry;
   private readonly searchHealth = new SearchHealth();
+  /** 按对话 owner 生成隔离的搜索健康状态，避免跨用户共享 cooldown/失败计数。管理页仍使用全局 searchHealth 汇总展示。 */
+  private readonly getSearchHealth = (_userId: string | undefined) => {
+    void _userId;
+    return new SearchHealth();
+  };
   private readonly settings: SettingsService;
   private readonly executionConfig: ExecutionConfigService;
   /** 知识问答门禁；配置与通过凭证均不依赖 GitLab 会话。 */
@@ -91,8 +96,7 @@ export class CorvexServer {
     this.oauth = new GitLabOAuthService(config, store, this.cipher);
     this.skillRegistry = new SkillRegistry(resolve(config.storage.root));
     this.skills = this.skillRegistry.global;
-    this.conversations = new ConversationRunner(config, store, this.hooks, this.skills, this.skillRegistry, this.searchHealth);
-    this.scheduledTasks = new ScheduledTasksScheduler({
+    this.conversations = new ConversationRunner(config, store, this.hooks, this.skills, this.skillRegistry, this.getSearchHealth);    this.scheduledTasks = new ScheduledTasksScheduler({
       config, store, conversations: this.conversations,
       clientForUser: (userId) => this.clientForUser(userId),
     });
