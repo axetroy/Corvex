@@ -1291,11 +1291,18 @@ export class ConversationRunner {
     const running = this.running.get(turnId);
     if (!running) return "unavailable";
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    // 超时标志：超时后若 steer.send 仍在飞行并晚到，需丢弃该投递，避免调用方已视为不可用
+    // 而文本仍被送入模型，导致重复投递。
+    let timedOut = false;
     const timeout = new Promise<"unavailable">((resolve) => {
-      timeoutId = setTimeout(() => resolve("unavailable"), this.interjectTimeoutMs);
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        resolve("unavailable");
+      }, this.interjectTimeoutMs);
     });
     try {
       const disposition = await Promise.race([running.steer.send(text), timeout]);
+      if (timedOut) return "unavailable";
       if (disposition === "unavailable") return "unavailable";
       // "handled" 已立即送入模型，无需入队等待 delivered；"queued"/"buffered" 才需入队。
       if (disposition === "handled") return "steer";
