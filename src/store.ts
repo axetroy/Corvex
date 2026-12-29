@@ -1020,7 +1020,7 @@ export class AppStore {
       if (result.changes !== 1) {
         throw new ModelBudgetExceededError(dailyLimit);
       }
-    });
+    }, true);
     return day;
   }
 
@@ -1052,7 +1052,7 @@ export class AppStore {
          WHERE day = ? AND used_usd + reserved_usd + ? <= ?`,
       ).run(costUsd, day, costUsd, limitUsd);
       if (result.changes !== 1) throw new ModelBudgetExceededError(limitUsd);
-    });
+    }, true);
     return day;
   }
 
