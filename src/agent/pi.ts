@@ -905,6 +905,9 @@ export class PiAgent {
       hardStopError = error;
       emitContextStream({ id: `task-budget-hard-${reason}`, text: error.message });
       void session.abort();
+      // 同时 abort 传给执行后端的 signal，使已在运行的命令子进程被 kill，
+      // 避免预算耗尽后长命令继续占用沙箱/宿主资源。
+      requestAbortController.abort(error);
     };
     const resourceLoader = new DefaultResourceLoader({
       cwd: agentDir,
