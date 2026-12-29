@@ -32,7 +32,7 @@
     "start": "node dist/cli.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p src/app/ui/tsconfig.json",
     "lint": "eslint src test",
-    "test": "pnpm run ui:build && vitest run",
+    "test": "vitest run",
     "test:watch": "pnpm run ui:build && vitest",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
