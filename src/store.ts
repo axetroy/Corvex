@@ -2107,14 +2107,14 @@ export class AppStore {
     });
   }
 
-  /** 把取出失败的消息放回队首。 */
-  restoreFollowUp(conversationId: string, content: string): void {
+  /** 把取出失败的消息按原 id 放回队首，避免前端按 id 跟踪时条目失效。 */
+  restoreFollowUp(conversationId: string, id: string, content: string): void {
     this.transaction(() => {
       this.db.prepare("UPDATE conversation_followups SET position=position+1 WHERE conversation_id=?").run(conversationId);
       this.db.prepare(
         `INSERT INTO conversation_followups (id,conversation_id,content,position,created_at)
          VALUES (?,?,?,?,?)`,
-      ).run(randomUUID(), conversationId, content, 0, new Date().toISOString());
+      ).run(id, conversationId, content, 0, new Date().toISOString());
     });
   }
 

@@ -863,7 +863,7 @@ describe("AppStore", () => {
     const taken = store.takeNextFollowUp(created.conversationId);
     expect(taken?.content).toBe("second follow-up");
     expect(contents()).toEqual([]);
-    store.restoreFollowUp(created.conversationId, taken!.content);
+    store.restoreFollowUp(created.conversationId, taken!.id, taken!.content);
     expect(store.conversationsWithFollowUps()).toContain(created.conversationId);
     expect(contents()).toEqual(["second follow-up"]);
     // 删除对话时排队消息随外键级联清理。

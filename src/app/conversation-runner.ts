@@ -1327,7 +1327,7 @@ export class ConversationRunner {
           await this.runTurn(created.turnId, signal, client, responseLanguage, false);
           this.followUpBackoff.delete(conversationId);
         } catch (error) {
-          this.store.restoreFollowUp(conversationId, item.content);
+          this.store.restoreFollowUp(conversationId, item.id, item.content);
           this.publishQueue(conversationId);
           // 指数退避：连续失败时逐步拉长重试间隔，上限 30 分钟。
           const attempts = (this.followUpBackoff.get(conversationId)?.attempts ?? 0) + 1;
