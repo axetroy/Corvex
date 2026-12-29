@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { open, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../../errors.js";
+import { spawnBestEffort } from "./spawn-safe.js";
 
 /**
  * 脱离前台等待的命令执行：长构建/测试超时后不必被 kill，模型可以先做别的，
@@ -279,7 +280,7 @@ export class DetachedJobStore {
         process.kill(-meta.pid, "SIGKILL");
       } else if (meta.pid) {
         // Windows 上 shell 的子进程不会随父进程一起退出，必须杀整棵树。
-        spawn("taskkill", ["/PID", String(meta.pid), "/T", "/F"], { shell: false, stdio: "ignore" });
+        spawnBestEffort("taskkill", ["/PID", String(meta.pid), "/T", "/F"]);
       } else if (child) {
         child.kill("SIGKILL");
       }

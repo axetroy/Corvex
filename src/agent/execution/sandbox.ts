@@ -5,6 +5,7 @@ import { posix } from "node:path";
 import type { ExecutionConfig } from "../../config/config.js";
 import { errorMessage } from "../../errors.js";
 import { formatTimeout } from "../timeout.js";
+import { spawnBestEffort } from "./spawn-safe.js";
 import type { ExecChunkCallback, ExecutionBackend, ExecutionRequest, ExecutionResult } from "./types.js";
 
 /**
@@ -207,11 +208,7 @@ export class SandboxExecutionBackend implements ExecutionBackend {
 
       const cleanup = () => {
         // 容器可能因超时/取消仍在运行；强制删除，避免残留。
-        void spawn(this.config.runtime, ["rm", "--force", containerName], {
-          env: runtimeEnv(this.config.socket),
-          stdio: "ignore",
-          shell: false,
-        });
+        spawnBestEffort(this.config.runtime, ["rm", "--force", containerName], runtimeEnv(this.config.socket));
       };
       const timer = setTimeout(() => {
         abortReason = `timeout after ${formatTimeout(request.timeoutMs)}`;

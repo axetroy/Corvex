@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { spawnBestEffort } from "./spawn-safe.js";
 import { errorMessage } from "../../errors.js";
 import { formatTimeout } from "../timeout.js";
 import type { ExecChunkCallback, ExecutionBackend, ExecutionRequest, ExecutionResult } from "./types.js";
@@ -120,7 +121,7 @@ function kill(child: ChildProcess): void {
     if (process.platform !== "win32" && child.pid) {
       process.kill(-child.pid, "SIGKILL");
     } else if (child.pid) {
-      spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { shell: false, stdio: "ignore" });
+      spawnBestEffort("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
     } else {
       child.kill("SIGKILL");
     }
