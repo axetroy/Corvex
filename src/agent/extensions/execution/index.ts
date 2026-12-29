@@ -324,25 +324,60 @@ export function createExecutionExtension(options: RunCommandToolOptions): (pi: E
             return { content: [{ type: "text" as const, text:
               "background execution is only available with the local execution backend; with the sandbox backend keep the command within its timeout." }], details: {}, isError: true };
           }
+          const tmpNotice = await guardSessionTmp(options);
           const job = await options.detached.start(
             params.command,
             options.cwd,
             Math.min(params.maxOutputBytes ?? options.maxOutputBytes, options.maxOutputBytes),
             options.conversationId,
           );
-          try {
-            options.onExecDelta?.({
-              execId: toolCallId,
-              stream: "stdout",
-              chunk: `background job ${job.jobId} started\n`,
-              done: true,
-              reason: "background",
-            });
-          } catch (error) {
-            console.warn("exec background notice failed", { error: errorMessage(error) });
-          }
-          return { content: [{ type: "text" as const, text:
-            `Command started in background (not killed on timeout).\njobId: ${job.jobId}\ncommand: ${previewCommand(params.command)}\nCall wait_exec with this jobId to collect the result; you may do other work first.` }], details: {} };
+          // 注册单命令停止回调：UI 可停止该后台 job，并与 turn signal 关联。
+          options.onExecStart?.(toolCallId, () => {
+            void options.detached?.stop(job.jobId);
+          });
+          // 异步监控 job 完成：补齐 onExecEnd / onExecuted（审计）与 done 事件，不与主返回阻塞。
+          void (async () => {
+            try {
+              while (true) {
+                if (options.signal?.aborted) break;
+                const snapshot = await options.detached!.poll(job.jobId);
+                if (!snapshot || snapshot.status !== "running") break;
+                await new Promise((resolve) => setTimeout(resolve, 500));
+              }
+              const final = await options.detached!.poll(job.jobId);
+              const result: ExecutionResult = {
+                command: params.command,
+                backend: options.backend.kind,
+                exitCode: final?.exitCode ?? null,
+                stdout: final?.stdout ?? "",
+                stderr: "",
+                truncated: final?.truncated ?? false,
+                durationMs: final?.durationMs ?? 0,
+                aborted: final?.status === "stopped",
+                ...(final?.reason ? { reason: final.reason } : {}),
+              };
+              options.onExecEnd?.(toolCallId);
+              options.onExecuted?.(result);
+              try {
+                options.onExecDelta?.({
+                  execId: toolCallId,
+                  stream: "stdout",
+                  chunk: "",
+                  done: true,
+                  ...(result.aborted ? { reason: result.reason } : {}),
+                });
+              } catch (error) {
+                console.warn("exec background done notice failed", { error: errorMessage(error) });
+              }
+            } catch (error) {
+              console.warn("background job monitor failed", { jobId: job.jobId, error: errorMessage(error) });
+            }
+          })();
+          const noticeLines = [];
+          if (tmpNotice) noticeLines.push(tmpNotice);
+          noticeLines.push(`background job ${job.jobId} started: ${previewCommand(params.command)}`);
+          noticeLines.push("Call wait_exec with this jobId to collect the result; you may do other work first.");
+          return { content: [{ type: "text" as const, text: noticeLines.join("\n") }], details: {} };
         }
         const result = await executeBoundedCommand(options, toolCallId, {
           command: params.command,
